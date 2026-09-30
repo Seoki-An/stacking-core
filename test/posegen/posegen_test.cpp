@@ -343,6 +343,48 @@ int main() {
     admm_result.candidate_contact_forces.cols());
   require_solver_stats(interior_result, interior_config);
 
+  // The augmented Lagrangian backend solves the same per-contact problem.
+  // Its tolerance measures a different residual, so the backends are compared
+  // at a tight tolerance, where both must reach the exact subproblem solution.
+  posegen_config_t exact_interior_config = interior_config;
+  exact_interior_config.force_solver.tol_abs = 1e-8;
+  exact_interior_config.force_solver.tol_rel = 1e-9;
+  posegen_config_t alm_config = exact_interior_config;
+  alm_config.force_solver.method =
+    posegen_force_solver_e::augmented_lagrangian;
+  scene_t exact_interior_scene = make_scene({
+    make_body(1, two_cube, Vector3 {0.0, 0.0, 1.4}),
+    make_body(2, cube, Vector3 {0.0, 0.0, 0.5}),
+  });
+  scene_t alm_scene = make_scene({
+    make_body(1, two_cube, Vector3 {0.0, 0.0, 1.4}),
+    make_body(2, cube, Vector3 {0.0, 0.0, 0.5}),
+  });
+  PoseGenerator exact_interior_generator {exact_interior_config};
+  PoseGenerator alm_generator {alm_config};
+  posegen_result_t const exact_interior_result =
+    exact_interior_generator.solve(posegen_problem_t {
+      .scene = exact_interior_scene.view,
+      .candidate = EntityId {1},
+      .targets = {},
+      .boundaries = {},
+    });
+  posegen_result_t const alm_result = alm_generator.solve(posegen_problem_t {
+    .scene = alm_scene.view,
+    .candidate = EntityId {1},
+    .targets = {},
+    .boundaries = {},
+  });
+  require(alm_result.solver.force_solver.converged);
+  require_pose_near(
+    alm_result.optimal_pose,
+    exact_interior_result.optimal_pose.position,
+    exact_interior_result.optimal_pose.orientation,
+    1e-8);
+  require(std::abs(alm_result.c_feq - exact_interior_result.c_feq) < 1e-10);
+  require(alm_result.candidate_contact_forces.cols() == 2);
+  require_solver_stats(alm_result, alm_config);
+
   bool rejected_candidate = false;
   try {
     (void)generator.solve(posegen_problem_t {

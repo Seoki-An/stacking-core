@@ -293,20 +293,33 @@ if (!result.solver.converged) {
 The solver includes ground and multi-body contact forces, boundary reactions,
 force equilibrium, target containment, and the Riemannian trust-region pose
 update. The contact-force subproblem is solved by a consensus ADMM over the
-force graph. A primal-dual interior-point backend solves the same subproblem
-directly over one force per contact, for comparing the two:
+force graph. A primal-dual interior-point backend and an augmented Lagrangian
+backend solve the same subproblem directly over one force per contact, for
+comparing the three:
 
 ```cpp
 posegen_config_t config;
 config.force_solver.method = stacking_core::posegen_force_solver_e::
-  interior_point;
+  interior_point;  // or augmented_lagrangian
 ```
 
-The graph solver remains the default. The interior-point backend reuses the
-same iteration limit and tolerances, reports Newton steps in
-`force_solver.iters`, and writes node forces back in the graph layout, so
-results, contact forces, and the pose gradient are unchanged apart from solver
+The graph solver remains the default. Both per-contact backends reuse the same
+iteration limit and tolerances and write node forces back in the graph layout,
+so results, contact forces, and the pose gradient are unchanged apart from
+solver accuracy. The interior-point backend reports Newton steps in
+`force_solver.iters`; the augmented Lagrangian backend reports trust-region
+steps. Each tolerance bounds a different residual (the graph solver's summed
+ADMM residuals, the interior point's mean complementarity gap, the augmented
+Lagrangian's largest cone violation), so equal tolerances do not give equal
 accuracy.
+
+The augmented Lagrangian backend minimizes the Powell-Hestenes-Rockafellar
+function of the friction cones with a trust-region Newton method, taking steps
+from truncated conjugate gradient. The trust region is scaled by the Newton
+matrix's per-contact diagonal blocks: unscaled, the smoothed cone's stiff
+tangential curvature near sticking caps the step along the soft normal
+direction, and cold starts on deep stacks stall. It warm-starts each contact
+from the previous force and cone multiplier matched to it.
 
 Two contacts couple only when they share a body, so the condensed Newton matrix
 inherits that sparsity: a contact chain gives a block-tridiagonal system. The

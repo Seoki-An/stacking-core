@@ -422,7 +422,9 @@ void stacking_core::python::bind_simulation(nb::module_ &module) {
 
   nb::enum_<posegen_force_solver_e>(module, "PosegenForceSolver")
       .value("GRAPH_ADMM", posegen_force_solver_e::graph_admm)
-      .value("INTERIOR_POINT", posegen_force_solver_e::interior_point);
+      .value("INTERIOR_POINT", posegen_force_solver_e::interior_point)
+      .value(
+        "AUGMENTED_LAGRANGIAN", posegen_force_solver_e::augmented_lagrangian);
 
   nb::class_<posegen_force_solver_config_t>(module, "PosegenForceSolverConfig")
       .def(nb::init<>())

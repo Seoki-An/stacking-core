@@ -153,7 +153,7 @@ public:
 private:
   void init();
   [[nodiscard]] posegen_force_solver_stats_t solve_graph_admm();
-  [[nodiscard]] posegen_force_solver_stats_t solve_interior_point();
+  [[nodiscard]] posegen_force_solver_stats_t solve_per_contact();
 
   posegen_config_t const& config_;
   EntityId candidate_;

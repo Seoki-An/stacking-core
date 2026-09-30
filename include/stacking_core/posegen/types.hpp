@@ -56,11 +56,13 @@ struct posegen_objective_config_t {
 };
 
 // Which solver handles the contact-force subproblem. The graph solver is the
-// default; the interior-point solver exists so the two can be compared on the
-// same problem, and consumes the same iteration limit and tolerances.
+// default; the interior-point and augmented Lagrangian solvers exist so they
+// can be compared on the same problem, and consume the same iteration limit
+// and tolerances.
 enum class posegen_force_solver_e {
   graph_admm,
   interior_point,
+  augmented_lagrangian,
 };
 
 struct posegen_force_solver_config_t {

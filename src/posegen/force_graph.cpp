@@ -259,10 +259,9 @@ posegen_force_solver_stats_t ForceGraph::solve() {
     node.q = node.jac * node_wrench(node) * node.mass * gravity;
   }
 
-  stats = config_.force_solver.method ==
-      posegen_force_solver_e::interior_point
-    ? solve_interior_point()
-    : solve_graph_admm();
+  stats = config_.force_solver.method == posegen_force_solver_e::graph_admm
+    ? solve_graph_admm()
+    : solve_per_contact();
 
   for_each_factor([&]<force_factor_e factor>() {
     for (auto& [entities, edge] : edges<factor>()) {
@@ -450,11 +449,12 @@ posegen_force_solver_stats_t ForceGraph::solve_graph_admm() {
   return stats;
 }
 
-// Solves the same subproblem directly over one force per contact. Node forces
-// are written back afterwards so every downstream consumer -- the cone KKT
-// multiplier below, the reported contact forces, the pose gradient -- sees the
-// layout it expects and cannot tell which solver produced it.
-posegen_force_solver_stats_t ForceGraph::solve_interior_point() {
+// Solves the same subproblem directly over one force per contact, with the
+// interior-point or augmented Lagrangian solver. Node forces are written back
+// afterwards so every downstream consumer -- the cone KKT multiplier below, the
+// reported contact forces, the pose gradient -- sees the layout it expects and
+// cannot tell which solver produced it.
+posegen_force_solver_stats_t ForceGraph::solve_per_contact() {
   posegen_objective_config_t const& obj = config_.objective;
   Matrix6 const zero_wrench = Matrix6::Zero();
   auto node_wrench = [&](force_graph::node_t const& node) -> Matrix6 const& {
@@ -464,6 +464,10 @@ posegen_force_solver_stats_t ForceGraph::solve_interior_point() {
   std::map<std::pair<EntityId, std::size_t>, std::size_t> slot_to_contact;
   cone_qp_problem_t problem;
   problem.eps = obj.eps_cone;
+  // The augmented Lagrangian starts from each edge's previous force and cone
+  // multiplier, which the objective has already matched to this contact set.
+  std::vector<Vector3> warm_forces;
+  std::vector<Scalar> warm_multipliers;
   std::size_t contact_count = 0;
   for_each_factor([&]<force_factor_e factor>() {
     for (auto& [entities, edge] : edges<factor>()) {
@@ -472,6 +476,11 @@ posegen_force_solver_stats_t ForceGraph::solve_interior_point() {
           contact_count;
       }
       problem.friction.push_back(edge.friction);
+      warm_forces.push_back(edge.representative_force);
+      warm_multipliers.push_back(
+        std::isfinite(edge.contact_multiplier)
+          ? std::max(edge.contact_multiplier, Scalar {0.0})
+          : 0.0);
       ++contact_count;
     }
   });
@@ -500,8 +509,25 @@ posegen_force_solver_stats_t ForceGraph::solve_interior_point() {
     }
   }
 
-  posegen_force_solver_stats_t const stats = solve_cone_qp(
-    problem, interior_point_forces_, config_.force_solver);
+  Eigen::VectorXd alm_forces;
+  Eigen::VectorXd alm_multipliers;
+  posegen_force_solver_stats_t stats;
+  if (config_.force_solver.method == posegen_force_solver_e::interior_point) {
+    stats = solve_cone_qp(problem, interior_point_forces_, config_.force_solver);
+  } else {
+    alm_forces.resize(dim);
+    alm_multipliers.resize(static_cast<Eigen::Index>(contact_count));
+    for (std::size_t e = 0; e < contact_count; ++e) {
+      alm_forces.segment<3>(static_cast<Eigen::Index>(3 * e)) = warm_forces[e];
+      alm_multipliers[static_cast<Eigen::Index>(e)] = warm_multipliers[e];
+    }
+    stats = solve_cone_alm(
+      problem, alm_forces, alm_multipliers, config_.force_solver);
+  }
+  Eigen::VectorXd const& forces =
+    config_.force_solver.method == posegen_force_solver_e::interior_point
+    ? interior_point_forces_
+    : alm_forces;
 
   for (auto& [id, node] : nodes_) {
     static_cast<void>(id);
@@ -515,7 +541,7 @@ posegen_force_solver_stats_t ForceGraph::solve_interior_point() {
     for (auto& [entities, edge] : edges<factor>()) {
       Eigen::Index const row = static_cast<Eigen::Index>(
         3 * slot_to_contact.at({entities[0], edge.node_indices[0]}));
-      edge.representative_force = interior_point_forces_.segment<3>(row);
+      edge.representative_force = forces.segment<3>(row);
       for (std::size_t idx = 0; idx < edge.cardinality; ++idx) {
         *edge.force[idx] = edge.representative_force;
         edge.auxiliary[idx] = Vector4 {
