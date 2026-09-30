@@ -69,6 +69,10 @@ SceneView scene(std::vector<std::shared_ptr<BodyModel const>> models) {
                    ids);
 }
 void test_packing() {
+  throws<std::invalid_argument>([] { (void)cuda_detail::pack_scalar(1e40); });
+  throws<std::invalid_argument>([] {
+    (void)cuda_detail::pack_pose(pose_t{Vector3(1e40, 0, 0), Quaternion::Identity()});
+  });
   for (std::size_t n : {8, 32, 33, 48, 64}) {
     auto source = model(n, 1, true);
     auto packed = pack_cuda_model(*source);
@@ -77,13 +81,13 @@ void test_packing() {
         static_cast<DsfVertGeometry const&>(source->geometry(std::size_t{0}));
     auto const& g = packed.geometries.front();
     require(g.node_count == n && g.node_stride == (n <= 32 ? 32 : 64));
-    require(g.sharpness == 2 && g.epsilon == 1e-12 && g.friction == 0.7);
+    require(g.sharpness == 2 && g.epsilon == 1e-12f && g.friction == 0.7f);
     require(packed.model.has_inertial && packed.model.mass == 1);
     require(packed.model.inertia[0] == 2 && packed.model.inertia[8] == 2);
     for (std::size_t i = 0; i < n; ++i) {
-      require(packed.node_x[i] == dsf.nodes()(0, i));
-      require(packed.node_y[i] == dsf.nodes()(1, i));
-      require(packed.node_z[i] == dsf.nodes()(2, i));
+      require(packed.node_x[i] == static_cast<float>(dsf.nodes()(0, i)));
+      require(packed.node_y[i] == static_cast<float>(dsf.nodes()(1, i)));
+      require(packed.node_z[i] == static_cast<float>(dsf.nodes()(2, i)));
     }
     auto local = cuda_detail::pack_pose(dsf.bodyFromGeometry());
     for (int i = 0; i < 7; ++i)
@@ -138,7 +142,7 @@ void test_workspace() {
     require(packed.jobs[0].frame == 42 && packed.jobs[0].request_id == 91);
     require(packed.bodies[0].entity == 100 && packed.bodies[0].tags == 1);
     require(packed.bodies[1].tags == 2 && packed.bodies[1].geometry_offset == 3);
-    require(packed.bodies[0].linear[2] == 0.3 && packed.bodies[0].angular[1] == 0.5);
+    require(packed.bodies[0].linear[2] == 0.3f && packed.bodies[0].angular[1] == 0.5);
     require(packed.bodies[0].frame_from_body.value[2] == 1);
     require(packed.bodies[0].model != packed.bodies[1].model);
     for (std::size_t i = 2; i < packed.bodies.size(); ++i)

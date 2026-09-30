@@ -1,6 +1,8 @@
 #include "packing.hpp"
+#include "queries.cuh"
 #include "storage.cuh"
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <mutex>
 #include <stacking_core/cuda/context.hpp>
@@ -60,11 +62,12 @@ public:
                             cudaMemcpyHostToDevice, stream),
             "cudaMemcpyAsync upload");
   }
-  std::vector<T> download(cudaStream_t stream) const {
-    std::vector<T> values(count_);
-    if (count_)
-      check(cudaMemcpyAsync(values.data(), data_, bytes(), cudaMemcpyDeviceToHost,
-                            stream),
+  std::vector<T> download(cudaStream_t stream, std::size_t count = SIZE_MAX) const {
+    count = std::min(count, count_);
+    std::vector<T> values(count);
+    if (count)
+      check(cudaMemcpyAsync(values.data(), data_, count * sizeof(T),
+                            cudaMemcpyDeviceToHost, stream),
             "cudaMemcpyAsync download");
     check(cudaStreamSynchronize(stream), "cudaStreamSynchronize");
     return values;
@@ -80,7 +83,7 @@ public:
   cuda_packed_model_t packed;
   Buffer<cuda_model_t> model;
   Buffer<cuda_geometry_t> geometries;
-  Buffer<double> x, y, z;
+  Buffer<float> x, y, z;
   ModelEntry(std::shared_ptr<BodyModel const> value, cudaStream_t stream)
       : owner(std::move(value)), packed(pack_cuda_model(*owner)), model(1),
         geometries(packed.geometries.size()), x(packed.node_x.size()),
@@ -168,6 +171,8 @@ public:
     Buffer<cuda_pair_t> pairs;
     Buffer<cuda_contact_t> contacts;
     Buffer<cuda_incidence_t> incidences;
+    std::unique_ptr<Buffer<cuda_query_t>> queries;
+    std::unique_ptr<Buffer<cuda_query_result_t>> results;
     std::size_t bytes = 0;
     explicit Storage(cuda_capacity_t c)
         : jobs(c.batch), bodies(cuda_detail::checked_product(c.batch, c.bodies)),
@@ -246,8 +251,10 @@ CudaWorkspace::~CudaWorkspace() = default;
 cuda_capacity_t CudaWorkspace::capacity() const noexcept {
   return impl_->capacity;
 }
-std::size_t CudaWorkspace::allocated_bytes() const noexcept {
-  return impl_->storage->bytes;
+std::size_t CudaWorkspace::allocated_bytes() const {
+  std::lock_guard lock(impl_->context->mutex);
+  auto const& s = *impl_->storage;
+  return s.bytes + (s.queries ? s.queries->bytes() + s.results->bytes() : 0);
 }
 std::vector<cuda_job_t>
 CudaWorkspace::upload(std::span<cuda_scene_item_t const> items) {
@@ -331,8 +338,8 @@ CudaWorkspace::upload(std::span<cuda_scene_item_t const> items) {
       packed.geometry_offset = geometry_index;
       packed.geometry_count = static_cast<std::uint32_t>(body.model().geometryCount());
       for (int axis = 0; axis < 3; ++axis) {
-        packed.linear[axis] = body.motion().linear[axis];
-        packed.angular[axis] = body.motion().angular[axis];
+        packed.linear[axis] = cuda_detail::pack_scalar(body.motion().linear[axis]);
+        packed.angular[axis] = cuda_detail::pack_scalar(body.motion().angular[axis]);
       }
       for (std::uint32_t g = 0; g < packed.geometry_count; ++g)
         host.geometries[j * c.geometries + geometry_index++] = {1, b, g};
@@ -358,5 +365,72 @@ cuda_batch_snapshot_t CudaWorkspace::download() const {
   auto stream = impl_->context->stream;
   return {s.jobs.download(stream), s.bodies.download(stream),
           s.geometries.download(stream)};
+}
+
+std::vector<cuda_query_result_t>
+CudaWorkspace::evaluate(std::span<cuda_query_t const> queries,
+                        cuda_direction_config_t config) {
+  if (config.max_iters <= 0 || !std::isfinite(config.dir_tol) || config.dir_tol <= 0 ||
+      !std::isfinite(config.radius_init) || config.radius_init <= 0 ||
+      !std::isfinite(config.subproblem_tol) || config.subproblem_tol <= 0 ||
+      !std::isfinite(config.gain_lower) || !std::isfinite(config.gain_upper) ||
+      config.gain_lower < 0 || config.gain_upper <= config.gain_lower ||
+      !std::isfinite(config.radius_reduction) || config.radius_reduction <= 0 ||
+      config.radius_reduction >= 1 || !std::isfinite(config.radius_expansion) ||
+      config.radius_expansion <= 1)
+    throw std::invalid_argument("invalid CUDA direction configuration");
+  auto c = impl_->capacity;
+  if (queries.size() > cuda_detail::checked_product(c.batch, c.pairs))
+    throw std::length_error("CUDA query batch exceeds workspace pair capacity");
+  std::vector<std::size_t> counts(c.batch);
+  for (auto const& q : queries)
+    if (q.job < c.batch && ++counts[q.job] > c.pairs)
+      throw std::length_error("CUDA per-job query capacity exceeded");
+  if (queries.empty())
+    return {};
+  std::lock_guard lock(impl_->context->mutex);
+  DeviceGuard guard(impl_->context->info.index);
+  auto& s = *impl_->storage;
+  auto stream = impl_->context->stream;
+  if (!s.queries || s.queries->count() < queries.size()) {
+    auto input = std::make_unique<Buffer<cuda_query_t>>(queries.size());
+    auto output = std::make_unique<Buffer<cuda_query_result_t>>(queries.size());
+    s.queries = std::move(input);
+    s.results = std::move(output);
+  }
+  unsigned kinds = 0;
+  for (auto const& q : queries)
+    kinds |= q.kind == cuda_query_kind_e::contact
+                 ? 2u
+                 : (q.kind == cuda_query_kind_e::hausdorff ? 4u : 1u);
+  s.queries->upload(queries, stream);
+  cuda_detail::launch_queries(
+      {s.jobs.get(), s.bodies.get(), s.models.get(), c.batch, c.bodies, c.geometries},
+      s.queries->get(), s.results->get(), queries.size(), config, kinds, stream);
+  return s.results->download(stream, queries.size());
+}
+cuda_pair_batch_t CudaWorkspace::detect_pairs(double margin,
+                                              std::uint32_t excluded_tags,
+                                              std::uint32_t candidate_tag) {
+  if (!std::isfinite(margin) || margin < 0)
+    throw std::invalid_argument("CUDA pair margin must be finite and nonnegative");
+  std::lock_guard lock(impl_->context->mutex);
+  DeviceGuard guard(impl_->context->info.index);
+  auto& s = *impl_->storage;
+  auto c = impl_->capacity;
+  auto stream = impl_->context->stream;
+  float device_margin = cuda_detail::pack_scalar(margin);
+  cuda_detail::launch_pairs(
+      {s.jobs.get(), s.bodies.get(), s.models.get(), c.batch, c.bodies, c.geometries},
+      s.pairs.get(), c.pairs, device_margin, excluded_tags, candidate_tag, stream);
+  cuda_pair_batch_t out;
+  out.jobs = s.jobs.download(stream);
+  out.pairs.resize(c.batch);
+  auto pairs = s.pairs.download(stream);
+  for (std::size_t j = 0; j < c.batch; ++j)
+    if (out.jobs[j].status == cuda_status_e::ready)
+      out.pairs[j].assign(pairs.begin() + j * c.pairs,
+                          pairs.begin() + j * c.pairs + out.jobs[j].pair_count);
+  return out;
 }
 } // namespace stacking_core

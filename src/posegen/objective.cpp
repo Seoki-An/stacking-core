@@ -474,9 +474,9 @@ void PoseObjective::compute_scene_components() {
   }
 }
 
-PoseObjective::hausdorff_result_t PoseObjective::solve_hausdorff(
+hausdorff_result_t compute_hausdorff(
   BodyInstance const& target,
-  BodyInstance const& candidate) const {
+  BodyInstance const& candidate, posegen_hausdorff_config_t const& config) {
   Vector3 dir = body_support_center(candidate) - body_support_center(target);
   if (dir.squaredNorm() < 1e-12) {
     dir = Vector3::UnitZ();
@@ -484,10 +484,10 @@ PoseObjective::hausdorff_result_t PoseObjective::solve_hausdorff(
     dir.normalize();
   }
 
-  Scalar radius = config_.hausdorff.radius_init;
+  Scalar radius = config.radius_init;
   diffable_support_t candidate_support;
   diffable_support_t target_support;
-  for (int iter = 0; iter < config_.hausdorff.max_iters; ++iter) {
+  for (int iter = 0; iter < config.max_iters; ++iter) {
     if (!body_support(candidate, dir, candidate_support) ||
         !body_support(target, dir, target_support)) {
       break;
@@ -517,14 +517,14 @@ PoseObjective::hausdorff_result_t PoseObjective::solve_hausdorff(
     Scalar const model = objective + grad_t.dot(step) +
       0.5 * step.dot(hess * step);
     Scalar const rho = (objective - new_objective) / (objective - model);
-    if (rho > config_.hausdorff.gain_ratio_lower_thresh / 2.0) {
+    if (rho > config.gain_ratio_lower_thresh / 2.0) {
       dir = new_dir;
     }
-    if (rho < config_.hausdorff.gain_ratio_lower_thresh) {
-      radius *= config_.hausdorff.radius_reduction_rate;
-    } else if (rho > config_.hausdorff.gain_ratio_upper_thresh && boundary) {
+    if (rho < config.gain_ratio_lower_thresh) {
+      radius *= config.radius_reduction_rate;
+    } else if (rho > config.gain_ratio_upper_thresh && boundary) {
       radius = std::min(
-        config_.hausdorff.radius_expansion_rate * radius, Scalar {1.0});
+        config.radius_expansion_rate * radius, Scalar {1.0});
     }
   }
 
@@ -883,8 +883,8 @@ objective_eval_t PoseObjective::eval(
   }
 
   for (EntityId target_id : target_ids_) {
-    hausdorff_result_t const feature = solve_hausdorff(
-      scene->body(target_id), candidate);
+    hausdorff_result_t const feature = compute_hausdorff(
+      scene->body(target_id), candidate, config_.hausdorff);
     Scalar const gap = std::min(
       feature.gap + config.eps_target, Scalar {0.0});
     out.objective += 0.5 * config.k_target * gap * gap;

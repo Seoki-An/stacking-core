@@ -1,0 +1,108 @@
+{
+  "scope": "Synthetic 32-node, sharpness-20, two-body DSF contact queries; not full posegen or MCTS.",
+  "gpu": "NVIDIA GeForce RTX 5060 Ti",
+  "cuda": "13.0",
+  "architecture": 120,
+  "optimization": "-O3; no fast math",
+  "base_revision": "423a0c4a2a45b2811bb1bfa55a54fe4d1eb770ed",
+  "versions": "Both Step 3 versions are uncommitted implementations on top of the base revision.",
+  "method": {
+    "runs": 5,
+    "order": "alternating FP64/FP32 processes",
+    "warmup_calls": 5,
+    "timed_calls_per_batch": 30,
+    "timing": "host steady_clock, includes query upload, kernel, result download; excludes initial scene upload and allocation"
+  },
+  "medians": [
+    {
+      "batch": 32,
+      "fp64_median_ms": 0.723397,
+      "fp32_median_ms": 0.0416389,
+      "speedup": 17.373105437463526
+    },
+    {
+      "batch": 128,
+      "fp64_median_ms": 0.717575,
+      "fp32_median_ms": 0.0491393,
+      "speedup": 14.60287387081216
+    },
+    {
+      "batch": 512,
+      "fp64_median_ms": 2.59695,
+      "fp32_median_ms": 0.0820688,
+      "speedup": 31.643572222330533
+    }
+  ],
+  "raw_runs": {
+    "fp64": [
+      "batch=32 ms=0.723397 queries/s=44235.7 failed=0 converged=32 mean_iters=5 max_residual=3.1707e-10\nbatch=128 ms=0.739845 queries/s=173009 failed=0 converged=128 mean_iters=5 max_residual=3.1707e-10\nbatch=512 ms=2.5897 queries/s=197707 failed=0 converged=512 mean_iters=5 max_residual=3.1707e-10\n",
+      "batch=32 ms=0.732715 queries/s=43673.2 failed=0 converged=32 mean_iters=5 max_residual=3.1707e-10\nbatch=128 ms=0.717575 queries/s=178379 failed=0 converged=128 mean_iters=5 max_residual=3.1707e-10\nbatch=512 ms=2.59695 queries/s=197154 failed=0 converged=512 mean_iters=5 max_residual=3.1707e-10\n",
+      "batch=32 ms=0.697586 queries/s=45872.5 failed=0 converged=32 mean_iters=5 max_residual=3.1707e-10\nbatch=128 ms=0.716601 queries/s=178621 failed=0 converged=128 mean_iters=5 max_residual=3.1707e-10\nbatch=512 ms=2.6147 queries/s=195816 failed=0 converged=512 mean_iters=5 max_residual=3.1707e-10\n",
+      "batch=32 ms=0.721054 queries/s=44379.5 failed=0 converged=32 mean_iters=5 max_residual=3.1707e-10\nbatch=128 ms=0.730372 queries/s=175253 failed=0 converged=128 mean_iters=5 max_residual=3.1707e-10\nbatch=512 ms=2.61015 queries/s=196157 failed=0 converged=512 mean_iters=5 max_residual=3.1707e-10\n",
+      "batch=32 ms=0.745102 queries/s=42947.1 failed=0 converged=32 mean_iters=5 max_residual=3.1707e-10\nbatch=128 ms=0.710041 queries/s=180271 failed=0 converged=128 mean_iters=5 max_residual=3.1707e-10\nbatch=512 ms=2.58911 queries/s=197751 failed=0 converged=512 mean_iters=5 max_residual=3.1707e-10\n"
+    ],
+    "fp32": [
+      "batch=32 ms=0.0497642 queries/s=643033 failed=0 converged=32 mean_iters=5 max_residual=4.65517e-07\nbatch=128 ms=0.0664853 queries/s=1.92524e+06 failed=0 converged=128 mean_iters=5 max_residual=4.65517e-07\nbatch=512 ms=0.0925102 queries/s=5.53452e+06 failed=0 converged=512 mean_iters=5 max_residual=4.65517e-07\n",
+      "batch=32 ms=0.0393518 queries/s=813177 failed=0 converged=32 mean_iters=5 max_residual=4.65517e-07\nbatch=128 ms=0.044088 queries/s=2.90329e+06 failed=0 converged=128 mean_iters=5 max_residual=4.65517e-07\nbatch=512 ms=0.0802834 queries/s=6.37741e+06 failed=0 converged=512 mean_iters=5 max_residual=4.65517e-07\n",
+      "batch=32 ms=0.042396 queries/s=754788 failed=0 converged=32 mean_iters=5 max_residual=4.65517e-07\nbatch=128 ms=0.0611857 queries/s=2.09199e+06 failed=0 converged=128 mean_iters=5 max_residual=4.65517e-07\nbatch=512 ms=0.0805329 queries/s=6.35765e+06 failed=0 converged=512 mean_iters=5 max_residual=4.65517e-07\n",
+      "batch=32 ms=0.0416389 queries/s=768512 failed=0 converged=32 mean_iters=5 max_residual=4.65517e-07\nbatch=128 ms=0.0491393 queries/s=2.60484e+06 failed=0 converged=128 mean_iters=5 max_residual=4.65517e-07\nbatch=512 ms=0.105866 queries/s=4.8363e+06 failed=0 converged=512 mean_iters=5 max_residual=4.65517e-07\n",
+      "batch=32 ms=0.0407131 queries/s=785987 failed=0 converged=32 mean_iters=5 max_residual=4.65517e-07\nbatch=128 ms=0.0436551 queries/s=2.93207e+06 failed=0 converged=128 mean_iters=5 max_residual=4.65517e-07\nbatch=512 ms=0.0820688 queries/s=6.23867e+06 failed=0 converged=512 mean_iters=5 max_residual=4.65517e-07\n"
+    ]
+  },
+  "occupancy": [
+    {
+      "kernel": "hausdorff",
+      "report": "GPU: NVIDIA GeForce RTX 5060 Ti\nRegisters/thread: 127\nLocal bytes/thread: 0\nSM registers: 65536\nSM max threads: 1536\nActive blocks/SM at 128 threads: 4\nTheoretical occupancy: 33.33% (16/48 warps)\n"
+    },
+    {
+      "kernel": "contact",
+      "report": "GPU: NVIDIA GeForce RTX 5060 Ti\nRegisters/thread: 96\nLocal bytes/thread: 0\nSM registers: 65536\nSM max threads: 1536\nActive blocks/SM at 128 threads: 5\nTheoretical occupancy: 41.67% (20/48 warps)\n"
+    },
+    {
+      "kernel": "support",
+      "report": "GPU: NVIDIA GeForce RTX 5060 Ti\nRegisters/thread: 90\nLocal bytes/thread: 0\nSM registers: 65536\nSM max threads: 1536\nActive blocks/SM at 128 threads: 5\nTheoretical occupancy: 41.67% (20/48 warps)\n"
+    },
+    {
+      "kernel": "pairs",
+      "report": "GPU: NVIDIA GeForce RTX 5060 Ti\nRegisters/thread: 66\nLocal bytes/thread: 0\nSM registers: 65536\nSM max threads: 1536\nActive blocks/SM at 128 threads: 7\nTheoretical occupancy: 58.33% (28/48 warps)\n"
+    }
+  ],
+  "compiler_reports": {
+    "queries": "ptxas info    : 0 bytes gmem\nptxas info    : Compiling entry function '_ZN13stacking_core11cuda_detail43_GLOBAL__N__efc29e74_10_queries_cu_df45fb4414contact_kernelILb1EEEvNS0_12scene_data_tEPKNS_12cuda_query_tEPNS_19cuda_query_result_tEmNS_23cuda_direction_config_tE' for 'sm_120'\nptxas info    : Function properties for _ZN13stacking_core11cuda_detail43_GLOBAL__N__efc29e74_10_queries_cu_df45fb4414contact_kernelILb1EEEvNS0_12scene_data_tEPKNS_12cuda_query_tEPNS_19cuda_query_result_tEmNS_23cuda_direction_config_tE\n    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads\nptxas info    : Used 127 registers, used 0 barriers\nptxas info    : Compile time = 222.276 ms\nptxas info    : Compiling entry function '_ZN13stacking_core11cuda_detail43_GLOBAL__N__efc29e74_10_queries_cu_df45fb4414contact_kernelILb0EEEvNS0_12scene_data_tEPKNS_12cuda_query_tEPNS_19cuda_query_result_tEmNS_23cuda_direction_config_tE' for 'sm_120'\nptxas info    : Function properties for _ZN13stacking_core11cuda_detail43_GLOBAL__N__efc29e74_10_queries_cu_df45fb4414contact_kernelILb0EEEvNS0_12scene_data_tEPKNS_12cuda_query_tEPNS_19cuda_query_result_tEmNS_23cuda_direction_config_tE\n    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads\nptxas info    : Used 96 registers, used 0 barriers\nptxas info    : Compile time = 167.875 ms\nptxas info    : Compiling entry function '_ZN13stacking_core11cuda_detail43_GLOBAL__N__efc29e74_10_queries_cu_df45fb4414support_kernelENS0_12scene_data_tEPKNS_12cuda_query_tEPNS_19cuda_query_result_tEm' for 'sm_120'\nptxas info    : Function properties for _ZN13stacking_core11cuda_detail43_GLOBAL__N__efc29e74_10_queries_cu_df45fb4414support_kernelENS0_12scene_data_tEPKNS_12cuda_query_tEPNS_19cuda_query_result_tEm\n    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads\nptxas info    : Used 90 registers, used 0 barriers\nptxas info    : Compile time = 63.079 ms\n",
+    "pairs": "ptxas info    : 0 bytes gmem\nptxas info    : Compiling entry function '_ZN13stacking_core11cuda_detail40_GLOBAL__N__81ea205d_8_pairs_cu_e1bf81c812pairs_kernelENS0_12scene_data_tEPNS_11cuda_pair_tEmfjj' for 'sm_120'\nptxas info    : Function properties for _ZN13stacking_core11cuda_detail40_GLOBAL__N__81ea205d_8_pairs_cu_e1bf81c812pairs_kernelENS0_12scene_data_tEPNS_11cuda_pair_tEmfjj\n    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads\nptxas info    : Used 66 registers, used 0 barriers\nptxas info    : Compile time = 49.363 ms\n"
+  },
+  "validation": {
+    "sharpness_cap": 24,
+    "contact_features": 6368,
+    "contact_derivatives_compared": 5816,
+    "unresolved_near_zero_gap_derivatives": 552,
+    "unresolved_handling": "Explicit ill_conditioned result; CPU features still compared, derivative fields not consumed."
+  },
+  "source_sha256": {
+    "fp64": {
+      "context.cpp": "20b6cbd63ed7176333feb46a00a72db4914b140a6ac384a64e520a4e532645c5",
+      "math.cuh": "52a9da405c91843d4e717b5e6b2a743b244eb90d60d89bab3d5e85c0702c92ec",
+      "packing.cpp": "640d40ea77ba0e9ca95c622392edb5d6b6c9e16e69505c1ae10090e21070bbac",
+      "packing.hpp": "c2a5233cf0563b18fd2253a50390a4f63f41aa54d616f564f9be9c9c77f8e865",
+      "pairs.cu": "5280907ea2813b12c8e7894100b578846fdfe545c55ac00395fbe83b90aa6311",
+      "queries.cu": "f5bbee436e4e751bbe3c5a3d90c4703630789463aea30f13de7d2a991038862d",
+      "queries.cuh": "386aa4af55ae28b342ab18af6a05f0632fccecf692293f432fd89ed31c1a4688",
+      "storage.cu": "26d9a01501c3d19f132dbf6aab873f51f53be09e9ec314856f35710d939a40a3",
+      "storage.cuh": "795682e558770f08bb9cbc07d362f61d0b499995f09ad15f279adaed7438afdf",
+      "support.cuh": "8f6153559c7bd6f5976dd557924c405843e5b77a66b3cd4346cf5c00547d51ab"
+    },
+    "fp32": {
+      "context.cpp": "9ff431a8080797414b549ea3bc076372dae9f5964dbc0ae6258910f724c974d8",
+      "math.cuh": "2a9719dd71ca00d984a46c32de7544d78ad92f03784e53e68814e584c0e75217",
+      "packing.cpp": "9263d026a1c8b530646ef4706d062361c9302f02b393465b30fe4fc5d247a2c6",
+      "packing.hpp": "ca043e39ff7d0d85e5f78b65e28eb70054c05604204e92fef053d93f396bb157",
+      "pairs.cu": "e4bcdf98cdfedc74689955425352409bdf1ee9a245fc54c0b13290be070cea72",
+      "queries.cu": "65bcab1240d8555571f88e19d6f2a3c868640e4a7425f4cd4dc63e19cf5fa2b1",
+      "queries.cuh": "8d18d34910f22229a79f38d1ab29c8957560df115a38cc01e05df61fe56606ed",
+      "storage.cu": "26d9a01501c3d19f132dbf6aab873f51f53be09e9ec314856f35710d939a40a3",
+      "storage.cuh": "4fa1a9f3a008ddb1aafaa9cc554b65f5f536a1ff504e38f6f16384ffaaaac6dd",
+      "support.cuh": "b133f71bdc749ed2838879a558596fa615c38aa6d4d81a13d54198761d96e216"
+    }
+  },
+  "benchmark_sha256": "f8a233164f8e9d4db915b05b9ab2f2f30d4cf0ad1dacb64a2f89a62c979237e3"
+}

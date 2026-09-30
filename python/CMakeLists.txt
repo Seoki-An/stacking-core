@@ -109,4 +109,10 @@ if(BUILD_TESTING AND STACKING_CORE_ENABLE_CUDA)
       "PYTHONPATH=${stacking_core_python_path}"
       "OPENBLAS_NUM_THREADS=1" "OMP_NUM_THREADS=1" "MKL_NUM_THREADS=1"
       "${Python_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/benchmarks/test_cuda_packing.py")
+  add_test(NAME stacking-core.cuda-workload-geometry
+    COMMAND "${CMAKE_COMMAND}" -E env
+      "PYTHONPATH=${stacking_core_python_path}"
+      "OPENBLAS_NUM_THREADS=1" "OMP_NUM_THREADS=1" "MKL_NUM_THREADS=1"
+      "${Python_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/benchmarks/test_cuda_geometry.py"
+      "$<TARGET_FILE:stacking-core-cuda-geometry-test>")
 endif()

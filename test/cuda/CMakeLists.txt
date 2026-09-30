@@ -4,3 +4,11 @@ set_target_properties(stacking-core-cuda-test PROPERTIES CUDA_STANDARD 17 CUDA_S
 add_test(NAME stacking-core.cuda-packing COMMAND stacking-core-cuda-test --host)
 add_test(NAME stacking-core.cuda-workspace COMMAND stacking-core-cuda-test)
 set_tests_properties(stacking-core.cuda-workspace PROPERTIES SKIP_RETURN_CODE 77)
+
+add_executable(stacking-core-cuda-geometry-test geometry_test.cpp)
+target_link_libraries(stacking-core-cuda-geometry-test PRIVATE stacking-core-posegen-cuda)
+add_test(NAME stacking-core.cuda-geometry COMMAND stacking-core-cuda-geometry-test)
+set_tests_properties(stacking-core.cuda-geometry PROPERTIES SKIP_RETURN_CODE 77)
+
+add_executable(stacking-core-cuda-query-benchmark ../../benchmarks/cuda_queries.cpp)
+target_link_libraries(stacking-core-cuda-query-benchmark PRIVATE stacking-core-cuda)

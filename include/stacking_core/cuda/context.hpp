@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stacking_core/cuda/packed.hpp>
+#include <stacking_core/cuda/queries.hpp>
 #include <stacking_core/scene/view.hpp>
 
 #include <memory>
@@ -30,7 +31,7 @@ struct cuda_packed_model_t {
   std::vector<cuda_geometry_t> geometries;
   // Structure of arrays; each DSF occupies a zero-padded 32- or 64-node bucket.
   // Only node_count lanes contribute, even when padded values happen to be zero.
-  std::vector<double> node_x, node_y, node_z;
+  std::vector<float> node_x, node_y, node_z;
 };
 [[nodiscard]] cuda_packed_model_t pack_cuda_model(BodyModel const& model);
 
@@ -45,6 +46,12 @@ struct cuda_batch_snapshot_t {
   std::vector<cuda_job_t> jobs;
   std::vector<cuda_body_t> bodies;
   std::vector<cuda_geometry_instance_t> geometries;
+};
+
+struct cuda_pair_batch_t {
+  std::vector<cuda_job_t> jobs;
+  // Geometry-instance indices, relative to each job's padded geometry array.
+  std::vector<std::vector<cuda_pair_t>> pairs;
 };
 
 class CudaWorkspace;
@@ -76,13 +83,22 @@ public:
   CudaWorkspace& operator=(CudaWorkspace const&) = delete;
 
   [[nodiscard]] cuda_capacity_t capacity() const noexcept;
-  [[nodiscard]] std::size_t allocated_bytes() const noexcept;
+  [[nodiscard]] std::size_t allocated_bytes() const;
   // Synchronous upload: resets all slots and counters, retains input snapshots,
   // and returns per-job packing status. A failed job is never partially active.
   // Batch overflow and malformed metadata throw before replacing the old batch.
   [[nodiscard]] std::vector<cuda_job_t>
   upload(std::span<cuda_scene_item_t const> items);
   [[nodiscard]] cuda_batch_snapshot_t download() const;
+  // Warp-cooperative GPU queries. The query count per job may not exceed pairs
+  // capacity; request/result buffers grow on demand and are reused thereafter.
+  [[nodiscard]] std::vector<cuda_query_result_t> evaluate(
+    std::span<cuda_query_t const> queries, cuda_direction_config_t config = {});
+  // DSF-only broad/middle phase. Exclude bodies matching excluded_tags. If
+  // candidate_tag is nonzero, keep candidate pairs only, with candidate second.
+  // Results are ordered by SceneView body pair and local geometry indices.
+  [[nodiscard]] cuda_pair_batch_t detect_pairs(
+    double margin = 0, std::uint32_t excluded_tags = 0, std::uint32_t candidate_tag = 0);
 
 private:
   class Impl;

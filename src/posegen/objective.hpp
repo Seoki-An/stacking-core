@@ -27,6 +27,20 @@ struct objective_eval_t {
   int scene_graph_reuses = 0;
 };
 
+struct hausdorff_result_t {
+  Scalar gap = 0.0;
+  Vector3 point_candidate = Vector3::Zero();
+  Vector3 point_target = Vector3::Zero();
+  Vector3 normal = Vector3::UnitZ();
+  Eigen::Matrix<Scalar, 1, 6> d_gap =
+    Eigen::Matrix<Scalar, 1, 6>::Zero();
+};
+
+// Shared CPU reference; also used by the CUDA geometry parity tests.
+[[nodiscard]] hausdorff_result_t compute_hausdorff(
+  BodyInstance const& target, BodyInstance const& candidate,
+  posegen_hausdorff_config_t const& config);
+
 class PoseObjective {
 public:
   PoseObjective(
@@ -64,15 +78,6 @@ private:
     posegen_force_solver_stats_t solver;
   };
 
-  struct hausdorff_result_t {
-    Scalar gap = 0.0;
-    Vector3 point_candidate = Vector3::Zero();
-    Vector3 point_target = Vector3::Zero();
-    Vector3 normal = Vector3::UnitZ();
-    Eigen::Matrix<Scalar, 1, 6> d_gap =
-      Eigen::Matrix<Scalar, 1, 6>::Zero();
-  };
-
   [[nodiscard]] std::shared_ptr<SceneSnapshot const> make_scene(
     pose_t const& candidate_pose) const;
   void cache_scene_contacts();
@@ -81,9 +86,6 @@ private:
     std::shared_ptr<SceneSnapshot const> const& scene,
     pose_t const& candidate_pose,
     posegen_evaluation_profile_t* profile);
-  [[nodiscard]] hausdorff_result_t solve_hausdorff(
-    BodyInstance const& target,
-    BodyInstance const& candidate) const;
 
   posegen_config_t const& config_;
   posegen_problem_t problem_;

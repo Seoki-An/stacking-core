@@ -1,4 +1,5 @@
 #include "packing.hpp"
+#include <cmath>
 #include <limits>
 #include <stacking_core/geometry/dsf_vert.hpp>
 #include <stdexcept>
@@ -19,9 +20,18 @@ void validate_capacity(cuda_capacity_t const& c) {
           "CUDA capacities must be positive and fit a 32-bit index");
   }
 }
+float pack_scalar(double value) {
+  if (!std::isfinite(value) || std::abs(value) > std::numeric_limits<float>::max())
+    throw std::invalid_argument("value exceeds CUDA FP32 range");
+  return static_cast<float>(value);
+}
 cuda_pose_t pack_pose(pose_t const& p) {
-  return {{p.position.x(), p.position.y(), p.position.z(), p.orientation.x(),
-           p.orientation.y(), p.orientation.z(), p.orientation.w()}};
+  cuda_pose_t out;
+  for (int i = 0; i < 3; ++i)
+    out.value[i] = pack_scalar(p.position[i]);
+  for (int i = 0; i < 4; ++i)
+    out.value[i + 3] = pack_scalar(p.orientation.coeffs()[i]);
+  return out;
 }
 } // namespace cuda_detail
 namespace {
@@ -30,8 +40,10 @@ cuda_bounds_t pack_bounds(BoundingVolume const& b) {
   result.kind = b.isUnbounded() ? 2 : b.is_finite() ? 1 : 0;
   if (b.is_finite())
     for (int i = 0; i < 3; ++i) {
-      result.min[i] = b.minimum()[i];
-      result.max[i] = b.maximum()[i];
+      result.min[i] = std::nextafter(cuda_detail::pack_scalar(b.minimum()[i]),
+                                     -std::numeric_limits<float>::infinity());
+      result.max[i] = std::nextafter(cuda_detail::pack_scalar(b.maximum()[i]),
+                                     std::numeric_limits<float>::infinity());
     }
   return result;
 }
@@ -49,12 +61,13 @@ cuda_packed_model_t pack_cuda_model(BodyModel const& model) {
   if (model.hasInertial()) {
     auto const& inertial = model.inertial();
     result.model.has_inertial = 1;
-    result.model.mass = inertial.mass;
+    result.model.mass = cuda_detail::pack_scalar(inertial.mass);
     result.model.body_from_inertial =
         cuda_detail::pack_pose(inertial.body_from_inertial);
     for (int r = 0; r < 3; ++r)
       for (int c = 0; c < 3; ++c)
-        result.model.inertia[r * 3 + c] = inertial.inertia(r, c);
+        result.model.inertia[r * 3 + c] =
+            cuda_detail::pack_scalar(inertial.inertia(r, c));
   }
   if (model.geometryCount() >= std::numeric_limits<std::uint32_t>::max())
     throw std::length_error("CUDA model geometry index overflow");
@@ -64,7 +77,7 @@ cuda_packed_model_t pack_cuda_model(BodyModel const& model) {
     g.id = geometry.id().value();
     g.body_from_geometry = cuda_detail::pack_pose(geometry.bodyFromGeometry());
     g.bounds = pack_bounds(geometry.boundingVolume());
-    g.friction = geometry.material().friction;
+    g.friction = cuda_detail::pack_scalar(geometry.material().friction);
     switch (geometry.type()) {
     case geometry_type_e::point:
       g.kind = cuda_geometry_e::point;
@@ -86,11 +99,16 @@ cuda_packed_model_t pack_cuda_model(BodyModel const& model) {
         throw std::length_error("CUDA model node index overflow");
       g.node_offset = static_cast<std::uint32_t>(result.node_x.size());
       g.sharpness = dsf.sharpness();
-      g.epsilon = dsf.epsilon();
+      g.epsilon = static_cast<float>(dsf.epsilon());
+      g.coefficient_threshold =
+          static_cast<float>(std::pow(dsf.epsilon(), 1. / dsf.sharpness()));
       for (std::uint32_t n = 0; n < g.node_stride; ++n) {
-        result.node_x.push_back(n < count ? dsf.nodes()(0, n) : 0);
-        result.node_y.push_back(n < count ? dsf.nodes()(1, n) : 0);
-        result.node_z.push_back(n < count ? dsf.nodes()(2, n) : 0);
+        result.node_x.push_back(n < count ? cuda_detail::pack_scalar(dsf.nodes()(0, n))
+                                          : 0.f);
+        result.node_y.push_back(n < count ? cuda_detail::pack_scalar(dsf.nodes()(1, n))
+                                          : 0.f);
+        result.node_z.push_back(n < count ? cuda_detail::pack_scalar(dsf.nodes()(2, n))
+                                          : 0.f);
       }
       break;
     }

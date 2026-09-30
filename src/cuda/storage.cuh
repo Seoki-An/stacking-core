@@ -7,9 +7,9 @@ namespace stacking_core::cuda_detail {
 struct model_view_t {
   cuda_model_t const* model = nullptr;
   cuda_geometry_t const* geometries = nullptr;
-  double const* node_x = nullptr;
-  double const* node_y = nullptr;
-  double const* node_z = nullptr;
+  float const* node_x = nullptr;
+  float const* node_y = nullptr;
+  float const* node_z = nullptr;
 };
 struct storage_view_t {
   cuda_job_t* jobs;

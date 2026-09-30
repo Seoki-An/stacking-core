@@ -1,4 +1,4 @@
-add_library(stacking-core-cuda STATIC packing.cpp context.cpp storage.cu)
+add_library(stacking-core-cuda STATIC packing.cpp context.cpp storage.cu queries.cu pairs.cu)
 add_library(stacking-core::cuda ALIAS stacking-core-cuda)
 target_compile_features(stacking-core-cuda PUBLIC cxx_std_20)
 target_link_libraries(stacking-core-cuda PUBLIC stacking-core-core PRIVATE CUDA::cudart)

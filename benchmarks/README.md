@@ -299,5 +299,33 @@ A CUDA-enabled build additionally runs `stacking-core.cuda-workload-packing`.
 It uploads all 256 frozen stages of the recorded 22-stone excavator case,
 checks body/geometry counts and immutable model reuse, and deliberately tests
 an undersized workspace. It requires neither stacking-apps nor the original
-`.stack` file. It exercises packing only; GPU numerical replay and performance
-comparisons begin when the numerical kernels are implemented.
+`.stack` file. It exercises packing only.
+
+Step 3 adds `stacking-core.cuda-workload-geometry` and
+[test_cuda_geometry.py](test_cuda_geometry.py). It reconstructs one scene per
+worker from tabletop-placed3 and excavator-recorded22 and compares GPU geometry
+against the native CPU implementation: supports, broad/middle-phase pairs, and
+6,368 contact features and 5,816 resolved pose Jacobians. The other 552
+near-zero-gap contacts are explicitly flagged as having unresolved FP32
+derivatives; their CPU gaps are checked against the resolution bound.
+Python also exercises batched queries,
+candidate-second ordering, metadata mapping, and reusable result buffers.
+For the initial comparison, sharpness is capped at 24 in an in-memory test copy;
+the corpus and recorded CPU solver outputs are unchanged. This is not a full
+solver replay or a speed benchmark. See the [geometry API and numerical
+limits](../docs/gpu-design.md#implemented-gpu-geometry-queries-step-3).
+
+## FP32 geometry throughput
+
+`stacking-core-cuda-query-benchmark` measures warmed query upload, kernel execution,
+and result download for synthetic 32-node, sharpness-20 DSF contacts at batch sizes
+32, 128, and 512. Scene upload and initial allocation are excluded. Build it with
+`cmake --build build-cuda --target stacking-core-cuda-query-benchmark`, then run
+`build-cuda/test/cuda/stacking-core-cuda-query-benchmark`.
+
+[Recorded results](results/cuda-geometry-fp32.json) compare five alternating runs
+of the initial FP64 prototype and revised FP32 implementation on the RTX 5060 Ti.
+The revised implementation is 14.6–31.6× faster for these query batches, combining
+precision, data-ownership, and numerical changes. All benchmark queries converge
+within the same 1e-6 direction tolerance in five iterations. This is not a full
+posegen, force-solver, simulation, or MCTS benchmark.

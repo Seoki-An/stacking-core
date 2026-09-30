@@ -25,19 +25,19 @@ enum class cuda_resource_e : std::uint32_t {
 enum class cuda_geometry_e : std::uint32_t { point, plane, dsf_vert };
 
 struct cuda_pose_t {
-  double value[7] = {0, 0, 0, 0, 0, 0, 1};
+  float value[7] = {0, 0, 0, 0, 0, 0, 1};
 };
 struct cuda_bounds_t {
   // 0 = empty, 1 = finite, 2 = unbounded. Nonfinite bounds carry no coordinates.
   std::uint32_t kind = 0;
-  double min[3] = {}, max[3] = {};
+  float min[3] = {}, max[3] = {};
 };
 struct cuda_model_t {
   std::uint64_t id = 0;
   std::uint32_t has_inertial = 0;
-  double mass = 0;
+  float mass = 0;
   cuda_pose_t body_from_inertial;
-  double inertia[9] = {};
+  float inertia[9] = {};
   cuda_bounds_t bounds;
 };
 struct cuda_geometry_t {
@@ -45,7 +45,7 @@ struct cuda_geometry_t {
   cuda_geometry_e kind = cuda_geometry_e::point;
   cuda_pose_t body_from_geometry;
   cuda_bounds_t bounds;
-  double friction = 0, epsilon = 0;
+  float friction = 0, epsilon = 0, coefficient_threshold = 0;
   std::int32_t sharpness = 0;
   std::uint32_t node_offset = 0, node_count = 0, node_stride = 0;
 };
@@ -54,7 +54,7 @@ struct cuda_body_t {
   std::uint32_t active = 0, model = 0, mobility = 0, tags = 0;
   std::uint32_t geometry_offset = 0, geometry_count = 0;
   cuda_pose_t frame_from_body;
-  double linear[3] = {}, angular[3] = {};
+  float linear[3] = {}, angular[3] = {};
 };
 struct cuda_geometry_instance_t {
   std::uint32_t active = 0, body = 0, geometry = 0;

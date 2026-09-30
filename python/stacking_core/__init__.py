@@ -39,6 +39,10 @@ globals().update({name: getattr(_native, name) for name in __all__})
 
 if hasattr(_native, "CudaContext"):
     _cuda_names = ["CudaContext", "CudaWorkspace", "CudaCapacity", "CudaStatus",
-                   "CudaResource", "CudaJobStatus", "CudaPosegenBatchItem"]
+                   "CudaResource", "CudaJobStatus", "CudaPosegenBatchItem",
+                   "CudaQueryKind", "CudaQueryStatus", "CudaTermination",
+                   "CudaDirectionConfig", "CudaQuery", "CudaQueryResult",
+                   "CudaPair", "CudaPairBatch", "CudaBody",
+                   "CudaGeometryInstance", "CudaBatchSnapshot"]
     __all__ += _cuda_names
     globals().update({name: getattr(_native, name) for name in _cuda_names})

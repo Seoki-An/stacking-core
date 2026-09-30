@@ -1,0 +1,396 @@
+#include "queries.cuh"
+#include "support.cuh"
+#include <math_constants.h>
+#include <stdexcept>
+
+namespace stacking_core::cuda_detail {
+namespace {
+__device__ bool valid_support(support_result_t const& s) {
+  return isfinite(s.h) && finite(s.point) && finite(s.dx);
+}
+// Write directly to the output: never create a full per-thread result object.
+__device__ void clear_result(cuda_query_result_t& out) {
+  unsigned lane = threadIdx.x & 31;
+  if (lane == 0) {
+    out.status = cuda_query_status_e::success;
+    out.termination = cuda_termination_e::converged;
+    out.iters = 0;
+    out.residual = 0;
+    out.linear_residual = 0;
+    out.height = 0;
+    out.gap = 0;
+    out.geometry_first = 0;
+    out.geometry_second = 0;
+  }
+  if (lane < 3) {
+    out.point_first[lane] = 0;
+    out.point_second[lane] = 0;
+    out.normal[lane] = 0;
+  }
+  if (lane < 9)
+    out.ds_dx[lane] = 0;
+  if (lane < 12)
+    out.d_gap[lane] = 0;
+  for (unsigned i = lane; i < 36; i += 32) {
+    out.d_point_first[i] = 0;
+    out.d_point_second[i] = 0;
+    out.d_normal[i] = 0;
+  }
+  __syncwarp();
+}
+__device__ void status(cuda_query_result_t& out, cuda_query_status_e value) {
+  if ((threadIdx.x & 31) == 0)
+    out.status = value;
+}
+__device__ bool validate(scene_data_t scene, cuda_query_t q, bool pair,
+                         cuda_query_result_t& out) {
+  if (q.job >= scene.batch) {
+    status(out, cuda_query_status_e::invalid_input);
+    return false;
+  }
+  auto const& job = scene.jobs[q.job];
+  if (job.status != cuda_status_e::ready) {
+    status(out, cuda_query_status_e::inactive_job);
+    return false;
+  }
+  if (q.first >= job.body_count ||
+      (pair && (q.second >= job.body_count || q.first == q.second))) {
+    status(out, cuda_query_status_e::invalid_input);
+    return false;
+  }
+  return true;
+}
+__global__ void support_kernel(scene_data_t scene, cuda_query_t const* queries,
+                               cuda_query_result_t* results, std::size_t count) {
+  auto index = (static_cast<std::size_t>(blockIdx.x) * blockDim.x + threadIdx.x) / 32;
+  if (index >= count)
+    return;
+  auto q = queries[index];
+  if (q.kind == cuda_query_kind_e::contact || q.kind == cuda_query_kind_e::hausdorff)
+    return;
+  auto& out = results[index];
+  clear_result(out);
+  if (!validate(scene, q, false, out))
+    return;
+  auto const& body = scene.bodies[q.job * scene.body_capacity + q.first];
+  auto model = scene.models[body.model];
+  auto dir = vec(q.direction[0], q.direction[1], q.direction[2]);
+  if (q.kind == cuda_query_kind_e::ground)
+    dir = vec(0, 0, -1);
+  if (!finite(dir) || !isfinite(norm(dir)) || norm(dir) == 0 || !isfinite(q.bound)) {
+    status(out, cuda_query_status_e::invalid_input);
+    return;
+  }
+  support_result_t s;
+  if (q.kind == cuda_query_kind_e::body_support || q.kind == cuda_query_kind_e::box) {
+    if (!body_support(model, body, dir, s)) {
+      status(out, cuda_query_status_e::unsupported_geometry);
+      return;
+    }
+  } else if (q.kind == cuda_query_kind_e::geometry_support ||
+             q.kind == cuda_query_kind_e::ground) {
+    if (q.geometry_first >= body.geometry_count) {
+      status(out, cuda_query_status_e::invalid_input);
+      return;
+    }
+    auto const& g = model.geometries[q.geometry_first];
+    if (g.kind != cuda_geometry_e::dsf_vert) {
+      status(out, cuda_query_status_e::unsupported_geometry);
+      return;
+    }
+    s = support(load_support(model, g, body.frame_from_body), dir);
+    s.geometry = q.geometry_first;
+  } else {
+    status(out, cuda_query_status_e::invalid_input);
+    return;
+  }
+  if (!valid_support(s)) {
+    status(out, cuda_query_status_e::nonfinite);
+    return;
+  }
+  unsigned lane = threadIdx.x & 31;
+  float gap =
+      q.kind == cuda_query_kind_e::ground
+          ? s.point(2) - q.bound
+          : (q.kind == cuda_query_kind_e::box ? fmaxf(0.f, dot(dir, s.point) - q.bound)
+                                              : 0.f);
+  if (lane == 0) {
+    out.height = s.h;
+    out.gap = gap;
+    out.geometry_first = s.geometry;
+    for (int r = 0; r < 3; ++r) {
+      out.point_first[r] = s.point(r);
+      out.normal[r] = dir(r);
+    }
+  }
+#pragma unroll
+  for (int r = 0; r < 3; ++r)
+#pragma unroll
+    for (int c = 0; c < 3; ++c)
+      if (lane == r * 3 + c)
+        out.ds_dx[r * 3 + c] = s.dx(r, c);
+  bool valid = isfinite(gap);
+  if (lane < 6) {
+    auto column = support_column(s, body.frame_from_body, dir, lane);
+    for (int r = 0; r < 3; ++r)
+      out.d_point_first[r * 12 + lane] = column(r);
+    float dg =
+        q.kind == cuda_query_kind_e::ground
+            ? column(2)
+            : (q.kind == cuda_query_kind_e::box && gap > 0 ? dot(dir, column) : 0.f);
+    out.d_gap[lane] = dg;
+    valid = valid && finite(column) && isfinite(dg);
+  }
+  if (!__all_sync(0xffffffffu, valid))
+    status(out, cuda_query_status_e::nonfinite);
+}
+
+template <bool Hausdorff>
+__global__ void contact_kernel(scene_data_t scene, cuda_query_t const* queries,
+                               cuda_query_result_t* results, std::size_t count,
+                               cuda_direction_config_t config) {
+  auto index = (static_cast<std::size_t>(blockIdx.x) * blockDim.x + threadIdx.x) / 32;
+  if (index >= count)
+    return;
+  auto q = queries[index];
+  if (q.kind != (Hausdorff ? cuda_query_kind_e::hausdorff : cuda_query_kind_e::contact))
+    return;
+  auto& out = results[index];
+  clear_result(out);
+  if (!validate(scene, q, true, out))
+    return;
+  unsigned lane = threadIdx.x & 31;
+  auto const& first = scene.bodies[q.job * scene.body_capacity + q.first];
+  auto const& second = scene.bodies[q.job * scene.body_capacity + q.second];
+  auto m1 = scene.models[first.model], m2 = scene.models[second.model];
+  support_cache_t cache1, cache2;
+  vec_t center1, center2;
+  if constexpr (!Hausdorff) {
+    if (q.geometry_first >= first.geometry_count ||
+        q.geometry_second >= second.geometry_count) {
+      status(out, cuda_query_status_e::invalid_input);
+      return;
+    }
+    auto const& g1 = m1.geometries[q.geometry_first];
+    auto const& g2 = m2.geometries[q.geometry_second];
+    if (g1.kind != cuda_geometry_e::dsf_vert || g2.kind != cuda_geometry_e::dsf_vert) {
+      status(out, cuda_query_status_e::unsupported_geometry);
+      return;
+    }
+    cache1 = load_support(m1, g1, first.frame_from_body);
+    cache2 = load_support(m2, g2, second.frame_from_body);
+    center1 = position(cache1.pose);
+    center2 = position(cache2.pose);
+  } else {
+    center1 = body_center(m1, first);
+    center2 = body_center(m2, second);
+  }
+  auto dir = center2 - center1;
+  dir = finite(dir) && norm(dir) > (Hausdorff ? 1e-6f : 0.f) ? unit(dir) : vec(0, 0, 1);
+  float radius = config.radius_init;
+  cuda_termination_e termination = cuda_termination_e::iteration_limit;
+  support_result_t a, b;
+  for (int iter = 0; iter < config.max_iters; ++iter) {
+    if (lane == 0)
+      out.iters = iter + 1;
+    if constexpr (Hausdorff) {
+      if (!body_support(m1, first, dir, a) || !body_support(m2, second, dir, b)) {
+        status(out, cuda_query_status_e::unsupported_geometry);
+        return;
+      }
+    } else {
+      a = support(cache1, dir);
+      b = support(cache2, -dir);
+    }
+    if (!valid_support(a) || !valid_support(b)) {
+      status(out, cuda_query_status_e::nonfinite);
+      return;
+    }
+    // Match cuDSF's lane-0 trust-region update and broadcast the next direction.
+    vec_t trial;
+    float f = 0, pred = 0;
+    bool boundary = false;
+    int stop = 0;
+    if (lane == 0) {
+      auto grad = a.point - b.point;
+      auto projected = grad - dir * dot(grad, dir);
+      if (norm(projected) <= config.dir_tol)
+        stop = 1;
+      else {
+        f = Hausdorff ? a.h - b.h : a.h + b.h;
+        auto V = tangent(dir, Hausdorff);
+        auto g = trans(V) * projected;
+        auto H = trans(V) * (Hausdorff ? a.dx - b.dx : a.dx + b.dx) * V;
+        H(0, 0) -= dot(grad, dir);
+        H(1, 1) -= dot(grad, dir);
+        auto step = tcg(-g, H, config.subproblem_tol, radius);
+        boundary = step.boundary;
+        if (!finite(step.value))
+          stop = 3;
+        else if (dot(step.value, step.value) <= FLT_EPSILON * FLT_EPSILON)
+          stop = 2;
+        trial = unit(dir + V * step.value);
+        pred = -(dot(g, step.value) + .5f * dot(step.value, H * step.value));
+      }
+    }
+    stop = broadcast(stop);
+    if (stop) {
+      if (stop == 3) {
+        status(out, cuda_query_status_e::nonfinite);
+        return;
+      }
+      termination =
+          stop == 1 ? cuda_termination_e::converged : cuda_termination_e::stalled;
+      break;
+    }
+    trial = broadcast(trial);
+    support_result_t next_a, next_b;
+    if constexpr (Hausdorff) {
+      body_support<false>(m1, first, trial, next_a);
+      body_support<false>(m2, second, trial, next_b);
+    } else {
+      next_a = support<false>(cache1, trial);
+      next_b = support<false>(cache2, -trial);
+    }
+    if (lane == 0) {
+      float f_next = Hausdorff ? next_a.h - next_b.h : next_a.h + next_b.h;
+      float rho = isfinite(f_next) && pred > 0 ? (f - f_next) / pred : -CUDART_INF_F;
+      // FP32 objective values can round to the same number near stationarity.
+      // Resolve only these ties by the independently evaluated tangent residual.
+      auto old_delta = a.point - b.point, new_delta = next_a.point - next_b.point;
+      float old_residual = norm(old_delta - dir * dot(old_delta, dir));
+      float new_residual = norm(new_delta - trial * dot(new_delta, trial));
+      float roundoff = 8 * FLT_EPSILON *
+                       (fabsf(a.h) + fabsf(b.h) + fabsf(next_a.h) + fabsf(next_b.h));
+      if (pred > 0 && pred <= roundoff && fabsf(f - f_next) <= roundoff &&
+          new_residual < old_residual)
+        rho = 1.f;
+      if (rho > config.gain_lower / 2)
+        dir = trial;
+      if (rho < config.gain_lower)
+        radius *= config.radius_reduction;
+      else if (rho > config.gain_upper && boundary)
+        radius = fminf(config.radius_expansion * radius, 1.f);
+      if (radius <= FLT_EPSILON * FLT_EPSILON)
+        stop = 2;
+    }
+    dir = broadcast(dir);
+    stop = broadcast(stop);
+    if (stop) {
+      termination = cuda_termination_e::stalled;
+      break;
+    }
+  }
+  if constexpr (Hausdorff) {
+    body_support(m1, first, dir, a);
+    body_support(m2, second, dir, b);
+  } else {
+    a = support(cache1, dir);
+    b = support(cache2, -dir);
+  }
+  if (!valid_support(a) || !valid_support(b)) {
+    status(out, cuda_query_status_e::nonfinite);
+    return;
+  }
+  auto delta = a.point - b.point;
+  auto P = identity() - dir * trans(dir);
+  auto A = dir * trans(delta) + identity() * dot(dir, delta) -
+           P * (Hausdorff ? a.dx - b.dx : a.dx + b.dx);
+  float residual = norm(delta - dir * dot(delta, dir));
+  float sign = dot(-delta, dir) >= 0 ? 1.f : -1.f;
+  float gap = Hausdorff ? dot(delta, dir) : sign * norm(delta);
+  if (lane == 0) {
+    out.residual = residual;
+    out.gap = gap;
+    out.termination =
+        residual <= config.dir_tol ? cuda_termination_e::converged : termination;
+    out.geometry_first = Hausdorff ? a.geometry : q.geometry_first;
+    out.geometry_second = Hausdorff ? b.geometry : q.geometry_second;
+    for (int r = 0; r < 3; ++r) {
+      out.point_first[r] = a.point(r);
+      out.point_second[r] = b.point(r);
+      out.normal[r] = dir(r);
+    }
+  }
+  if constexpr (!Hausdorff) {
+    float resolution = 8 * FLT_EPSILON * fmaxf(norm(a.point), norm(b.point));
+    if (norm(delta) <= resolution) {
+      status(out, cuda_query_status_e::ill_conditioned);
+      return;
+    }
+  }
+  factor_t factor;
+  if (lane == 0)
+    factor = factor3(A);
+  factor = broadcast(factor);
+  if (!factor.valid) {
+    status(out, cuda_query_status_e::ill_conditioned);
+    return;
+  }
+  float error = 0;
+  bool valid = isfinite(gap);
+  if (lane < 12) {
+    vec_t j1, j2;
+    if (lane < 6)
+      j1 = support_column(a, first.frame_from_body, dir, lane);
+    else
+      j2 = support_column(b, second.frame_from_body, Hausdorff ? dir : -dir, lane - 6);
+    auto J = j1 - j2;
+    auto rhs = P * J;
+    auto D = solve_column(factor, rhs);
+    float scale = 0, denom = FLT_MIN;
+    for (float v : A.v)
+      scale = fmaxf(scale, fabsf(v));
+    auto difference = A * D - rhs;
+    for (int r = 0; r < 3; ++r) {
+      error = fmaxf(error, fabsf(difference(r)));
+      denom = fmaxf(denom, fabsf(rhs(r)) + scale * fabsf(D(r)));
+    }
+    error /= denom;
+    auto d1 = a.dx * D + j1;
+    auto d2 = (b.dx * D) * (Hausdorff ? 1.f : -1.f) + j2;
+    auto dn = P * D;
+    float dg =
+        Hausdorff ? dot(delta, D) + dot(dir, J)
+                  : (norm(delta) > 0 ? sign * dot(-delta * (1.f / norm(delta)), d2 - d1)
+                                     : 0.f);
+    valid = valid && finite(D) && finite(d1) && finite(d2) && finite(dn) &&
+            isfinite(dg) && isfinite(error);
+    out.d_gap[lane] = dg;
+    for (int r = 0; r < 3; ++r) {
+      out.d_point_first[r * 12 + lane] = d1(r);
+      out.d_point_second[r * 12 + lane] = d2(r);
+      out.d_normal[r * 12 + lane] = dn(r);
+    }
+  }
+  bool all_valid = __all_sync(0xffffffffu, valid);
+  error = warp_max(error);
+  if (lane == 0) {
+    out.linear_residual = error;
+    if (!all_valid)
+      out.status = cuda_query_status_e::nonfinite;
+    else if (error > 64 * FLT_EPSILON)
+      out.status = cuda_query_status_e::ill_conditioned;
+  }
+}
+} // namespace
+void launch_queries(scene_data_t scene, cuda_query_t const* queries,
+                    cuda_query_result_t* results, std::size_t count,
+                    cuda_direction_config_t config, unsigned kinds,
+                    cudaStream_t stream) {
+  if (!count)
+    return;
+  unsigned blocks = static_cast<unsigned>((count + 3) / 4);
+  if (kinds & 1)
+    support_kernel<<<blocks, 128, 0, stream>>>(scene, queries, results, count);
+  if (kinds & 2)
+    contact_kernel<false>
+        <<<blocks, 128, 0, stream>>>(scene, queries, results, count, config);
+  if (kinds & 4)
+    contact_kernel<true>
+        <<<blocks, 128, 0, stream>>>(scene, queries, results, count, config);
+  auto error = cudaGetLastError();
+  if (error != cudaSuccess)
+    throw std::runtime_error(cudaGetErrorString(error));
+}
+} // namespace stacking_core::cuda_detail

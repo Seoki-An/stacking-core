@@ -14,8 +14,8 @@ making data contiguous, preserving numerical behavior, and executing the whole
 evaluation pipeline with bounded storage. Hundreds of jobs are a throughput
 target, not an established speedup or a requirement to wait for a full batch.
 
-The numerical GPU solvers below remain a design proposal. Step 1 profiling and
-Step 2 CUDA storage/batch preparation are implemented; no GPU posegen or
+The full GPU solvers below remain a design proposal. Step 1 profiling,
+Step 2 CUDA storage/batch preparation, and Step 3 geometry queries are implemented; no GPU posegen or
 simulation solve is available yet. The original design is based on the local
 stacking-core checkout at `65b81bd`, stacking-apps, and
 `~/workspace/learn_cuda/cuDSF_legacy`. Capacity examples and kernel assignments
@@ -379,15 +379,15 @@ CUDA toolkit 13.0.88 with `sm_120` compiler support. NVIDIA lists the RTX 5060 T
 as compute capability 12.0 in its
 [GPU table](https://developer.nvidia.com/cuda/gpus). Build the CUDA targets for
 `sm_120`; keep target architecture an explicit build setting. Enable CUDA
-language/toolkit discovery only under the proposed `STACKING_CORE_BUILD_CUDA`
+language/toolkit discovery only under `STACKING_CORE_ENABLE_CUDA`
 option. Check the CMake/toolkit requirements for that branch rather than
 assuming the current CMake 3.16 minimum covers the new integration.
 
-Keep public `Scalar = double`. First implement a device FP64 reference path
-with the same tolerances as CPU. Then measure FP32 storage/arithmetic with
-selective FP64 small solves, accumulation, or refinement where required.
-Production precision is decided by correctness and throughput measurements;
-an unvalidated global replacement of `double` with `float` is not the design.
+Keep the canonical CPU `Scalar = double`. CUDA storage, query inputs/results,
+and numerical kernels use FP32, following cuDSF_legacy's per-lane node ownership
+and lane-0 direction updates. Compare against CPU using declared FP32 tolerances
+and report unresolved geometry explicitly. The initial FP64 prototype is retained
+only as historical benchmark evidence; it is not a selectable runtime backend.
 Do not assume tensor-core acceleration is useful for irregular 3×3 and 6×6
 systems. Do not enable fast math before validating support and derivative
 accuracy.
@@ -576,7 +576,7 @@ was checked with CUDA 13.0 and architecture 120:
 cmake -S . -B build-cuda -DCMAKE_BUILD_TYPE=Release \
   -DSTACKING_CORE_ENABLE_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=120 \
   -DSTACKING_CORE_BUILD_PYTHON=ON -DPython_EXECUTABLE="$(command -v python)"
-cmake --build build-cuda --target stacking-core-python stacking-core-cuda-test -j 6
+cmake --build build-cuda --target stacking-core-python stacking-core-cuda-test stacking-core-cuda-geometry-test -j 6
 ctest --test-dir build-cuda -R 'cuda|posegen-workload|stacking-core-python-test' --output-on-failure
 ```
 
@@ -586,7 +586,7 @@ The context owns a CUDA device, a stream, and an immutable model cache keyed by
 model object identity. Identical numeric IDs do not merge different models.
 Packing preserves canonical, already-centered DSF nodes and local transforms,
 materials, bounds, inertials, scene frames, entity IDs, poses, motion, mobility,
-and solver role tags. DSF coordinates use double-precision structure-of-arrays
+and solver role tags. DSF coordinates use FP32 structure-of-arrays
 storage, with 32/64-node buckets and explicit active counts. Larger DSFs produce
 an unsupported-input status without truncation. Points and planes retain their
 geometry tags; packing them does not imply implemented GPU collision support.
@@ -633,6 +633,173 @@ link from standalone C++-only consumers; CPU-only package discovery does not
 require CUDAToolkit. Compute Sanitizer memcheck, racecheck, and initcheck report
 no errors for the CUDA workspace tests on the local GPU. These are preparation
 and resource-safety checks, not solver parity tests or speedup measurements.
+
+## Implemented GPU geometry queries (Step 3)
+
+[CudaWorkspace::evaluate](../include/stacking_core/cuda/context.hpp) accepts
+batched [typed queries](../include/stacking_core/cuda/queries.hpp) for DSF
+geometry support, compound body support, DSF–DSF contacts, target Hausdorff
+features, ground support, and box-face penetration. Each query uses one full
+warp, with active nodes distributed over 32/64-node buckets. All numerical
+arithmetic and storage use FP32; no fast-math compilation is enabled. Maximum
+projection normalization and the model's coefficient cutoff match the CPU
+support equations. Local geometry offsets, world translation derivatives, and
+right body rotation derivatives are preserved. CPU canonical models remain in
+double precision; packing converts them to FP32 and rejects out-of-range values.
+
+The layout follows the [cuDSF warp collision kernel](../../../learn_cuda/cuDSF_legacy/src/implementations/device/dsf32_collision_detection_warp.cu):
+DSF–DSF contact warps load one or two nodes per lane once and retain them across
+direction iterations. Lane 0 performs the small trust-region update and
+broadcasts the direction and stopping decision. Compound supports still visit
+components sequentially, loading the component's nodes as needed. Integer powers
+use repeated squaring, as in cuDSF's math helpers. Stacking-core's normalized
+support equations and tangent curvature are preserved.
+
+Support/ground/box, contact, and Hausdorff have separate kernels. The existing
+mixed-query API preserves result order and launches only the kinds present in
+the batch. Each kernel skips other kinds at whole-warp granularity. There is no
+full per-thread result object: lanes initialize and write the global output
+cooperatively. Lanes 0–11 each own one Jacobian column. Lane 0 factors the 3×3
+system, broadcasts scalar LU rows/pivots, and each participating lane solves its
+own right-hand side. No lane holds a full 3×12 matrix.
+
+For FP32 stability, support curvature is accumulated as an equivalent weighted
+covariance instead of subtracting large outer products. The support value uses
+the normalized power sum directly. Near stationarity, when predicted and actual
+objective changes are both within an FP32 rounding allowance, a decreasing
+tangent residual resolves the trust-region acceptance tie. Default direction
+tolerance remains 1e-6; roundoff does not silently enlarge it.
+
+Contact and Hausdorff queries return witnesses, normals, signed gaps, selected
+component indices, and full 12-column pose Jacobians (first body, then second).
+For Hausdorff, the first body is the target and the second is the candidate.
+The implicit 3×3 derivative system uses a pivoted solve, a scale-relative pivot
+guard, and a backward-error check. It does not form an explicit inverse.
+Support, ground, and box queries use the first six pose columns. Ground is one
+geometry against a horizontal height; box is compound support against the
+oriented face `dot(direction, point) = bound`, with positive penetration clamped
+at zero. The pose objective's weights and penalties belong to Step 5.
+
+Execution status and direction termination are separate. A `success` status
+means finite query/derivative evaluation; inspect `termination` and `residual`
+before using an optimized feature's derivatives. `iteration_limit` or `stalled`
+can accompany CPU agreement without establishing a stationary solution.
+`ill_conditioned` marks a rejected implicit solve or an unresolved near-zero
+gap; its derivative fields must not be consumed. For DSF contacts, witness
+separation at or below `8 * FLT_EPSILON * max(norm(point_first), norm(point_second))`
+is unresolved for the signed-distance derivative. Geometric witnesses, normal,
+gap and convergence diagnostics remain available. A future posegen integration
+must handle this status explicitly; there is no automatic CPU retry. Pivot and residual checks do not guarantee forward accuracy
+for every geometry. Compound feature transitions also make finite-difference
+comparisons inappropriate when the selected component changes.
+
+`detect_pairs` performs transformed body and geometry AABB tests with an explicit
+margin and deterministic compaction. FP32 bounds round outward and include a
+transform-rounding allowance, so extra boundary pairs can be retained. It preserves SceneView order and local
+geometry identity. The caller can exclude target tags and select candidate
+pairs with the candidate second. Pair indices refer to the per-job geometry
+instance array; `download()` supplies the mapping to bodies and local geometries.
+An overflow invalidates that job and returns no partial pair set; re-upload
+before retrying. Included plane/point collision geometry is explicitly
+unsupported. Compound support follows CPU posegen by selecting among DSFs.
+
+Query buffers allocate lazily, reuse their high-water capacity, and count toward
+`allocated_bytes`. Queries per job are bounded by the workspace's pair capacity.
+This first API synchronously uploads queries and downloads results; numerical
+kernels execute on the GPU. Device-resident contact graph assembly and objective
+integration are later steps. Python exposes these APIs when
+`cuda_capabilities()['geometry_queries']` is true; `posegen_solve` and
+`simulation_solve` remain false. CUDA builds report
+`geometry_precision='float32'`, and Python result arrays have dtype `float32`.
+
+```python
+query = stacking_core.CudaQuery()
+query.kind = stacking_core.CudaQueryKind.contact
+query.job, query.first, query.second = 0, 0, 1
+query.geometry_first = query.geometry_second = 0
+result = workspace.evaluate([query])[0]  # after upload_posegen(...)
+assert result.status == stacking_core.CudaQueryStatus.success
+# Check result.termination before using optimized-feature derivatives.
+```
+
+Initial numerical comparisons are deliberately restricted to **sharpness < 25**.
+Synthetic support tests use 2, 10, 20, and 24, 6–64 nodes, scales from 1e-4 to
+1e4, rotated frames, local offsets, and zero-node supports. Contact tests cover
+penetration, separation, reversed pairs, and independent finite differences of
+gap, witness, and normal derivatives. Target, support, ground, and box derivatives
+also have finite-difference checks. Overflow, inactive slots, unsupported
+geometry, role ordering, and query-buffer reuse are exercised.
+
+The [retained-workload test](../benchmarks/test_cuda_geometry.py) compares 24
+scenes (one per worker from tabletop-placed3 and excavator-recorded22), including
+746 tabletop and 5,622 excavator contact pairs, against CPU supports, collision
+pairs, gaps, and full Jacobians where resolvable. All 6,368 feature comparisons
+pass; 5,816 contacts also pass derivative comparisons. The remaining 552
+excavator contacts are explicitly flagged near-zero-gap cases. Tests independently
+check their CPU gaps are below an FP32-scale resolution bound and do not count
+them as derivative agreement. It caps sharpness at 24 in an in-memory test
+copy only; the frozen corpus, original CPU baseline, and runtime models remain
+unchanged. These are geometry comparisons on modified-sharpness fixtures, not
+replays of the original full solver's outputs.
+
+Declared FP32 comparison tolerances are `tol * (1 + abs(reference))`: support
+height 2e-5, contact gap/witnesses/normal 5e-5, contact Jacobians 2e-3, and target
+Hausdorff values/Jacobians 2e-5. Support vectors and matrices use reference-norm
+scaling with tolerance 2e-5 to cover the tested geometry scales. Central finite
+differences use a 2e-3 step, with tolerances of 5e-4 for support/ground/box,
+2e-3 for contact gap, 5e-3 for contact witnesses, 1e-3 for contact normal, and
+2e-3 for a smooth, converged Hausdorff feature. A nonconverged compound Hausdorff
+case is checked for CPU parity separately. Higher sharpness has not been accepted
+for numerical parity. No sharpness clamp or CPU retry is silently applied at runtime.
+
+On the local RTX 5060 Ti, all eight selected CUDA/Python/posegen tests and all
+three selected CPU-only regressions pass. Compute Sanitizer memcheck,
+racecheck, initcheck, and synccheck report no errors for the FP32 geometry test.
+Installed query APIs also pass standalone C++-only linking and Python import/
+execution checks.
+
+### FP32 resources and measured query throughput
+
+Final CUDA 13.0 `-O3`, `sm_120` compiler reports show zero stack allocation and
+zero spill loads/stores in every geometry kernel:
+
+| Kernel | Registers/thread | Theoretical occupancy at 128 threads/block |
+| --- | ---: | ---: |
+| Support/ground/box | 90 | 41.67% |
+| DSF–DSF contact | 96 | 41.67% |
+| Hausdorff | 127 | 33.33% |
+| Pair detection | 66 | 58.33% |
+
+The previous combined FP64 query kernel used 255 registers, a 2,912-byte stack,
+and had 16.67% theoretical occupancy. These are compiler/CUDA occupancy API
+measurements, not proof of full GPU utilization. Runtime performance counters
+remain unavailable because Nsight Compute returns `ERR_NVGPUCTRPERM`.
+
+The [query benchmark](../benchmarks/cuda_queries.cpp) uses 32-node, sharpness-20,
+two-body contacts and reports warmed host-to-host batch latency including query
+upload and result download. It excludes scene upload and initial allocation.
+Five alternating runs of each version, with five warmups and 30 timed calls per
+batch, produced these median latencies:
+
+| Queries/batch | Previous FP64 | Revised FP32 | Ratio |
+| --- | ---: | ---: | ---: |
+| 32 | 0.7234 ms | 0.04164 ms | 17.4× |
+| 128 | 0.7176 ms | 0.04914 ms | 14.6× |
+| 512 | 2.5970 ms | 0.08207 ms | 31.6× |
+
+Both versions converged on every benchmark query in five direction iterations;
+maximum tangent residuals were about 3.2e-10 (FP64) and 4.7e-7 (FP32). This
+measures the combined precision/layout/numerical rewrite against the initial
+prototype, not an isolated FP32 effect, and not full posegen or MCTS speedup.
+Raw runs, compiler reports, source hashes, and limits are retained in
+[cuda-geometry-fp32.json](../benchmarks/results/cuda-geometry-fp32.json).
+Build/run with `cmake --build build-cuda --target stacking-core-cuda-query-benchmark`
+and `build-cuda/test/cuda/stacking-core-cuda-query-benchmark`.
+
+Query-type dispatch is uniform within each warp. Node masking, lane-0 updates,
+and column ownership intentionally leave subsets of lanes active. Full-mask
+support reductions and broadcasts are reached by every lane in an active warp.
+No zero-divergence or full-utilization claim follows from the spill-free report.
 
 ## Implementation sequence and acceptance evidence
 
