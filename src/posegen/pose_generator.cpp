@@ -1,6 +1,7 @@
 #include <stacking_core/posegen/pose_generator.hpp>
 
 #include "objective.hpp"
+#include "validation.hpp"
 
 #include <stacking_core/geometry/dsf_vert.hpp>
 #include <stacking_core/optimization/truncated_conjugate_gradient.hpp>
@@ -33,6 +34,9 @@ bool has_dsf(BodyInstance const& body) {
   return false;
 }
 
+}  // namespace
+
+namespace posegen_detail {
 void validate_config(posegen_config_t const& config) {
   auto finite = [](Scalar value) { return std::isfinite(value); };
   auto const& tr = config.trust_region;
@@ -121,7 +125,10 @@ void validate_problem(posegen_problem_t const& problem) {
   }
 }
 
-}  // namespace
+}  // namespace posegen_detail
+
+using posegen_detail::validate_config;
+using posegen_detail::validate_problem;
 
 class PoseGenerator::Impl {
 public:

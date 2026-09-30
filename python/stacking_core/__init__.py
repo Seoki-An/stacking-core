@@ -3,7 +3,7 @@
 from . import _native
 
 __all__ = [
-    "configure_excavator_ik", "excavator_ik_seed",
+    "cuda_capabilities", "configure_excavator_ik", "excavator_ik_seed",
     "Attachment", "BodyInstance", "BodyModel", "CollisionBodyPair",
     "CollisionPair", "ContactConfig", "ContactFeature", "ContactModel",
     "DirectPlanConfig", "DirectPlanProblem", "FreeMotionProblem",
@@ -36,3 +36,9 @@ __all__ = [
 ]
 
 globals().update({name: getattr(_native, name) for name in __all__})
+
+if hasattr(_native, "CudaContext"):
+    _cuda_names = ["CudaContext", "CudaWorkspace", "CudaCapacity", "CudaStatus",
+                   "CudaResource", "CudaJobStatus", "CudaPosegenBatchItem"]
+    __all__ += _cuda_names
+    globals().update({name: getattr(_native, name) for name in _cuda_names})

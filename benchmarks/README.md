@@ -292,3 +292,12 @@ Python also exposes read-only `PosegenProblem` scene/roles and a snapshot's body
 list for capture. Returned body values share immutable models but do not expose
 mutable access to the canonical snapshot. No CUDA target or numerical solver
 algorithm is introduced in this step.
+
+## CUDA preparation checks
+
+A CUDA-enabled build additionally runs `stacking-core.cuda-workload-packing`.
+It uploads all 256 frozen stages of the recorded 22-stone excavator case,
+checks body/geometry counts and immutable model reuse, and deliberately tests
+an undersized workspace. It requires neither stacking-apps nor the original
+`.stack` file. It exercises packing only; GPU numerical replay and performance
+comparisons begin when the numerical kernels are implemented.

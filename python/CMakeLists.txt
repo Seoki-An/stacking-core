@@ -14,6 +14,7 @@ find_package(nanobind CONFIG REQUIRED)
 nanobind_add_module(
   stacking-core-python
   bindings.cpp
+  bindings_cuda.cpp
   bindings_simulation.cpp
   bindings_scene.cpp
   bindings_kinematics.cpp
@@ -32,6 +33,10 @@ target_link_libraries(
     stacking-core-planner
     stacking-core-planner-excavator
 )
+if(STACKING_CORE_ENABLE_CUDA)
+  target_link_libraries(stacking-core-python PRIVATE stacking-core-posegen-cuda)
+  target_compile_definitions(stacking-core-python PRIVATE STACKING_CORE_ENABLE_CUDA=1)
+endif()
 set(
   STACKING_CORE_PYTHON_OUTPUT_DIR
   "${PROJECT_BINARY_DIR}/python/stacking_core"
@@ -77,12 +82,14 @@ install(
   DESTINATION "${STACKING_CORE_PYTHON_INSTALL_DIR}/stacking_core"
 )
 
+get_filename_component(stacking_core_python_path "${STACKING_CORE_PYTHON_OUTPUT_DIR}" DIRECTORY)
+
 if(BUILD_TESTING)
   add_test(
     NAME stacking-core.posegen-workload
     COMMAND
       "${CMAKE_COMMAND}" -E env
-      "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
+      "PYTHONPATH=${stacking_core_python_path}"
       "OPENBLAS_NUM_THREADS=1" "OMP_NUM_THREADS=1" "MKL_NUM_THREADS=1"
       "${Python_EXECUTABLE}"
       "${PROJECT_SOURCE_DIR}/benchmarks/test_posegen_workload.py"
@@ -91,7 +98,15 @@ if(BUILD_TESTING)
     NAME stacking-core-python-test
     COMMAND
       "${CMAKE_COMMAND}" -E env
-      "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
+      "PYTHONPATH=${stacking_core_python_path}"
       "${Python_EXECUTABLE}" "${PROJECT_BINARY_DIR}/python/test_bindings.py"
   )
+endif()
+
+if(BUILD_TESTING AND STACKING_CORE_ENABLE_CUDA)
+  add_test(NAME stacking-core.cuda-workload-packing
+    COMMAND "${CMAKE_COMMAND}" -E env
+      "PYTHONPATH=${stacking_core_python_path}"
+      "OPENBLAS_NUM_THREADS=1" "OMP_NUM_THREADS=1" "MKL_NUM_THREADS=1"
+      "${Python_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/benchmarks/test_cuda_packing.py")
 endif()

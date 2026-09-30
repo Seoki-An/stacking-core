@@ -1,0 +1,6 @@
+add_executable(stacking-core-cuda-test cuda_test.cpp append_test.cu)
+target_link_libraries(stacking-core-cuda-test PRIVATE stacking-core-posegen-cuda CUDA::cudart)
+set_target_properties(stacking-core-cuda-test PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
+add_test(NAME stacking-core.cuda-packing COMMAND stacking-core-cuda-test --host)
+add_test(NAME stacking-core.cuda-workspace COMMAND stacking-core-cuda-test)
+set_tests_properties(stacking-core.cuda-workspace PROPERTIES SKIP_RETURN_CODE 77)

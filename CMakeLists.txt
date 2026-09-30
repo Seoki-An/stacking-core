@@ -12,6 +12,19 @@ option(
   OFF
 )
 
+option(STACKING_CORE_ENABLE_CUDA "Build optional CUDA storage and batch preparation" OFF)
+if(STACKING_CORE_ENABLE_CUDA)
+  if(CMAKE_VERSION VERSION_LESS 3.24)
+    message(FATAL_ERROR "The optional CUDA build requires CMake 3.24 or newer")
+  endif()
+  # Set this explicitly for redistributable builds.
+  if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
+    set(CMAKE_CUDA_ARCHITECTURES native)
+  endif()
+  enable_language(CUDA)
+  find_package(CUDAToolkit REQUIRED)
+endif()
+
 include(CMakePackageConfigHelpers)
 include(GNUInstallDirs)
 

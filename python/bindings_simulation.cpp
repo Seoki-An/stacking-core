@@ -1,4 +1,5 @@
 #include "bindings_common.hpp"
+#include "bindings_posegen.hpp"
 
 #include <stacking_core/posegen.hpp>
 #include <stacking_core/simulation.hpp>
@@ -42,10 +43,6 @@ struct python_simulation_result_t {
   python_scene_snapshot_t snapshot;
   std::vector<contact_t> contacts;
   simulation_solver_stats_t solver;
-};
-
-struct python_posegen_problem_t {
-  posegen_problem_t value;
 };
 
 python_simulation_result_t python_result(simulation_result_t result) {

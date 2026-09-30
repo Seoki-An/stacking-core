@@ -14,7 +14,9 @@ making data contiguous, preserving numerical behavior, and executing the whole
 evaluation pipeline with bounded storage. Hundreds of jobs are a throughput
 target, not an established speedup or a requirement to wait for a full batch.
 
-This is a design proposal, not an implemented backend. It is based on the local
+The numerical GPU solvers below remain a design proposal. Step 1 profiling and
+Step 2 CUDA storage/batch preparation are implemented; no GPU posegen or
+simulation solve is available yet. The original design is based on the local
 stacking-core checkout at `65b81bd`, stacking-apps, and
 `~/workspace/learn_cuda/cuDSF_legacy`. Capacity examples and kernel assignments
 below are proposed starting points; performance and production precision still
@@ -560,6 +562,77 @@ those reductions and per-environment active masks into native/device execution;
 return final state, metrics, and requested trajectory samples. Preserve phase
 transitions and explicit velocity resets, and clear warm state between unrelated
 branches. Do not copy every body pose and velocity to Python at every timestep.
+
+## Implemented CUDA infrastructure (Step 2)
+
+`STACKING_CORE_ENABLE_CUDA` defaults to `OFF`. Enabling it adds the exported
+`stacking-core::cuda` and `stacking-core::posegen-cuda` targets; the CPU targets
+and convenience target acquire no CUDA dependency. The CUDA build requires
+CMake 3.24 or newer. The default architecture is the local GPU (`native`);
+set an explicit architecture for a redistributable build. The local RTX 5060 Ti
+was checked with CUDA 13.0 and architecture 120:
+
+```sh
+cmake -S . -B build-cuda -DCMAKE_BUILD_TYPE=Release \
+  -DSTACKING_CORE_ENABLE_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=120 \
+  -DSTACKING_CORE_BUILD_PYTHON=ON -DPython_EXECUTABLE="$(command -v python)"
+cmake --build build-cuda --target stacking-core-python stacking-core-cuda-test -j 6
+ctest --test-dir build-cuda -R 'cuda|posegen-workload|stacking-core-python-test' --output-on-failure
+```
+
+The public interfaces are [CudaContext/CudaWorkspace](../include/stacking_core/cuda/context.hpp)
+and [posegen batch preparation](../include/stacking_core/posegen/cuda.hpp).
+The context owns a CUDA device, a stream, and an immutable model cache keyed by
+model object identity. Identical numeric IDs do not merge different models.
+Packing preserves canonical, already-centered DSF nodes and local transforms,
+materials, bounds, inertials, scene frames, entity IDs, poses, motion, mobility,
+and solver role tags. DSF coordinates use double-precision structure-of-arrays
+storage, with 32/64-node buckets and explicit active counts. Larger DSFs produce
+an unsupported-input status without truncation. Points and planes retain their
+geometry tags; packing them does not imply implemented GPU collision support.
+
+A workspace allocates padded body/geometry arrays and base pair/contact/incidence
+topology storage once. `upload_posegen_batch` validates CPU posegen inputs,
+rejects non-ADMM methods explicitly, and uploads scenes and role tags. It does
+not solve, upload solver configurations, assemble contacts, or cache backgrounds.
+Those numerical data and algorithms belong to later steps. Upload/download are
+synchronous in this first version. Calls sharing a context are serialized;
+workspaces retain their context and source snapshots, and allocations are freed
+on their owning device even after the public context wrapper is destroyed.
+
+Every upload resets unused slots and topology counters. Body/geometry capacity
+errors and unsupported DSF sizes are per-job statuses; failed jobs have no active
+bodies or geometries. Batch-size overflow and malformed inputs throw before
+replacing the prior batch. The device append helper checks capacity atomically
+before returning a writable slot, invalidates the whole job on overflow, and
+never grows the count past capacity. An overflow's `required` field is a lower
+bound, not necessarily the final number that a larger solve would generate.
+No automatic retry or numerical fallback is implemented yet; the caller chooses
+a larger workspace or CPU execution.
+
+Python always exposes `cuda_capabilities()`, including build availability,
+devices, and runtime errors. It explicitly reports `posegen_solve=False` and
+`simulation_solve=False`. CUDA builds additionally expose preparation types:
+
+```python
+info = stacking_core.cuda_capabilities()
+context = stacking_core.CudaContext(0)
+workspace = context.create_workspace(stacking_core.CudaCapacity.small(batch=32))
+item = stacking_core.CudaPosegenBatchItem(7, problem, config)
+statuses = workspace.upload_posegen([item])  # prepares data only
+assert statuses[0].status == stacking_core.CudaStatus.ready
+```
+
+Validation covers 32/64-node packing and padding, transformed compound geometry,
+model-ID collisions, Small/Medium workspaces, reordered views, mixed overflow
+jobs, unsupported node counts, slot reuse, ownership, and concurrent device
+pair/contact/incidence overflow. The [retained 22-stone packing test](../benchmarks/test_cuda_packing.py)
+uploads all 256 native stage inputs without stacking-apps or the deleted `.stack`
+file. CPU-only and CUDA-enabled Python checks pass, and both installed packages
+link from standalone C++-only consumers; CPU-only package discovery does not
+require CUDAToolkit. Compute Sanitizer memcheck, racecheck, and initcheck report
+no errors for the CUDA workspace tests on the local GPU. These are preparation
+and resource-safety checks, not solver parity tests or speedup measurements.
 
 ## Implementation sequence and acceptance evidence
 

@@ -1,5 +1,7 @@
 #include "bindings_common.hpp"
 
+namespace stacking_core::python { void bind_cuda(nanobind::module_&); }
+
 namespace nb = nanobind;
 
 NB_MODULE(_native, module) {
@@ -7,6 +9,7 @@ NB_MODULE(_native, module) {
 
   stacking_core::python::bind_simulation(module);
   stacking_core::python::bind_scene(module);
+  stacking_core::python::bind_cuda(module);
   stacking_core::python::bind_kinematics(module);
   stacking_core::python::bind_planner_types(module);
   stacking_core::python::bind_planner_grasp(module);
