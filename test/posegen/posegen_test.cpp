@@ -117,7 +117,12 @@ void require_solver_stats(
     solver.objective_evals);
   require(std::isfinite(solver.grad_norm));
   require(std::isfinite(solver.trust_region_radius));
-  require(solver.force_solver.iters > 0);
+  // The augmented Lagrangian counts trust-region steps, which are zero when
+  // the warm start already meets the tolerance.
+  require(
+    solver.force_solver.iters > 0 ||
+    config.force_solver.method ==
+      posegen_force_solver_e::augmented_lagrangian);
   require(solver.force_solver.iters <= config.force_solver.max_iters);
   require(std::isfinite(solver.force_solver.primal_residual));
   require(std::isfinite(solver.force_solver.dual_residual));
@@ -208,14 +213,23 @@ int main() {
     .targets = {},
     .boundaries = {},
   });
+  // The stack, multi, and boundary values are no longer diffsim's. The pose
+  // objective now includes the force solve's rho regularization, so its value
+  // is the minimum whose envelope gradient the pose update uses, and the cone
+  // KKT multiplier counts rho from both node copies of a pair contact. With
+  // that gradient the candidate slides off the lower cube, as it already did
+  // with exact force solves; only diffsim's force error kept it on top.
   require_pose_near(
     stack.optimal_pose,
-    Vector3 {0.1001974763390623, 0.0, 1.4173060772672321},
+    Vector3 {1.0424718098499959, 2.0362574354803121e-5, 0.4065607395064405},
     Quaternion {
-      0.99999999996657574, 0.0, 8.1760890823788104e-6, 0.0},
+      0.99999999758509306,
+      3.7678656393398586e-7,
+      4.8068321982092811e-5,
+      5.0190718264340568e-5},
     5e-7);
-  require(std::abs(stack.c_feq - 0.0094316596616706716) < 1e-9);
-  require(std::abs(stack.c_gap - 0.10262317984041754) < 1e-9);
+  require(std::abs(stack.c_feq - 0.0094668109339855616) < 1e-9);
+  require(std::abs(stack.c_gap - 0.10344022547373083) < 1e-9);
   require_solver_stats(stack, config);
 
   scene_t target_scene = make_scene({
@@ -257,11 +271,11 @@ int main() {
   });
   require_pose_near(
     multi.optimal_pose,
-    Vector3 {0.0, 0.0, 1.4776279677916129},
+    Vector3 {0.0, 0.0, 1.4776280189644604},
     Quaternion::Identity(),
     1e-8);
-  require(std::abs(multi.c_feq - 0.0058921289971417849) < 1e-10);
-  require(std::abs(multi.c_gap - 0.082628386011444011) < 1e-9);
+  require(std::abs(multi.c_feq - 0.0059107205033017982) < 1e-10);
+  require(std::abs(multi.c_gap - 0.082628283666998384) < 1e-9);
   require(multi.candidate_contact_forces.cols() == 2);
   require_solver_stats(multi, config);
 
@@ -284,27 +298,29 @@ int main() {
   require_pose_near(
     boundary.optimal_pose,
     Vector3 {
-      1.0458150563825335,
-      -0.00080235114879420599,
-      0.40675094064777667},
+      1.2704839564787143,
+      0.06331271735567244,
+      0.40750503930515813},
     Quaternion {
-      0.99976330704095429,
-      2.78079000345705e-5,
-      7.912251342998839e-5,
-      0.021755984484352654},
+      0.93035826914641262,
+      -0.00076388642025809804,
+      0.0017764033236507147,
+      -0.36664663083091337},
     2e-6);
-  require(std::abs(boundary.c_feq - 0.0062673909671058861) < 1e-9);
-  require(std::abs(boundary.c_gap - 0.10325035190866688) < 1e-8);
+  require(std::abs(boundary.c_feq - 0.0040928382001597704) < 1e-9);
+  require(std::abs(boundary.c_gap - 0.1027534349009509) < 1e-8);
   require_solver_stats(boundary, config);
 
   // The interior-point backend solves the same force subproblem directly over
   // one force per contact. It must reach the same pose as the graph solver.
+  // The stack scene would not do: it ends on the ground, where the position
+  // along the ground is nearly free and each backend stops somewhere else.
   scene_t admm_scene = make_scene({
-    make_body(1, cube, Vector3 {0.1, 0.0, 1.4}),
+    make_body(1, two_cube, Vector3 {0.0, 0.0, 1.4}),
     make_body(2, cube, Vector3 {0.0, 0.0, 0.5}),
   });
   scene_t interior_scene = make_scene({
-    make_body(1, cube, Vector3 {0.1, 0.0, 1.4}),
+    make_body(1, two_cube, Vector3 {0.0, 0.0, 1.4}),
     make_body(2, cube, Vector3 {0.0, 0.0, 0.5}),
   });
   posegen_config_t interior_config = diffsim_reference_config();

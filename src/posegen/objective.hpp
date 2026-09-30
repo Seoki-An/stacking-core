@@ -56,6 +56,7 @@ private:
   struct force_result_t {
     Scalar c_feq = 0.0;
     Scalar c_comp = 0.0;
+    Scalar c_reg = 0.0;
     std::map<EntityId, Vector6> net_wrench;
     posegen_force_solver_stats_t solver;
   };

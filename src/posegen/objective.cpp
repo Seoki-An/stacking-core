@@ -726,7 +726,13 @@ PoseObjective::force_result_t PoseObjective::solve_force(
   out.solver = solver;
   Vector6 gravity;
   gravity << 0.0, 0.0, -config_.objective.gravity, 0.0, 0.0, 0.0;
+  // The value must be the one the force solve minimizes, since the pose
+  // gradient differentiates that minimum: the regularization covers every
+  // node copy, boundaries included, and complementarity only the candidate's.
   for (auto& [id, node] : graph_.nodes()) {
+    if (node.jac.rows() > 0 && node.force) {
+      out.c_reg += 0.5 * config_.objective.rho * node.force->squaredNorm();
+    }
     if (node.boundary) {
       continue;
     }
@@ -739,8 +745,11 @@ PoseObjective::force_result_t PoseObjective::solve_force(
     out.net_wrench[id] = wrench;
     out.c_feq += 0.5 *
       (wrench.transpose() * config_.objective.k_wrench * wrench).value();
-    out.c_comp += 0.5 * config_.objective.k_comp *
-      (node.force->transpose() * node.gap.asDiagonal() * *node.force).value();
+    if (id == problem_.candidate) {
+      out.c_comp += 0.5 * config_.objective.k_comp *
+        (node.force->transpose() * node.gap.asDiagonal() * *node.force)
+          .value();
+    }
   }
   return out;
 }
@@ -751,7 +760,7 @@ objective_eval_t PoseObjective::eval(pose_t const& candidate_pose) {
   force_result_t force = solve_force(scene, candidate_pose);
 
   objective_eval_t out;
-  out.objective = force.c_feq + force.c_comp;
+  out.objective = force.c_feq + force.c_comp + force.c_reg;
   out.hess = 1e-4 * Matrix6::Identity();
   out.c_feq = force.c_feq;
   out.c_comp = force.c_comp;

@@ -268,15 +268,16 @@ posegen_force_solver_stats_t ForceGraph::solve() {
       Vector3 force_diff = Vector3::Zero();
       for (std::size_t idx = 0; idx < edge.cardinality; ++idx) {
         force_graph::node_t const& node = nodes_.at(entities[idx]);
+        // Every node copy carries its own diagonal term, so a pair contact
+        // counts rho twice and k_comp only on the candidate's copy.
+        force_diff += node.lhs_diag_base.segment<3>(3 * edge.node_indices[idx])
+          .cwiseProduct(edge.representative_force);
         if (node.boundary) {
           continue;
         }
         force_diff += edge.jac[idx] * obj.k_wrench *
           (node.jac.transpose() * *node.force + node.mass * gravity);
       }
-      Scalar const gap = std::max(edge.gap - obj.eps_comp, Scalar {0.0});
-      force_diff +=
-        (obj.rho + obj.k_comp * gap * gap) * edge.representative_force;
       Vector3 const grad = cone_grad(
         edge.representative_force, edge.friction, obj.eps_cone);
       edge.contact_multiplier = -grad.dot(force_diff) / grad.squaredNorm();
