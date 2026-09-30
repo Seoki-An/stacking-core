@@ -25,7 +25,7 @@ __all__ = [
     "PlannerSolverStats", "PlannerTimings", "PlanningStage", "PoseGenerator", "PosegenConfig",
     "PosegenForceSolver", "PosegenForceSolverConfig", "PosegenForceSolverStats",
     "PosegenHausdorffConfig", "PosegenObjectiveConfig", "PosegenProblem",
-    "PosegenResult", "PosegenSolverStats", "PosegenTrustRegionConfig",
+    "PosegenResult", "PosegenProfile", "PosegenEvaluationProfile", "PosegenSolverStats", "PosegenTrustRegionConfig",
     "RegraspConfig", "RegraspProblem", "RobotState", "SceneSnapshot",
     "SceneView", "SimulationConfig", "SimulationResult", "Simulator",
     "SolveStatus", "SolverConfig", "SolverStats", "StablePoseConfig",

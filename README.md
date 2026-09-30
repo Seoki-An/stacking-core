@@ -2,6 +2,10 @@
 
 Refactored core library for the stacking project.
 
+The [GPU design](docs/gpu-design.md) and
+[posegen workload baseline](benchmarks/README.md) describe the planned CUDA path
+and its measured CPU reference.
+
 ## Build
 
 ```bash

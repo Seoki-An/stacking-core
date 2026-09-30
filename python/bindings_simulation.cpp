@@ -340,6 +340,14 @@ void stacking_core::python::bind_simulation(nb::module_ &module) {
                    [](python_scene_snapshot_t const &scene) {
                      return scene.value->bodyCount();
                    })
+      .def_prop_ro("bodies", [](python_scene_snapshot_t const &scene) {
+        std::vector<BodyInstance> bodies;
+        bodies.reserve(scene.value->bodyCount());
+        for (std::size_t index = 0; index < scene.value->bodyCount(); ++index) {
+          bodies.push_back(scene.value->body(index));
+        }
+        return bodies;
+      })
       .def("body_pose",
            [](python_scene_snapshot_t const &scene, std::uint64_t id) {
              return pose_vector(
@@ -473,7 +481,19 @@ void stacking_core::python::bind_simulation(nb::module_ &module) {
            }),
            nb::arg("scene"), nb::arg("candidate"),
            nb::arg("targets") = std::vector<std::uint64_t>{},
-           nb::arg("boundaries") = std::vector<std::uint64_t>{});
+           nb::arg("boundaries") = std::vector<std::uint64_t>{})
+      .def_prop_ro("scene", [](python_posegen_problem_t const &problem) {
+        return python_scene_snapshot_t{problem.value.scene.snapshotPtr()};
+      })
+      .def_prop_ro("candidate", [](python_posegen_problem_t const &problem) {
+        return problem.value.candidate.value();
+      })
+      .def_prop_ro("targets", [](python_posegen_problem_t const &problem) {
+        return python_entity_ids(problem.value.targets);
+      })
+      .def_prop_ro("boundaries", [](python_posegen_problem_t const &problem) {
+        return python_entity_ids(problem.value.boundaries);
+      });
 
   nb::class_<posegen_force_solver_stats_t>(module, "PosegenForceSolverStats")
       .def_ro("iters", &posegen_force_solver_stats_t::iters)
@@ -493,6 +513,36 @@ void stacking_core::python::bind_simulation(nb::module_ &module) {
               &posegen_solver_stats_t::scene_graph_rebuilds)
       .def_ro("scene_graph_reuses", &posegen_solver_stats_t::scene_graph_reuses)
       .def_ro("force_solver", &posegen_solver_stats_t::force_solver);
+
+  nb::class_<posegen_evaluation_profile_t>(module, "PosegenEvaluationProfile")
+      .def_ro("body_pairs", &posegen_evaluation_profile_t::body_pairs)
+      .def_ro("geometry_pairs", &posegen_evaluation_profile_t::geometry_pairs)
+      .def_ro("candidate_queries", &posegen_evaluation_profile_t::candidate_queries)
+      .def_ro("force_nodes", &posegen_evaluation_profile_t::force_nodes)
+      .def_ro("ground_contacts", &posegen_evaluation_profile_t::ground_contacts)
+      .def_ro("pair_contacts", &posegen_evaluation_profile_t::pair_contacts)
+      .def_ro("incidences", &posegen_evaluation_profile_t::incidences)
+      .def_ro("max_body_degree", &posegen_evaluation_profile_t::max_body_degree)
+      .def_ro("body_degrees", &posegen_evaluation_profile_t::body_degrees)
+      .def_ro("force_solver", &posegen_evaluation_profile_t::force_solver)
+      .def_ro("accepted", &posegen_evaluation_profile_t::accepted)
+      .def_ro("collision_seconds", &posegen_evaluation_profile_t::collision_seconds)
+      .def_ro("graph_seconds", &posegen_evaluation_profile_t::graph_seconds)
+      .def_ro("force_seconds", &posegen_evaluation_profile_t::force_seconds)
+      .def_ro("evaluation_seconds", &posegen_evaluation_profile_t::evaluation_seconds);
+
+  nb::class_<posegen_profile_t>(module, "PosegenProfile")
+      .def_ro("bodies", &posegen_profile_t::bodies)
+      .def_ro("geometries_per_body", &posegen_profile_t::geometries_per_body)
+      .def_ro("nodes_per_dsf", &posegen_profile_t::nodes_per_dsf)
+      .def_ro("scene_body_pairs", &posegen_profile_t::scene_body_pairs)
+      .def_ro("scene_geometry_pairs", &posegen_profile_t::scene_geometry_pairs)
+      .def_ro("scene_ground_contacts", &posegen_profile_t::scene_ground_contacts)
+      .def_ro("scene_pair_contacts", &posegen_profile_t::scene_pair_contacts)
+      .def_ro("scene_reused", &posegen_profile_t::scene_reused)
+      .def_ro("setup_seconds", &posegen_profile_t::setup_seconds)
+      .def_ro("solve_seconds", &posegen_profile_t::solve_seconds)
+      .def_ro("evaluations", &posegen_profile_t::evaluations);
 
   nb::class_<posegen_result_t>(module, "PosegenResult")
       .def_prop_ro("optimal_pose",
@@ -534,6 +584,19 @@ void stacking_core::python::bind_simulation(nb::module_ &module) {
              python_posegen_problem_t const &problem) {
             nb::gil_scoped_release release;
             return generator.solve(problem.value);
+          },
+          nb::arg("problem"))
+      .def(
+          "solve_profiled",
+          [](PoseGenerator &generator,
+             python_posegen_problem_t const &problem) {
+            posegen_profile_t profile;
+            posegen_result_t result;
+            {
+              nb::gil_scoped_release release;
+              result = generator.solve(problem.value, &profile);
+            }
+            return nb::make_tuple(std::move(result), std::move(profile));
           },
           nb::arg("problem"));
 

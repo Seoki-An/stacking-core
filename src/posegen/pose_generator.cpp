@@ -6,6 +6,7 @@
 #include <stacking_core/optimization/truncated_conjugate_gradient.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <set>
@@ -140,17 +141,41 @@ public:
     }
   }
 
-  posegen_result_t solve(posegen_problem_t const& problem) {
+  posegen_result_t solve(
+      posegen_problem_t const& problem, posegen_profile_t* profile) {
+    using clock_t = std::chrono::steady_clock;
+    auto const start = profile ? clock_t::now() : clock_t::time_point {};
+    if (profile) {
+      *profile = {};
+    }
     validate_problem(problem);
-    if (!objective_ || !objective_->can_reuse(problem)) {
+    bool const reuse = objective_ && objective_->can_reuse(problem);
+    if (!reuse) {
       objective_ =
         std::make_unique<posegen_detail::PoseObjective>(config_, problem);
     } else {
       objective_->begin_solve(problem);
     }
     posegen_detail::PoseObjective& objective = *objective_;
+    if (profile) {
+      objective.profile_scene(*profile);
+      profile->scene_reused = reuse;
+      profile->setup_seconds =
+        std::chrono::duration<double>(clock_t::now() - start).count();
+    }
+    auto eval = [&](pose_t const& pose) {
+      posegen_evaluation_profile_t* evaluation = nullptr;
+      if (profile) {
+        profile->evaluations.emplace_back();
+        evaluation = &profile->evaluations.back();
+      }
+      return objective.eval(pose, evaluation);
+    };
     pose_t pose = problem.scene.body(problem.candidate).frameFromBody();
-    posegen_detail::objective_eval_t current = objective.eval(pose);
+    posegen_detail::objective_eval_t current = eval(pose);
+    if (profile) {
+      profile->evaluations.back().accepted = true;
+    }
     Matrix6 hess = current.hess;
     Scalar delta = config_.trust_region.delta_init;
     posegen_solver_stats_t solver;
@@ -172,7 +197,7 @@ public:
         pose.position + step.head<3>(),
         pose.orientation * exp_rotation(step.tail<3>()),
       };
-      posegen_detail::objective_eval_t next = objective.eval(next_pose);
+      posegen_detail::objective_eval_t next = eval(next_pose);
       ++solver.objective_evals;
       solver.scene_graph_rebuilds = next.scene_graph_rebuilds;
       solver.scene_graph_reuses = next.scene_graph_reuses;
@@ -200,6 +225,9 @@ public:
         pose = std::move(next_pose);
         current = std::move(next);
         ++solver.accepted_iters;
+        if (profile) {
+          profile->evaluations.back().accepted = true;
+        }
       }
       if (rho < config_.trust_region.delta_lower_thresh) {
         delta *= config_.trust_region.delta_reduction_rate;
@@ -222,6 +250,10 @@ public:
     Matrix3X force_matrix(3, static_cast<Eigen::Index>(candidate_forces.size()));
     for (std::size_t idx = 0; idx < candidate_forces.size(); ++idx) {
       force_matrix.col(static_cast<Eigen::Index>(idx)) = candidate_forces[idx];
+    }
+    if (profile) {
+      profile->solve_seconds =
+        std::chrono::duration<double>(clock_t::now() - start).count();
     }
     return posegen_result_t {
       .optimal_pose = std::move(pose),
@@ -257,8 +289,9 @@ void PoseGenerator::setConfig(posegen_config_t config) {
   impl_->set_config(std::move(config));
 }
 
-posegen_result_t PoseGenerator::solve(posegen_problem_t const& problem) {
-  return impl_->solve(problem);
+posegen_result_t PoseGenerator::solve(
+    posegen_problem_t const& problem, posegen_profile_t* profile) {
+  return impl_->solve(problem, profile);
 }
 
 }  // namespace stacking_core

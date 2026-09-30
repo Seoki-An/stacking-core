@@ -2,6 +2,7 @@
 
 #include <stacking_core/scene/view.hpp>
 
+#include <cstddef>
 #include <map>
 #include <vector>
 
@@ -108,6 +109,47 @@ struct posegen_solver_stats_t {
   int scene_graph_rebuilds = 0;
   int scene_graph_reuses = 0;
   posegen_force_solver_stats_t force_solver;
+};
+
+// Optional diagnostic trace. Counts include every evaluated trial, including
+// rejected trials, rather than just the contacts in the returned optimum.
+struct posegen_evaluation_profile_t {
+  // Retained broad/middle-phase pairs at the candidate margin, including
+  // background pairs. candidate_queries counts the DSF narrow-phase calls.
+  std::size_t body_pairs = 0;
+  std::size_t geometry_pairs = 0;
+  std::size_t candidate_queries = 0;
+  std::size_t force_nodes = 0;
+  // Active force factors include separated contacts admitted by the margin,
+  // and every candidate ground support. These are not final output contacts.
+  std::size_t ground_contacts = 0;
+  std::size_t pair_contacts = 0;
+  std::size_t incidences = 0;
+  std::size_t max_body_degree = 0;
+  std::vector<std::size_t> body_degrees;
+  posegen_force_solver_stats_t force_solver;
+  bool accepted = false;
+  double collision_seconds = 0.0;
+  double graph_seconds = 0.0;
+  double force_seconds = 0.0;
+  // Inclusive of collision, graph assembly, force solve, and other terms.
+  double evaluation_seconds = 0.0;
+};
+
+struct posegen_profile_t {
+  std::size_t bodies = 0;
+  std::vector<std::size_t> geometries_per_body;
+  std::vector<std::size_t> nodes_per_dsf;
+  // Cached background pair/contact counts, also reported on a reused scene.
+  std::size_t scene_body_pairs = 0;
+  std::size_t scene_geometry_pairs = 0;
+  std::size_t scene_ground_contacts = 0;
+  std::size_t scene_pair_contacts = 0;
+  bool scene_reused = false;
+  double setup_seconds = 0.0;
+  // Inclusive solve time; profiling overhead is included.
+  double solve_seconds = 0.0;
+  std::vector<posegen_evaluation_profile_t> evaluations;
 };
 
 struct posegen_result_t {

@@ -79,6 +79,15 @@ install(
 
 if(BUILD_TESTING)
   add_test(
+    NAME stacking-core.posegen-workload
+    COMMAND
+      "${CMAKE_COMMAND}" -E env
+      "PYTHONPATH=${PROJECT_BINARY_DIR}/python"
+      "OPENBLAS_NUM_THREADS=1" "OMP_NUM_THREADS=1" "MKL_NUM_THREADS=1"
+      "${Python_EXECUTABLE}"
+      "${PROJECT_SOURCE_DIR}/benchmarks/test_posegen_workload.py"
+  )
+  add_test(
     NAME stacking-core-python-test
     COMMAND
       "${CMAKE_COMMAND}" -E env

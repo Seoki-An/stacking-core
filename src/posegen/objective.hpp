@@ -35,7 +35,10 @@ public:
 
   [[nodiscard]] bool can_reuse(posegen_problem_t const& problem) const;
   void begin_solve(posegen_problem_t const& problem);
-  [[nodiscard]] objective_eval_t eval(pose_t const& candidate_pose);
+  [[nodiscard]] objective_eval_t eval(
+    pose_t const& candidate_pose,
+    posegen_evaluation_profile_t* profile = nullptr);
+  void profile_scene(posegen_profile_t& profile) const;
 
 private:
   struct ground_contact_t {
@@ -76,7 +79,8 @@ private:
   void compute_scene_components();
   [[nodiscard]] force_result_t solve_force(
     std::shared_ptr<SceneSnapshot const> const& scene,
-    pose_t const& candidate_pose);
+    pose_t const& candidate_pose,
+    posegen_evaluation_profile_t* profile);
   [[nodiscard]] hausdorff_result_t solve_hausdorff(
     BodyInstance const& target,
     BodyInstance const& candidate) const;
@@ -92,6 +96,8 @@ private:
   std::map<std::pair<EntityId, EntityId>, std::vector<pair_contact_t>>
     scene_pair_contacts_;
   std::map<EntityId, EntityId> scene_component_;
+  std::size_t scene_body_pairs_ = 0;
+  std::size_t scene_geometry_pairs_ = 0;
   ForceGraph graph_;
   bool scene_graph_ready_ = false;
   std::set<EntityId> graph_reachable_;

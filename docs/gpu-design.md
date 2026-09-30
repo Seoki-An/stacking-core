@@ -1,0 +1,608 @@
+# GPU parallel pose generation and simulation
+
+This proposal adds an optional CUDA execution path to stacking-core, starting
+with batches of independent posegen problems and extending to simulation
+rollouts. The target machine has an RTX 5060 Ti with 16 GB of VRAM. The central
+design is to keep geometry, collision features, force iterations, objective
+derivatives, and pose iterations on the device for an entire batch. MCTS
+selection and backpropagation stay in stacking-apps.
+
+The architecture is feasible without changing the mathematical decomposition:
+posegen already has independent body updates reduced to 6×6 systems, local
+contact projections, and a six-variable outer optimization. The main work is
+making data contiguous, preserving numerical behavior, and executing the whole
+evaluation pipeline with bounded storage. Hundreds of jobs are a throughput
+target, not an established speedup or a requirement to wait for a full batch.
+
+This is a design proposal, not an implemented backend. It is based on the local
+stacking-core checkout at `65b81bd`, stacking-apps, and
+`~/workspace/learn_cuda/cuDSF_legacy`. Capacity examples and kernel assignments
+below are proposed starting points; performance and production precision still
+require measurement.
+
+## What the existing code establishes
+
+| Area | Current behavior | Consequence for CUDA |
+| --- | --- | --- |
+| Pose problem | One candidate body; targets and boundaries are solve roles | Parallelize across candidates; each outer problem has six variables |
+| Force graph | Body-local force copies, pair consensus, smoothed cone projection | Parallel contact and body phases with synchronization between phases |
+| Body update | Woodbury reduction to a 6×6 LU solve | No need to pad and factor a dense matrix over all contact forces |
+| Objective | Contact derivatives, force-envelope gradient, approximate Hessian, target Hausdorff solve | A distance-only collision kernel is insufficient |
+| Scene caching | Static contacts/components reused; candidate contacts rebuilt | Share immutable background work across proposals from the same scene |
+| Consumer | Batched proposal generation and PMBS evaluation, currently backed by CPU workers | Replace the evaluator boundary while preserving scheduler behavior |
+| Simulation | SubADMM with independent body systems and local 3D/4D contact updates | Reuse storage and collision infrastructure with a separate solver |
+
+The source anchors are [posegen types](../include/stacking_core/posegen/types.hpp),
+[pose iteration](../src/posegen/pose_generator.cpp),
+[force graph](../src/posegen/force_graph.cpp),
+[objective](../src/posegen/objective.cpp), and
+[simulation constraint solver](../src/simulation/constraint_solver.cpp).
+The `interior_point` and `augmented_lagrangian` alternatives in
+[cone_qp.cpp](../src/posegen/cone_qp.cpp) assemble a different, dense contact QP
+path. The initial CUDA backend supports the existing `graph_admm` method.
+An unsupported method must produce an explicit capability error or an explicit
+CPU retry; it must never silently select a different force solver.
+
+## Module and ownership boundaries
+
+Keep `SceneSnapshot`, entity IDs, transforms, body models, and the Geometry
+hierarchy in core. Preserve `posegen` and `simulation` as sibling modules.
+Introduce optional targets with this dependency structure:
+
+```text
+stacking-core::core
+  ├── stacking-core::posegen
+  ├── stacking-core::simulation
+  └── stacking-core::cuda
+        ├── stacking-core::posegen-cuda     also uses posegen types
+        └── stacking-core::simulation-cuda  also uses simulation types
+```
+
+Proposed implementation locations are `src/cuda`, `src/posegen/cuda`, and
+`src/simulation/cuda`; shared device math is private implementation code.
+`stacking-core::cuda` supplies model packing, device allocation, collision
+kernels, and small matrix operations. Generic planner targets acquire no CUDA
+or robot-specific dependency. The existing CPU targets remain usable without
+a CUDA toolkit.
+
+A `CudaContext` owns the device, streams, model cache, and bounded workspaces.
+`CudaPoseGenerator` and later `CudaSimulator` have typed problem and result
+interfaces. CUDA headers and pointer types stay out of foundational public
+headers. No string-selected GPU scene class is introduced.
+
+Device arrays are an execution representation of explicitly identified input
+snapshots. They are not another authoritative scene. Each submission retains
+its source snapshots/model ownership until completion, and results carry the
+request ID, source scene identity, frame, and entity mapping. A simulation
+result contains explicit updated state. Consumers materialize or apply it to
+create a new canonical snapshot. Device-resident results may feed another
+solver through typed, lifetime-checked views of that same explicit state.
+
+Use two different kinds of cache:
+
+- An immutable model cache stores DSF nodes, sharpness, epsilon, local geometry
+  transforms, material data, bounds, mass, inertia, and geometry tags. Models
+  shared by many branches are uploaded once. Cache keys must include object
+  ownership/content identity; numeric model IDs alone do not establish equality.
+- A prepared scene cache stores body/model mappings, poses, static contacts,
+  and background contact components. Its identity includes frame, entity
+  ordering, non-candidate poses/mobility, solve roles, and contact configuration.
+  Simulation creates a new version when state changes. Warm forces, duals,
+  penalty parameters, and trial poses always belong to an individual job.
+
+Geometry preparation can ignore unchanged motion; simulation dynamics cannot.
+Key any cached dynamics/contact-error data by the explicit snapshot version
+including body and kinematic motion, timestep, and simulation configuration.
+Never reuse dynamics merely because geometry poses are unchanged.
+
+Sharing a scene topology does not imply sharing a solved force state. Candidate
+contact changes alter the equilibrium of the connected background component.
+The CPU objective already computes touched components; preserve that rule and
+its mass normalization and treatment of nodes without contacts.
+
+## Batch contract and bounded storage
+
+The scheduling unit is one posegen problem: a scene reference, candidate,
+targets, boundaries, initial pose, and configuration. A batch can mix different
+scenes and candidate models. Group compatible jobs internally by capacity and
+kernel requirements; restore their original request order on return.
+
+An illustrative API shape is:
+
+```cpp
+struct posegen_batch_item_t {
+  std::uint64_t request_id;
+  posegen_problem_t problem;
+  posegen_config_t config;
+};
+
+// Proposed types and methods; not existing API.
+class CudaPoseGenerator {
+public:
+  posegen_batch_result_t solve_batch(
+    std::span<posegen_batch_item_t const> items);
+};
+```
+
+Return compact arrays for optimal poses, objective components, iteration counts,
+residuals, maximum net-wrench L1 norm, and status. Full contact/wrench
+diagnostics are materialized only
+when requested by a caller. Preserve the same underlying per-entity semantics
+as `posegen_result_t`; avoid constructing Python dictionaries for every trial
+objective evaluation. The Python entry point releases the GIL for the complete
+batch. One GPU executor replaces a pool of independent GPU-owning Python workers.
+
+Each result distinguishes execution errors from numerical termination:
+capacity overflow, unsupported input, nonfinite arithmetic, or factorization
+failure invalidate an evaluation; outer iteration limit and inner force
+nonconvergence are separately reported. The application applies its acceptance
+policy using both solver diagnostics and physical metrics. A trust-region
+radius reaching its lower limit is not proof of physical feasibility.
+
+Use counts and masks within preallocated arrays:
+
+| Bound | Meaning | Why it is separate |
+| --- | --- | --- |
+| `batch_capacity` | Resident independent jobs | Controls workspace allocation and throughput |
+| `body_capacity` | Bodies in a job, including targets/boundaries | Bounds body state and indexing |
+| `geometry_capacity` | Total geometry instances in a job | Compound bodies can have several DSFs |
+| `pair_capacity` | Retained broad/middle-phase geometry pairs | Can greatly exceed active contacts |
+| `contact_capacity` | Ground and pair force factors | Bounds physical constraint storage |
+| `incidence_capacity` | Body-local copies of force factors | Ground has one copy; a pair has two |
+| DSF node buckets | Nodes per immutable geometry | Controls support evaluation work |
+
+Targets use indices into the bounded body list. Geometry instances use offsets
+into that body's geometry list. Body-to-contact adjacency uses offsets into a
+bounded incidence array, with `I = C_ground + 2 C_pair <= 2 C`. This avoids a
+second independent maximum degree and a large `[body][max_degree]` allocation.
+The solve matrix remains 6×6 even when degree varies. A warp loops over its
+body's incidence range; padding is required for storage and scheduling, not for
+a dense contact-space factorization.
+
+For a first capacity experiment, use the following two profiles, then replace
+the values with measured high-water marks from representative searches:
+
+| Proposed profile | Bodies | Geometry instances | Retained pairs | Contacts | Incidences |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Small | 32 | 128 | 4096 | 512 | 1024 |
+| Medium | 64 | 256 | 16384 | 1024 | 2048 |
+
+The [recorded 22-stone excavator capture](../benchmarks/README.md#recorded-twenty-two-stone-excavator-workload)
+uses the exact committed poses from `excavator_test_30.stack`, checkpoint 22.
+It reaches 24 bodies including the candidate and target, 61 geometry instances,
+538 retained pairs, 96 contacts, and 175 incidences, fitting Small with eight
+body slots remaining. Its CPU replay measures 4.762 s serial and 0.637 s with
+12 workers for 64 proposals / 256 native stages. Force solution and collision
+account for 51.2% and 40.7% of separately profiled objective time, respectively.
+This provides recorded-scene evidence alongside the synthetic stress cases;
+it is not a production upper bound.
+
+The [30-stone excavator stress capture](../benchmarks/README.md#thirty-stone-excavator-workload)
+uses 32 bodies including the candidate and target, 88 geometry instances, up to
+991 retained pairs, 102 contacts, and 188 incidences. It fits Small exactly at
+the body limit. After committing another placement, the next solve needs 33
+bodies; descendant jobs must select Medium or use the overflow fallback.
+This scene extends a recorded 26-stone state with four unvalidated posegen
+placements, so it is capacity evidence rather than a successful 30-stone run.
+
+These are benchmark inputs, not guaranteed scene limits. In the current
+stacking-apps inventory assets, tabletop DSF components have 12–30 nodes and
+excavator components have 12–48 nodes. Buckets of 32 and 64 nodes cover those
+components. The public DSF type remains unrestricted; larger models use
+lane-strided tiles or an explicitly unsupported-capacity result. Full scenes
+can also include geometry beyond the inventory catalog. Asset parsing is in
+[assets.py](../../stacking-apps/packages/stacking-common/src/stacking_common/assets.py).
+
+Every append checks capacity before writing. Overflow marks that job and the
+overflowed resource, prevents a partial contact set from being reported as a
+valid solve, and allows the scheduler to rerun it in a larger workspace or on
+CPU. Never drop contacts or truncate geometry to meet a cap. Splitting an
+oversized batch into smaller batches solves memory pressure; it does not solve
+an oversized individual scene.
+
+Inactive slots must make no numerical contribution. In particular, do not
+project a padded force with the nonzero `eps_cone` component, count padded
+bodies in mass normalization, or allow padded DSF nodes to contribute when
+sharpness is two. Mask loads before indexing and provide finite neutral values
+for any padded small-system operation. Reductions, convergence, and beta
+updates exclude inactive slots.
+
+Use structure-of-arrays geometry and contact storage, with the contiguous
+dimension matched to kernel ownership: DSF nodes for a contact warp, force
+incidences for a body warp. Keep 6×6 blocks compact per body/job. No device-side
+maps, shared pointers, dynamic Eigen matrices, or heap allocation occur inside
+iteration loops. Stable logical entity/geometry/contact keys map to packed
+indices; packing may change without changing identity.
+
+## Device execution of posegen
+
+```mermaid
+flowchart TD
+    A[Pack jobs and reuse prepared backgrounds] --> B[Candidate bounds and pair selection]
+    B --> C[DSF contacts and pose derivatives]
+    C --> D[Select reachable components and assemble force graph]
+    D --> E[Contact consensus and RHS]
+    E --> F[Independent body 6 by 6 solves]
+    F --> G[Cone projection and dual updates]
+    G --> H[Per job residuals and beta update]
+    H -->|active force solve| E
+    H -->|force solve finished| I[Objective gradient and Hessian]
+    I --> J[Pose trust region step and trial acceptance]
+    J -->|active pose solve| B
+    J -->|finished| K[Compact results or simulation input]
+```
+
+The diagram abbreviates the trust-region state machine: the initial evaluation
+creates the current objective; subsequent evaluations belong to a trial pose,
+which is accepted or rejected against that saved current objective.
+
+### Lower force solve
+
+Preserve the current graph ADMM splitting and update order. For body `i`, let
+`J_i` be its `3 d_i × 6` stacked contact Jacobian, `W_i` the wrench weight
+(`0` for a boundary), and `D_i` the diagonal regularization, complementarity,
+and ADMM penalties. The body system is
+
+```text
+(D_i + J_i W_i J_iᵀ) f_i = r_i
+S_i = I₆ + W_i J_iᵀ D_i⁻¹ J_i
+f_i = D_i⁻¹ r_i - D_i⁻¹ J_i S_i⁻¹ W_i J_iᵀ D_i⁻¹ r_i
+```
+
+This is already implemented by `ForceGraph::solve_graph_admm`. Keep its
+6×6 pivoted LU formulation initially: `S_i` is not generally symmetric, so
+replacing it with Cholesky without reformulating the system would be wrong.
+The diagonal and factorization are reused until geometry, objective weights,
+active incidence structure, or beta changes. A beta update invalidates the
+factors of that job only.
+
+Map one warp to a body update and one thread or small lane group to each
+contact update. Use separate kernels as the initial implementation:
+
+1. Contacts read previous force/dual values and compute pair consensus,
+   incidence RHS, and diagonal penalties.
+2. Bodies gather their incidences, assemble/refactor when necessary, solve the
+   6×6 systems, and write their own force copies.
+3. Contacts read completed body forces, project the expanded four-component
+   variable, and update cone and consensus duals.
+4. Reduce residuals and scales separately for each job, update its two beta
+   values at the configured interval, and freeze converged jobs.
+
+Incidence ownership removes write races; no contact coloring is needed for
+this splitting. Synchronization between phases is essential. Parallelizing
+each phase does not make consecutive ADMM iterations independent.
+
+Retain the smoothed constraint
+`sqrt(f_t1² + f_t2² + eps_cone²) <= friction * f_n`, including its embedding
+`[f_t1, f_t2, eps_cone, f_n]`, pair-copy regularization, and candidate-only
+complementarity terms. Match CPU residual definitions and unscaled dual/beta
+semantics. Report nonconvergence instead of treating the iteration cap as
+success. Keep a fast explicit zero-force path when the force objective is off.
+
+After this implementation agrees with CPU, benchmark a block per small force
+graph that executes several ADMM sweeps with block barriers. That is an
+optimization for selected capacity buckets, not an initial requirement. A
+graph spanning multiple blocks still needs valid grid-wide phase boundaries;
+ordinary block barriers cannot provide them.
+
+### Collision and target terms
+
+Reuse cuDSF's warp-per-geometry-pair layout and cooperative support reductions.
+Within a warp, lanes process nodes, reduce support statistics, and cooperate
+on the tiny sphere trust-region problem. A 64-node geometry needs two
+lane-strided samples per lane. Different pairs and jobs run independently;
+direction iterations within one pair remain sequential. Full-mask shuffles
+require full-warp participation, including masked padding lanes.
+
+Use stacking-core's current DSF and collision equations as the reference:
+
+- Compose `frame_from_body` with `body_from_geometry`, including the local
+  center offset produced by DSF construction.
+- Preserve maximum-projection normalization before exponentiation, epsilon
+  thresholding, and degenerate-support behavior.
+- Return both witness points, normal, signed gap, iteration/residual status,
+  and required derivatives. Preserve scene-frame translations and body-frame
+  right-rotation perturbations.
+- Port the implicit 3×3 derivative solve from `compute_diffable_contact`, using
+  a checked small solve rather than an explicit matrix inverse. Ill-conditioned
+  derivatives produce a diagnostic/retry result.
+- Port target Hausdorff optimization, box/ground support terms, and compound
+  body support selection as well. They are part of each objective evaluation.
+
+cuDSF's
+[warp kernel](../../../learn_cuda/cuDSF_legacy/src/implementations/device/dsf32_collision_detection_warp.cu)
+is a useful scheduling reference, but its result contract lacks pose
+derivatives. Its
+[small QP code](../../../learn_cuda/cuDSF_legacy/include/implementations/device/make_small_QP_warp.cuh)
+also uses `-n·(s1+s2)` for sphere curvature where core uses
+`-n·(s1-s2)`. That discrepancy is documented in its
+[legacy findings](../../../learn_cuda/cuDSF_legacy/docs/lessons/00-setup-and-findings.md).
+Do not copy that formula or its raw-power support arithmetic.
+
+Start broad/middle phase with bounded body/geometry pair tests, matching the
+current all-pairs CPU approach and its margins. Prepare background pairs once;
+at each pose evaluation only candidate poses/bounds and candidate pair tests
+change. Preserve the candidate-in-second-position convention expected by the
+objective regardless of numeric entity ID ordering. Keep geometry identity
+when a body contains multiple DSFs. Stable compaction order makes warm-start
+matching and regression comparisons easier.
+
+Posegen currently uses DSF–DSF features and an analytical ground support term;
+targets contribute through Hausdorff terms, not physical force contacts.
+Preserve these semantics. Add plane–DSF and the remaining supported geometry
+dispatches when enabling full simulation scenes. Until supported, such
+simulation inputs must be explicitly rejected or routed to CPU.
+
+### Objective and upper pose solve
+
+The CPU objective differentiates the optimized force value using contact
+derivatives and cone multipliers; it does not differentiate through all ADMM
+iterations. Preserve that envelope/KKT calculation, including the contact
+normal term. An unconverged force solve makes this gradient less reliable;
+GPU execution must retain the diagnostics and accuracy needed by the outer
+method. Porting ADMM alone while recomputing derivatives on CPU would leave a
+synchronization point inside every objective evaluation.
+
+Parallelize contact, body, and target contributions and reduce into one scalar
+objective, one six-vector gradient, and one 6×6 Hessian per job. The upper
+trust-region step and transported quasi-Newton update fit in a warp; there is
+little reason to create a large global solve. Preserve the truncated conjugate
+gradient step, right quaternion update, radius policy, and acceptance logic.
+
+Maintain separate current and trial objective/pose records. A rejected trial
+cannot overwrite the accepted result. Force warm starts may be retained as
+scratch from the last evaluated trial, as in the CPU implementation, but must
+be matched to the next contact set. Use pair/geometry identity and witness
+proximity; reset vanished, incompatible, or unmatched contact state. A reused
+batch slot must never inherit a different request's state.
+
+The iteration budgets are fixed maxima, while each job owns its convergence,
+radius, beta, and active mask. One difficult candidate must not change another
+candidate's stopping rule. Refill/compact jobs between safe execution chunks,
+not halfway through a force sweep or trial evaluation.
+
+Begin with ordinary stream-ordered kernels for correctness. Then capture
+repeated phase sequences in CUDA Graphs. CUDA supports device-evaluated
+conditional graph loops, which can later keep iteration control on device;
+fixed chunks with active masks are a simpler first graph implementation.
+Only a batch completion flag need cross to the host between chunks. Avoid
+copies of full intermediate contacts or matrices and avoid
+`cudaDeviceSynchronize()` inside loops. See NVIDIA's
+[CUDA Graphs documentation](https://docs.nvidia.com/cuda/cuda-programming-guide/04-special-topics/cuda-graphs.html).
+
+## RTX 5060 Ti and numerical precision
+
+Local inspection reports 16,311 MiB of GPU memory, driver 580.178.04, and
+CUDA toolkit 13.0.88 with `sm_120` compiler support. NVIDIA lists the RTX 5060 Ti
+as compute capability 12.0 in its
+[GPU table](https://developer.nvidia.com/cuda/gpus). Build the CUDA targets for
+`sm_120`; keep target architecture an explicit build setting. Enable CUDA
+language/toolkit discovery only under the proposed `STACKING_CORE_BUILD_CUDA`
+option. Check the CMake/toolkit requirements for that branch rather than
+assuming the current CMake 3.16 minimum covers the new integration.
+
+Keep public `Scalar = double`. First implement a device FP64 reference path
+with the same tolerances as CPU. Then measure FP32 storage/arithmetic with
+selective FP64 small solves, accumulation, or refinement where required.
+Production precision is decided by correctness and throughput measurements;
+an unvalidated global replacement of `double` with `float` is not the design.
+Do not assume tensor-core acceleration is useful for irregular 3×3 and 6×6
+systems. Do not enable fast math before validating support and derivative
+accuracy.
+
+This matters because stacking-apps tightens its outer tolerance to `1e-8` in
+the last continuation stage, while its force tolerances are `1e-3` absolute and
+`1e-4` relative. An FP32 implementation cannot simply promise the same strict
+outer convergence. Compare actual contact gaps, force residuals, objective
+gradients, final poses, and accepted actions. Any revised tolerance profile is
+a separate, measured numerical policy. During rollout, difficult or borderline
+jobs can receive an explicit CPU/FP64 retry, whose cost is included in timings.
+
+Memory is more likely to be governed by contacts and derivatives than poses.
+For illustration, storing six 3×6 Jacobian derivatives at both endpoints of
+512 contacts for 256 jobs uses
+`256 * 512 * 2 * 6 * 3 * 6 * 4 = 108 MiB` in FP32, before all other arrays.
+FP64 doubles that amount. Posegen only needs these derivatives on
+candidate-connected factors; reduce them promptly and reuse scratch storage.
+Full pair counts, double buffering, graph scratch, force incidences, and
+simulation states must be included in the allocator's byte estimate.
+
+Try batch sizes 32, 64, 128, 256, and 512; choose by measured latency,
+throughput, and memory high-water mark. The memory budget uses available
+device memory with headroom for graphics and other processes. Sharing the
+immutable model registry and prepared backgrounds is essential. Memory fitting
+in 16 GB does not establish good occupancy or search quality.
+
+## Integration with stacking-apps and MCTS
+
+The consumer already separates generation, evaluation, and tree scheduling.
+Its default generation batch is 32, evaluation batch is 12, and root CEM
+population is 96. These are current CPU workflow settings, not GPU capacity
+limits. Keep PMBS selection, pending reservations, random sampling policy, and
+backpropagation in stacking-apps. Submit independent candidate/scene jobs to
+the native evaluator and return results with stable request IDs.
+
+The direct seams are
+[generation and evaluation contracts](../../stacking-apps/packages/stacking-common/src/stacking_common/search/contracts.py)
+and the [native pose adapter](../../stacking-apps/packages/stacking-common/src/stacking_common/actions/core_solver.py).
+The current profile whitelist has no force-method field and inherits core's
+default. The new adapter must explicitly select/validate `graph_admm`, or extend
+that typed profile schema, rather than rely on a future default staying fixed.
+
+The existing proposal builder runs four sequential continuation stages at
+times `0, 1/3, 2/3, 1`, with outer iteration limits `50, 50, 50, 75` and
+candidate-specific gap feedback affecting later stage weights. Preserve these
+dependencies. Different candidates can run concurrently, but one candidate's
+stages cannot be treated as four independent solves. Initially batch each
+stage across candidates; eventually keep poses and warm states resident between
+stages through explicit result handles. Supply stage configurations from the
+consumer, without hard-coding its policy into core.
+
+Batch across the ready frontier, not just one node's proposals. Preserve the
+distinction between many seeds of one scene and many different MCTS branch
+states. Share preparation for identical backgrounds, and maintain independent
+state for descendants. An action creating the next rollout state is a causal
+dependency; parallelism comes from other ready branches and independent
+rollouts. Use the existing pending-work accounting to avoid duplicate selection.
+The current [MCTS design](../../stacking-apps/docs/mcts-batching.md) uses
+`d_s = 0`: it performs leaf evaluation and bootstrap without additional random
+MCTS rollouts. Its ready work consists of proposal jobs and the scheduled
+short/long physical transitions; extra rollout jobs must not be assumed.
+
+Do not immediately increase PMBS's logical evaluation batch to hundreds.
+First aggregate the work it already exposes into GPU microbatches. Then measure
+larger selection batches under equal wall-clock search budgets: they delay
+backpropagation and can reduce search efficiency. Flush a partially filled
+batch when it is the only ready work or a deadline requires it. Mark unfinished
+work separately from rejected placements so timeouts do not become fabricated
+physics results.
+
+The eventual evaluator is:
+
+```text
+CPU PMBS selects ready jobs
+  → GPU posegen continuation stages
+  → GPU filtering and explicit candidate state updates
+  → GPU simulation at the fidelity requested by the scheduler
+  → compact scores and final states for tree updates
+  → scheduled final validation
+```
+
+Honor long root-candidate validation before descendant search as well as
+short transitions and final validation; current profiles enable root validation.
+Keep post-simulation drift, displacement of existing bodies, stability, and
+other current acceptance checks. A GPU force solve is not a substitute for
+simulation validation. Also preserve the application's equilibrium metric:
+it uses the maximum per-body net-wrench L1 norm divided by maximum inventory
+body mass, not native `c_feq`. Tabletop requires convergence by default and
+limits gap to 0.003 m; excavator allows nonconvergence and limits gap to 0.005 m.
+Both use an equilibrium threshold of one. Keep convergence, feasibility, and
+execution failure separate, and materialize the final contact diagnostics the
+consumer currently records. Once native evaluation is faster, Python proposal
+sampling, containment, scoremaps, and result construction may become the next
+limits; profile them before porting more application logic.
+
+Existing recorded consumer measurements are evidence of workload dependence,
+not measurements of this design. An earlier empty-stack profile spent 0.27 s
+of worker-batched wall time building 288 proposals, including 1,152 native
+stage solves and filters; individual native call times summed to 1.64 s. See
+the [bottleneck profile](../../stacking-apps/docs/excavator-mcts-bottlenecks.md).
+A subsequent profile after CPU caching improvements measured 5.01 s total
+empty-stack search and 62.97 s for a ten-body, depth-three workload, where
+simulation was the larger opportunity. These are separate measurements from
+specific revisions. Reproduce them on the current core before claiming a
+speedup. The later measurements are documented in
+[scoremap and GPU benchmarks](../../stacking-apps/docs/excavator-scoremap-and-gpu.md)
+and [excavator-scoremap-cache.json](../../stacking-apps/docs/benchmarks/excavator-scoremap-cache.json).
+The existing [PMBS benchmark](../../stacking-apps/docs/excavator-mcts-pmbs-benchmark.md)
+also distinguishes scheduler gains from native solver acceleration.
+
+## Simulation extension
+
+The matching paper is *GPU-Accelerated Subsystem-Based ADMM for Large-Scale
+Interactive Simulation*, listed by the authors as ICRA 2025, rather than
+ICRA 2026: [publication list](https://inrol.github.io/crisp/docs/publications/),
+[paper DOI](https://doi.org/10.1109/ICRA55743.2025.11128665).
+Their [solver documentation](https://inrol.github.io/crisp/docs/contact-solvers/)
+describes the subsystem split into dynamics and local constraint updates.
+The exact kernel layout below is derived from stacking-core's implementation;
+the full paper PDF was not retrievable during this review, so no paper-specific
+warp layout or speedup is assumed.
+
+For each independent simulation environment, keep body state and warm contact
+state on device over all timesteps. A timestep performs:
+
+1. Body dynamics and collision detection; build 3D/4D contact data and adjacency.
+2. Assemble and factor each dynamic body's
+   `A_i + beta * sum(Jbar_eiᵀ Jbar_ei)` 6×6 system, where
+   `A_i = (1 + dt * damping) * M_physical_i` is the effective dynamics matrix
+   and `Jbar_ei = S_e * J_ei` includes the solver's row scaling.
+3. Repeat local contact impulse projection, body RHS gather/velocity solve,
+   auxiliary updates, and per-environment residual/beta updates.
+4. Integrate frame-explicit positions and body-angular orientations.
+5. Update rollout stopping/acceptance metrics and continue active environments.
+
+Parallelize environments, bodies, and contacts. Timesteps within one rollout
+remain sequential. Replace contact-to-body scatter writes with incidence
+gathers, so body solves own their outputs and no graph coloring is required.
+Initially rebuild factors every timestep. Reuse them within a timestep only
+while the effective dynamics matrix, scaled Jacobians, and beta are unchanged.
+
+Share device storage, collision, adjacency, small-matrix math, reductions, and
+allocation infrastructure with posegen. Keep the mathematical solvers distinct:
+simulation's 3D projector holds the positive normal impulse and clamps tangent
+impulse; posegen projects a smoothed cone embedding. Substituting one projector
+for the other changes the problem.
+
+Preserve simulation's residual ordering, two-sweep cold-start guard, timestep
+scaling, static/kinematic motion contributions, warm-contact identity, and beta
+rescaling `y = beta_new / beta_old * (y + lambda) - lambda`. The existing
+[SubADMM notes and regressions](../test/simulation/SUBADMM.md) document these
+requirements and conditioning limits. GPU throughput does not cure a poorly
+conditioned contact graph that reaches its iteration cap.
+
+Implement 3D friction first, then 4D limit-surface contacts. The latter also
+requires DSF curvature, 2×2 eigensolves, torsional-friction computation including
+the complete elliptic integral, and the current bounded projection solve.
+Use the existing [patch estimation](../src/simulation/simulator.cpp) and
+[limit surface model](../src/core/contact/limit_surface_4d.cpp). cuDSF does not
+supply those pieces. Do not report production simulation coverage until the
+contact model required by the consumer is supported.
+
+The consumer needs native execution of complete simulation phases, not only
+a batched single-step function. Its
+[physics backend](../../stacking-apps/packages/stacking-common/src/stacking_common/environment/core_backend.py)
+first settles a candidate with existing bodies static, then resets velocities
+and performs structural validation with the requested active/frozen bodies.
+Settling currently runs 400 steps of 0.01 s. Structural validation checks
+energy, motion, and quiet-step termination through Python step loops. Move
+those reductions and per-environment active masks into native/device execution;
+return final state, metrics, and requested trajectory samples. Preserve phase
+transitions and explicit velocity resets, and clear warm state between unrelated
+branches. Do not copy every body pose and velocity to Python at every timestep.
+
+## Implementation sequence and acceptance evidence
+
+Step 1 now has an [implemented capture harness and CPU baseline](../benchmarks/README.md).
+The corpus covers both consumers, a recorded 22-stone excavator scene, a
+synthetic ten-body grid, and a labeled 30-stone excavator stress scene; its observed maxima are not production
+capacity guarantees.
+
+| Step | Deliverable | Evidence required before proceeding |
+| --- | --- | --- |
+| 1 | Frozen workload capture and timing in core/apps | Distributions of scene, geometry, pair, contact, incidence and iteration counts; serial and current threaded CPU baselines |
+| 2 | Optional CUDA target, model packing, checked workspaces | CPU-only build unaffected; install/export/Python capability checks; padding and overflow behavior |
+| 3 | DSF support, narrow phase, derivatives, target support | CPU and finite-difference agreement across frames, offsets, scale, sharpness and degeneracies |
+| 4 | Batched graph ADMM on frozen contact graphs | Forces, objective, cone feasibility, residuals, beta changes and warm starts agree within declared tolerances |
+| 5 | Complete batched posegen including objective and outer loop | Final poses, objective components, convergence diagnostics, rejection handling and four-stage consumer outcomes |
+| 6 | Graph capture and batching in stacking-apps | End-to-end generation gain including uploads, retries and downloads; PMBS quality under equal time budgets |
+| 7 | Batched 3D, then 4D SubADMM rollouts | Existing simulation regressions plus long-horizon drift, stability and consumer acceptance agreement |
+
+For numerical verification, use the existing CPU solvers as the reference and
+independently check physical residuals. Include ground-only placement, stacked
+contacts, targets, boundaries, disconnected components, multiple geometries,
+candidate ID permutations, mass ratios, coincident centers, near-separation,
+and changing contacts. Check analytical derivatives against finite differences
+where the selected contact feature is smooth; report feature switches rather
+than interpreting nonsmooth differences as a CUDA arithmetic error.
+
+Batch-specific checks cover padded versus unpadded equivalence, one job versus
+the same job in a mixed batch, request reordering, rejected trials, reused
+slots, scene/config cache invalidation, capacity overflow during an iteration,
+and asynchronous resource lifetimes. Run CUDA memory/race diagnostics before
+kernel fusion. CPU/GPU outputs need declared tolerances, not bitwise equality
+under different reduction orders.
+
+Measure cold upload and warm execution separately, but publish the full
+application wall time. Record jobs/second, median and tail latency, time per
+collision/force/objective phase, iteration distributions, memory use, fallback
+frequency, completed rollouts, and accepted placements. Compare against the
+existing threaded CPU evaluator as well as serial CPU. Use fixed candidate
+sets to isolate solver throughput and equal-time MCTS trials to assess search
+quality. Do not extrapolate cuDSF's isolated collision benchmark into an MCTS
+speedup.
+
+The first complete milestone is batched posegen on the RTX 5060 Ti with the
+current mathematical behavior, bounded memory, explicit failures, and measured
+consumer throughput. The same infrastructure then supports GPU SubADMM without
+merging solver state into core or duplicating the canonical scene model.

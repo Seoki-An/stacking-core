@@ -81,6 +81,22 @@ class SimulationBindingsTest(unittest.TestCase):
         self.assertTrue(result.solver.converged)
         self.assertIn(1, result.net_wrench)
 
+        problem = stacking_core.PosegenProblem(scene, candidate=1)
+        profiled, profile = stacking_core.PoseGenerator().solve_profiled(problem)
+        np.testing.assert_array_equal(profiled.optimal_pose, result.optimal_pose)
+        self.assertEqual(profile.bodies, 1)
+        self.assertEqual(profile.nodes_per_dsf, [8])
+        self.assertEqual(len(profile.evaluations), result.solver.objective_evals)
+        self.assertEqual(sum(e.accepted for e in profile.evaluations),
+                         result.solver.accepted_iters + 1)
+        self.assertEqual(problem.candidate, 1)
+        self.assertEqual(problem.targets, [])
+        self.assertEqual(problem.boundaries, [])
+        self.assertEqual(problem.scene.bodies[0].model_id, 1)
+        for evaluation in profile.evaluations:
+            self.assertEqual(evaluation.body_degrees, [1])
+            self.assertEqual(evaluation.incidences, 1)
+
     def test_pose_uses_scalar_last_quaternion_at_python_boundary(self) -> None:
         plane = stacking_core.BodyModel.plane(1)
         quaternion_xyzw = np.array([0.2, -0.3, 0.4, 0.5])

@@ -5,12 +5,15 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
 
 namespace stacking_core::posegen_detail {
 namespace {
+
+using profile_clock_t = std::chrono::steady_clock;
 
 using ground_edge_t = force_graph::edge_t<force_factor_e::ground_contact>;
 using pair_edge_t = force_graph::edge_t<force_factor_e::pair_contact>;
@@ -390,6 +393,8 @@ void PoseObjective::cache_scene_contacts() {
     scene_view, config_.objective.narrow_phase_scene_tol);
   auto const geometry_pairs = bounding_volume_middle_phase(
     scene_view, body_pairs, config_.objective.narrow_phase_scene_tol);
+  scene_body_pairs_ = body_pairs.size();
+  scene_geometry_pairs_ = geometry_pairs.size();
   for (collision_pair_t const& pair : geometry_pairs) {
     EntityId const first_id = pair.first.entity;
     EntityId const second_id = pair.second.entity;
@@ -417,6 +422,28 @@ void PoseObjective::cache_scene_contacts() {
         .point_second = feature.point_second,
         .normal = feature.normal,
       });
+    }
+  }
+}
+
+void PoseObjective::profile_scene(posegen_profile_t& profile) const {
+  profile.bodies = problem_.scene.bodyCount();
+  profile.scene_body_pairs = scene_body_pairs_;
+  profile.scene_geometry_pairs = scene_geometry_pairs_;
+  for (auto const& [id, contacts] : scene_ground_contacts_) {
+    static_cast<void>(id);
+    profile.scene_ground_contacts += contacts.size();
+  }
+  for (auto const& [ids, contacts] : scene_pair_contacts_) {
+    static_cast<void>(ids);
+    profile.scene_pair_contacts += contacts.size();
+  }
+  for (EntityId id : problem_.scene.entityIds()) {
+    BodyModel const& model = problem_.scene.body(id).model();
+    profile.geometries_per_body.push_back(model.geometryCount());
+    for (DsfVertGeometry const* geometry : dsf_geometries(problem_.scene.body(id))) {
+      profile.nodes_per_dsf.push_back(
+        static_cast<std::size_t>(geometry->nodes().cols()));
     }
   }
 }
@@ -522,7 +549,10 @@ PoseObjective::hausdorff_result_t PoseObjective::solve_hausdorff(
 
 PoseObjective::force_result_t PoseObjective::solve_force(
   std::shared_ptr<SceneSnapshot const> const& scene_ptr,
-  pose_t const& candidate_pose) {
+  pose_t const& candidate_pose,
+  posegen_evaluation_profile_t* profile) {
+  auto const collision_start = profile ? profile_clock_t::now()
+                                       : profile_clock_t::time_point {};
   SceneSnapshot const& scene = *scene_ptr;
   BodyInstance const& candidate = scene.body(problem_.candidate);
 
@@ -559,6 +589,10 @@ PoseObjective::force_result_t PoseObjective::solve_force(
   auto const geometry_pairs = bounding_volume_middle_phase(
     collision_view, body_pairs,
     config_.objective.narrow_phase_candidate_tol);
+  if (profile) {
+    profile->body_pairs = body_pairs.size();
+    profile->geometry_pairs = geometry_pairs.size();
+  }
   for (collision_pair_t const& pair : geometry_pairs) {
     if (pair.second.entity != problem_.candidate) {
       continue;
@@ -573,6 +607,9 @@ PoseObjective::force_result_t PoseObjective::solve_force(
         candidate_geometry.type() != geometry_type_e::dsf_vert) {
       continue;
     }
+    if (profile) {
+      ++profile->candidate_queries;
+    }
     diffable_contact_feature_t feature = compute_diffable_contact(
       scene, pair, narrow_config_);
     if (feature.gap >= config_.objective.narrow_phase_candidate_tol) {
@@ -584,6 +621,13 @@ PoseObjective::force_result_t PoseObjective::solve_force(
       .friction = combine_friction(scene_geometry, candidate_geometry),
     });
     touched_roots.insert(scene_component_.at(scene_id));
+  }
+
+  auto const graph_start = profile ? profile_clock_t::now()
+                                   : profile_clock_t::time_point {};
+  if (profile) {
+    profile->collision_seconds =
+      std::chrono::duration<double>(graph_start - collision_start).count();
   }
 
   std::set<EntityId> reachable;
@@ -720,7 +764,31 @@ PoseObjective::force_result_t PoseObjective::solve_force(
     apply_warm_start(graph_, entities, edge, pair_warm);
   }
 
+  if (profile) {
+    profile->force_nodes = graph_.nodes().size();
+    profile->ground_contacts =
+      graph_.edges<force_factor_e::ground_contact>().size();
+    profile->pair_contacts = graph_.edges<force_factor_e::pair_contact>().size();
+    for (auto const& [id, node] : graph_.nodes()) {
+      static_cast<void>(id);
+      std::size_t const degree = node.force_storage.size();
+      profile->body_degrees.push_back(degree);
+      profile->incidences += degree;
+      profile->max_body_degree = std::max(profile->max_body_degree, degree);
+    }
+  }
+  auto const force_start = profile ? profile_clock_t::now()
+                                   : profile_clock_t::time_point {};
+  if (profile) {
+    profile->graph_seconds =
+      std::chrono::duration<double>(force_start - graph_start).count();
+  }
   posegen_force_solver_stats_t const solver = graph_.solve();
+  if (profile) {
+    profile->force_seconds = std::chrono::duration<double>(
+      profile_clock_t::now() - force_start).count();
+    profile->force_solver = solver;
+  }
 
   force_result_t out;
   out.solver = solver;
@@ -754,10 +822,13 @@ PoseObjective::force_result_t PoseObjective::solve_force(
   return out;
 }
 
-objective_eval_t PoseObjective::eval(pose_t const& candidate_pose) {
+objective_eval_t PoseObjective::eval(
+    pose_t const& candidate_pose, posegen_evaluation_profile_t* profile) {
+  auto const start = profile ? profile_clock_t::now()
+                             : profile_clock_t::time_point {};
   std::shared_ptr<SceneSnapshot const> const scene = make_scene(candidate_pose);
   BodyInstance const& candidate = scene->body(problem_.candidate);
-  force_result_t force = solve_force(scene, candidate_pose);
+  force_result_t force = solve_force(scene, candidate_pose, profile);
 
   objective_eval_t out;
   out.objective = force.c_feq + force.c_comp + force.c_reg;
@@ -936,6 +1007,10 @@ objective_eval_t PoseObjective::eval(pose_t const& candidate_pose) {
     out.objective += 0.5 * config.k_gap * gap * gap;
     out.grad += config.k_gap * gap * d_gap;
     out.hess += config.k_gap * d_gap * d_gap.transpose();
+  }
+  if (profile) {
+    profile->evaluation_seconds =
+      std::chrono::duration<double>(profile_clock_t::now() - start).count();
   }
   return out;
 }

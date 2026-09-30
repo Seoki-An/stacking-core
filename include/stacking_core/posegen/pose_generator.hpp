@@ -19,7 +19,9 @@ public:
   [[nodiscard]] posegen_config_t const& config() const noexcept;
   void setConfig(posegen_config_t config);
 
-  [[nodiscard]] posegen_result_t solve(posegen_problem_t const& problem);
+  // An optional trace is reset per call; the ordinary solve does not collect it.
+  [[nodiscard]] posegen_result_t solve(
+    posegen_problem_t const& problem, posegen_profile_t* profile = nullptr);
 
 private:
   class Impl;

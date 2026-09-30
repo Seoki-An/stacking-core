@@ -187,6 +187,42 @@ int main() {
   require(ground.solver.scene_graph_rebuilds == 1);
   require_solver_stats(ground, config);
 
+  // Profiling is observational, includes rejected trials, and resets each call.
+  PoseGenerator profiled_generator {config};
+  posegen_profile_t profile;
+  auto const profiled = profiled_generator.solve(ground_problem, &profile);
+  require_pose_near(profiled.optimal_pose, ground.optimal_pose.position,
+                    ground.optimal_pose.orientation, 1e-14);
+  require(profiled.c_feq == ground.c_feq);
+  require(profiled.c_gap == ground.c_gap);
+  require(!profile.scene_reused);
+  require(profile.bodies == 1);
+  require(profile.geometries_per_body == std::vector<std::size_t> {1});
+  require(profile.nodes_per_dsf == std::vector<std::size_t> {8});
+  require(profile.evaluations.size() ==
+          static_cast<std::size_t>(profiled.solver.objective_evals));
+  int accepted = 0;
+  double evaluation_seconds = 0.0;
+  for (auto const& evaluation : profile.evaluations) {
+    accepted += evaluation.accepted;
+    require(evaluation.ground_contacts == 1);
+    require(evaluation.pair_contacts == 0);
+    require(evaluation.incidences == 1);
+    require(evaluation.max_body_degree == 1);
+    require(evaluation.force_solver.iters > 0);
+    require(evaluation.force_seconds >= 0.0);
+    require(evaluation.evaluation_seconds >= evaluation.collision_seconds +
+            evaluation.graph_seconds + evaluation.force_seconds);
+    evaluation_seconds += evaluation.evaluation_seconds;
+  }
+  require(accepted == profiled.solver.accepted_iters + 1);
+  require(profile.solve_seconds >= profile.setup_seconds + evaluation_seconds);
+  auto const repeated = profiled_generator.solve(ground_problem, &profile);
+  require(profile.scene_reused);
+  require(profile.geometries_per_body.size() == 1);
+  require(profile.evaluations.size() ==
+          static_cast<std::size_t>(repeated.solver.objective_evals));
+
   scene_t continued_ground_scene = make_scene({
     make_body(1, cube, ground.optimal_pose.position),
   });
@@ -278,6 +314,25 @@ int main() {
   require(std::abs(multi.c_gap - 0.082628283666998384) < 1e-9);
   require(multi.candidate_contact_forces.cols() == 2);
   require_solver_stats(multi, config);
+
+  PoseGenerator multi_profiled {config};
+  auto const multi_trace_result = multi_profiled.solve(posegen_problem_t {
+    .scene = multi_scene.view,
+    .candidate = EntityId {1},
+  }, &profile);
+  require_pose_near(multi_trace_result.optimal_pose, multi.optimal_pose.position,
+                    multi.optimal_pose.orientation, 1e-14);
+  require(profile.scene_ground_contacts == 1);
+  auto const& initial_eval = profile.evaluations.front();
+  require(initial_eval.pair_contacts == 2);
+  require(initial_eval.ground_contacts == 3);
+  require(initial_eval.incidences == 7);
+  require(initial_eval.max_body_degree == 4);
+  for (auto const& evaluation : profile.evaluations) {
+    require(evaluation.incidences ==
+            evaluation.ground_contacts + 2 * evaluation.pair_contacts);
+    require(evaluation.body_degrees.size() == evaluation.force_nodes);
+  }
 
   scene_t boundary_scene = make_scene({
     make_body(1, cube, Vector3 {0.1, 0.0, 1.4}),
