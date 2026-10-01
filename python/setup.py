@@ -1,5 +1,6 @@
 from pathlib import Path
 import os
+import shutil
 import subprocess
 import sys
 
@@ -9,6 +10,16 @@ from setuptools.command.build_ext import build_ext
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def cuda_build_setting() -> str:
+    """Enable CUDA for local pip builds when a compiler is available."""
+    setting = os.environ.get("STACKING_CORE_ENABLE_CUDA", "AUTO").upper()
+    if setting not in {"AUTO", "ON", "OFF"}:
+        raise ValueError("STACKING_CORE_ENABLE_CUDA must be AUTO, ON, or OFF")
+    if setting == "AUTO":
+        return "ON" if os.environ.get("CUDACXX") or shutil.which("nvcc") else "OFF"
+    return setting
 
 
 class CMakeExtension(Extension):
@@ -32,6 +43,7 @@ class CMakeBuild(build_ext):
             f"-DCMAKE_BUILD_TYPE={build_type}",
             "-DBUILD_TESTING=OFF",
             "-DSTACKING_CORE_BUILD_PYTHON=ON",
+            f"-DSTACKING_CORE_ENABLE_CUDA={cuda_build_setting()}",
             f"-DSTACKING_CORE_PYTHON_OUTPUT_DIR={output}",
             f"-DPython_EXECUTABLE={sys.executable}",
             f"-Dnanobind_DIR={nanobind.cmake_dir()}",

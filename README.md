@@ -6,9 +6,9 @@ The [GPU design](docs/gpu-design.md) and
 [posegen workload baseline](benchmarks/README.md) describe the planned CUDA path
 and its measured CPU reference. Optional [CUDA batch preparation](docs/gpu-design.md#implemented-cuda-infrastructure-step-2)
 [GPU geometry queries](docs/gpu-design.md#implemented-gpu-geometry-queries-step-3),
-and [batched force graph ADMM](docs/gpu-design.md#implemented-gpu-force-graphs-step-4)
-are available with `STACKING_CORE_ENABLE_CUDA=ON`. The complete GPU posegen and
-simulation solvers are not implemented yet.
+[batched force graph ADMM](docs/gpu-design.md#implemented-gpu-force-graphs-step-4),
+and [experimental batched pose generation](docs/gpu-design.md#experimental-batched-gpu-posegen-step-5)
+are available with `STACKING_CORE_ENABLE_CUDA=ON`. GPU simulation is not implemented.
 
 ## Build
 
@@ -48,6 +48,27 @@ statistics:
 
 ```bash
 python -m pip install -e python
+```
+
+Pip builds automatically include the CUDA module when `nvcc` is on `PATH` or
+`CUDACXX` specifies a CUDA compiler. Without either, they build CPU-only.
+A CUDA-enabled package retains the CPU solvers; applications select the solver
+at runtime. No `PYTHONPATH` override is needed after installation.
+
+To require CUDA explicitly, or request a CPU-only build:
+
+```bash
+STACKING_CORE_ENABLE_CUDA=ON python -m pip install -e python
+STACKING_CORE_ENABLE_CUDA=OFF python -m pip install -e python
+```
+
+The default is `STACKING_CORE_ENABLE_CUDA=AUTO`. CUDA builds require CMake 3.24+
+and a compatible CUDA toolkit; the default CMake architecture setting targets
+the local GPU. Compilation failures are reported instead of silently rebuilding
+without CUDA. Check the installed package with:
+
+```bash
+python -c "import stacking_core as c; print(c.cuda_capabilities())"
 ```
 
 The editable build invokes the same CMake targets as the C++ build and uses
