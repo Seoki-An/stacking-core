@@ -15,7 +15,14 @@ __device__ void query(pose_view_t v, int j, int index, cuda_query_t q) {
   q.job = j;
   auto slot = j * v.query_capacity + index;
   v.queries[slot] = q;
-  v.query_active[slot] = 1;
+  int kind = q.kind == cuda_query_kind_e::contact     ? 1
+             : q.kind == cuda_query_kind_e::hausdorff ? 2
+                                                      : 0;
+  auto offset = kind == 0   ? 0
+                : kind == 1 ? v.queue.contact_offset
+                            : v.queue.hausdorff_offset;
+  auto count = v.queue.counts[3 * j + kind]++;
+  v.queue.indices[j * v.queue.capacity + offset + count] = index;
 }
 __device__ bool keep_pair(scene_data_t s, cuda_body_t const &a,
                           cuda_body_t const &b, unsigned ga, unsigned gb,
@@ -36,8 +43,8 @@ __global__ void queries(pose_view_t v) {
   if (j >= v.scene.batch)
     return;
   auto &p = v.jobs[j];
-  for (std::size_t q = 0; q < v.query_capacity; ++q)
-    v.query_active[j * v.query_capacity + q] = 0;
+  for (int kind = 0; kind < 3; ++kind)
+    v.queue.counts[3 * j + kind] = 0;
   if (p.status)
     return;
   auto const &scene = v.scene.jobs[j];
@@ -194,70 +201,23 @@ __device__ bool add_contact(pose_view_t v, int j, int index) {
   m.geometry_second = m.second < 0 ? -1 : int(q.geometry_second);
   m.query = index;
   m.gap = f.gap;
-  vec_t n =
-      m.second < 0 ? vec(0, 0, 1) : vec(f.normal[0], f.normal[1], f.normal[2]);
-  auto R = frame(n);
-  for (int k = 0; k < 9; ++k)
-    m.rotation[k] = R.v[k];
-  for (int k = 0; k < 3; ++k) {
-    m.normal[k] = n(k);
-    m.point[0][k] = f.point_first[k];
-    m.point[1][k] = f.point_second[k];
-  }
-  auto *bodies = v.scene_bodies + j * v.scene.body_capacity;
-  float mu = v.scene.models[bodies[m.first].model]
-                 .geometries[m.geometry_first]
-                 .friction;
-  float other = m.second < 0 ? 2.f
-                             : v.scene.models[bodies[m.second].model]
-                                   .geometries[m.geometry_second]
-                                   .friction;
-  fc[c].friction = mu + other > 0 ? 2 * mu * other / (mu + other) : 0;
   ++v.force.bodies[j * v.force.body_capacity + m.first].count;
   if (m.second >= 0)
     ++v.force.bodies[j * v.force.body_capacity + m.second].count;
   return true;
 }
-__global__ void graph(pose_view_t v) {
-  int j = blockIdx.x * blockDim.x + threadIdx.x;
-  if (j >= v.scene.batch)
-    return;
+__device__ void select_graph(pose_view_t v, int j) {
   auto &p = v.jobs[j];
   auto &job = v.force.jobs[j];
-  job = {};
-  job.status = 4;
-  if (p.status)
-    return;
   auto const &scene = v.scene.jobs[j];
   auto *sb = v.scene_bodies + j * v.scene.body_capacity;
   auto *pb = v.bodies + j * v.scene.body_capacity;
   auto *b = v.force.bodies + j * v.force.body_capacity;
   auto *e = v.force.contacts + j * v.force.contact_capacity;
-  auto *inc = v.force.incidences + j * v.force.incidence_capacity;
   auto *m = v.contacts + j * v.force.contact_capacity;
-  auto *warm = v.warm + j * v.force.contact_capacity;
   auto *f = v.features + j * v.query_capacity;
   auto *q = v.queries + j * v.query_capacity;
-  // Snapshot the last evaluated graph, including rejected-trial scratch.
-  p.old_contacts = p.contacts;
-  for (int c = 0; c < p.old_contacts; ++c) {
-    warm[c].contact = m[c];
-    warm[c].used = 0;
-    for (int k = 0; k < 3; ++k)
-      warm[c].representative[k] = e[c].representative[k];
-    warm[c].incidence[0] = inc[e[c].first];
-    if (e[c].second >= 0)
-      warm[c].incidence[1] = inc[e[c].second];
-  }
   p.contacts = 0;
-  for (unsigned n = 0; n < scene.body_count; ++n) {
-    pb[n].component = n;
-    pb[n].reachable = 0;
-    b[n] = {};
-    b[n].mass = pb[n].mass;
-    b[n].boundary = (sb[n].tags & 6) != 0;
-    b[n].candidate = n == p.candidate;
-  }
   int ground_cap = v.scene.geometry_capacity,
       candidate_start = ground_cap + v.pair_capacity;
   for (int c = 0; c < p.scene_pairs; ++c) {
@@ -325,35 +285,140 @@ __global__ void graph(pose_view_t v) {
     enabled |= x != 0;
   for (int c = 0; c < p.contacts; ++c) {
     auto const &contact = m[c];
+    e[c].first = b[contact.first].offset + b[contact.first].count++;
+    if (contact.second >= 0)
+      e[c].second = b[contact.second].offset + b[contact.second].count++;
+  }
+  job.config = p.config.force;
+  job.beta_contact = p.config.beta_contact;
+  job.beta_consensus = p.config.beta_consensus;
+  job.bodies = scene.body_count;
+  job.contacts = p.contacts;
+  job.status = enabled ? 0 : 1;
+  v.scene.jobs[j].contact_count = p.contacts;
+  v.scene.jobs[j].incidence_count = count;
+  ++p.rebuilds;
+}
+__device__ unsigned contact_hash(pose_contact_t const &c) {
+  unsigned h = 2166136261u;
+  for (int x : {c.first, c.second, c.geometry_first, c.geometry_second})
+    h = (h ^ static_cast<unsigned>(x)) * 16777619u;
+  return h;
+}
+__device__ bool same_contact(pose_contact_t const &a, pose_contact_t const &b) {
+  return a.first == b.first && a.second == b.second &&
+         a.geometry_first == b.geometry_first &&
+         a.geometry_second == b.geometry_second;
+}
+__global__ void graph(pose_view_t v) {
+  int j = blockIdx.x;
+  auto &p = v.jobs[j];
+  auto &job = v.force.jobs[j];
+  if (threadIdx.x == 0) {
+    job = {};
+    job.status = 4;
+  }
+  if (p.status)
+    return;
+  auto const &scene = v.scene.jobs[j];
+  auto *sb = v.scene_bodies + j * v.scene.body_capacity;
+  auto *pb = v.bodies + j * v.scene.body_capacity;
+  auto *b = v.force.bodies + j * v.force.body_capacity;
+  auto *e = v.force.contacts + j * v.force.contact_capacity;
+  auto *inc = v.force.incidences + j * v.force.incidence_capacity;
+  auto *m = v.contacts + j * v.force.contact_capacity;
+  auto *warm = v.warm + j * v.force.contact_capacity;
+  auto table_size = 2 * v.force.contact_capacity;
+  auto *lookup = v.warm_lookup + j * table_size;
+  // Each ground geometry / oriented geometry pair contributes at most one
+  // contact. The unique key permits independent warm matching without a used
+  // flag. Witness displacement and normal checks still gate reuse below.
+  for (int c = threadIdx.x; c < p.contacts; c += blockDim.x) {
+    warm[c].contact = m[c];
+    for (int k = 0; k < 3; ++k)
+      warm[c].representative[k] = e[c].representative[k];
+    warm[c].incidence[0] = inc[e[c].first];
+    if (e[c].second >= 0)
+      warm[c].incidence[1] = inc[e[c].second];
+  }
+  for (unsigned n = threadIdx.x; n < scene.body_count; n += blockDim.x) {
+    pb[n].component = n;
+    pb[n].reachable = 0;
+    b[n] = {};
+    b[n].mass = pb[n].mass;
+    b[n].boundary = (sb[n].tags & 6) != 0;
+    b[n].candidate = n == p.candidate;
+  }
+  for (std::size_t c = threadIdx.x; c < table_size; c += blockDim.x)
+    lookup[c] = -1;
+  if (threadIdx.x == 0)
+    p.old_contacts = p.contacts;
+  __syncthreads();
+  for (int c = threadIdx.x; c < p.old_contacts; c += blockDim.x) {
+    auto slot = contact_hash(warm[c].contact) % table_size;
+    while (atomicCAS(lookup + slot, -1, c) != -1)
+      slot = (slot + 1) % table_size;
+  }
+  __syncthreads();
+  // Selection stays ordered: preserve the first failure, connectivity roots,
+  // contact order, and body incidence order used by floating-point reductions.
+  if (threadIdx.x == 0)
+    select_graph(v, j);
+  __syncthreads();
+  if (p.status)
+    return;
+  bool enabled = p.config.force.k_comp != 0;
+  for (float x : p.config.force.wrench)
+    enabled |= x != 0;
+  for (int c = threadIdx.x; c < p.contacts; c += blockDim.x) {
+    auto &contact = m[c];
+    auto const &f = v.features[j * v.query_capacity + contact.query];
+    vec_t n = contact.second < 0 ? vec(0, 0, 1)
+                                 : vec(f.normal[0], f.normal[1], f.normal[2]);
+    auto R = frame(n);
+    for (int k = 0; k < 9; ++k)
+      contact.rotation[k] = R.v[k];
+    for (int k = 0; k < 3; ++k) {
+      contact.normal[k] = n(k);
+      contact.point[0][k] = f.point_first[k];
+      contact.point[1][k] = f.point_second[k];
+    }
+    auto *bodies = v.scene_bodies + j * v.scene.body_capacity;
+    float mu = v.scene.models[bodies[contact.first].model]
+                   .geometries[contact.geometry_first]
+                   .friction;
+    float other = contact.second < 0
+                      ? 2.f
+                      : v.scene.models[bodies[contact.second].model]
+                            .geometries[contact.geometry_second]
+                            .friction;
+    e[c].friction = mu + other > 0 ? 2 * mu * other / (mu + other) : 0;
     int best = -1;
-    float distance = INFINITY;
-    for (int old = 0; old < p.old_contacts; ++old) {
-      auto const &previous = warm[old].contact;
-      if (warm[old].used || previous.first != contact.first ||
-          previous.second != contact.second ||
-          previous.geometry_first != contact.geometry_first ||
-          previous.geometry_second != contact.geometry_second)
-        continue;
-      float d = 0;
+    auto slot = contact_hash(contact) % table_size;
+    while (lookup[slot] >= 0) {
+      int old = lookup[slot];
+      if (same_contact(contact, warm[old].contact)) {
+        best = old;
+        break;
+      }
+      slot = (slot + 1) % table_size;
+    }
+    if (best >= 0) {
+      auto const &previous = warm[best].contact;
+      float distance = 0;
       for (int side = 0; side < (contact.second < 0 ? 1 : 2); ++side)
         for (int k = 0; k < 3; ++k) {
           float dp = contact.point[side][k] - previous.point[side][k];
           float dn = contact.normal[k] - previous.normal[k];
-          d += dp * dp + 1e-4f * dn * dn;
+          distance += dp * dp + 1e-4f * dn * dn;
         }
-      if (d < distance) {
-        distance = d;
-        best = old;
-      }
+      if (distance > (contact.second < 0 ? 1 : 2) * .05f * .05f ||
+          !isfinite(distance))
+        best = -1;
     }
-    if (distance > (contact.second < 0 ? 1 : 2) * .05f * .05f)
-      best = -1;
-    if (best >= 0)
-      warm[best].used = 1;
     for (int side = 0; side < (contact.second < 0 ? 1 : 2); ++side) {
       int n = side ? contact.second : contact.first,
-          slot = b[n].offset + b[n].count++;
-      (side ? e[c].second : e[c].first) = slot;
+          slot = side ? e[c].second : e[c].first;
       auto &a = inc[slot];
       a = {};
       a.body = n;
@@ -389,21 +454,12 @@ __global__ void graph(pose_view_t v) {
       for (int k = 0; k < 3; ++k)
         e[c].representative[k] = warm[best].representative[k];
   }
-  job.config = p.config.force;
-  job.beta_contact = p.config.beta_contact;
-  job.beta_consensus = p.config.beta_consensus;
-  job.bodies = scene.body_count;
-  job.contacts = p.contacts;
-  job.status = enabled ? 0 : 1;
-  v.scene.jobs[j].contact_count = p.contacts;
-  v.scene.jobs[j].incidence_count = count;
-  ++p.rebuilds;
 }
 } // namespace
 void pose_queries(pose_view_t v, cudaStream_t stream) {
   queries<<<(v.scene.batch + 31) / 32, 32, 0, stream>>>(v);
 }
 void pose_graph(pose_view_t v, cudaStream_t stream) {
-  graph<<<(v.scene.batch + 31) / 32, 32, 0, stream>>>(v);
+  graph<<<v.scene.batch, 128, 0, stream>>>(v);
 }
 } // namespace stacking_core::cuda_detail

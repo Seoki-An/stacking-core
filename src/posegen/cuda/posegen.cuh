@@ -44,7 +44,6 @@ struct pose_warm_t {
   pose_contact_t contact;
   float representative[3] = {};
   force_incidence_t incidence[2];
-  int used = 0;
 };
 struct pose_contribution_t {
   float value = 0, gap = 0, grad[6] = {}, hess[36] = {};
@@ -60,10 +59,11 @@ struct pose_view_t {
   pose_body_t *bodies;
   cuda_query_t *queries;
   cuda_query_result_t *features;
-  unsigned *query_active;
+  query_queue_t queue;
   force_view_t force;
   pose_contact_t *contacts;
   pose_warm_t *warm;
+  int *warm_lookup;
   pose_contribution_t *contributions;
   pose_output_contact_t *accepted_contacts;
   float *accepted_wrenches;

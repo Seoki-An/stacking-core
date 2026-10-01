@@ -1,0 +1,442 @@
+{
+  "baseline_revision": "f55e26b",
+  "device": "NVIDIA GeForce RTX 5060 Ti 16GB",
+  "cuda": "13.0.88",
+  "architecture": "sm_120",
+  "build": "Release -O3; unchanged floating-point flags",
+  "method": {
+    "jobs_per_workload": 256,
+    "sharpness_cap_in_memory": 24,
+    "capacity": "Small: B32 G128 P4096 C512 I1024",
+    "warmup_solves": 1,
+    "measured_solves_per_stage": 5,
+    "timed": "solve() including scene upload, execution, synchronization and result download; construction, model preparation and output comparison excluded",
+    "comparison": "exact canonical serialization of every exposed result property; no tolerances",
+    "full_captures": "Generated with benchmarks/cuda_posegen_regression.py; local /tmp/stacking-{baseline,compaction,graph}-confirmation.json.gz"
+  },
+  "stages": {
+    "baseline": {
+      "binary_sha256": "ce4b5e294bae0e398c2f60436f75bbf14621f889a54afa3609fed36014e268d9",
+      "harness_sha256": "43e916910023487f43c0c903e3654fb2eee9a9990004e9a72425b9ccb1abb43c",
+      "workloads": {
+        "tabletop-placed3": {
+          "input_sha256": "c3d829e99bd3032d6abeb844d3c72a0942a844559a759694f42ce6187b4d59a0",
+          "results_sha256": "8d3df1e468034e3a825732ffbca471951fde7d6437f96f3a88d96f2109914d1e",
+          "seconds": [
+            1.6556309909792617,
+            1.6565643840003759,
+            1.6568300570361316,
+            1.6565687229158357,
+            1.655753604019992
+          ],
+          "median_seconds": 1.6565643840003759,
+          "allocated_bytes": 1523982340,
+          "exact_match": true,
+          "changed_rows": [],
+          "time_reduction": 0.02251216804792211
+        },
+        "excavator-recorded22": {
+          "input_sha256": "ab4469f334ddab188153d0477d7792973bcdec7a74e760871dd6c4af9e3890a9",
+          "results_sha256": "1fdb81b508d3730373be30fb25067d81d15f54d2d78ec9d971bc6b7de2466125",
+          "seconds": [
+            1.325209275004454,
+            1.3269865419715643,
+            1.3269299359526485,
+            1.3282378469593823,
+            1.327087123063393
+          ],
+          "median_seconds": 1.3269865419715643,
+          "allocated_bytes": 1523982340,
+          "exact_match": true,
+          "changed_rows": [],
+          "time_reduction": 0.017368624098595742
+        }
+      }
+    },
+    "compaction": {
+      "binary_sha256": "558ecd8f9b429343ca0c814874f58d5bbf690922981c34abf797b0e142c22e2f",
+      "harness_sha256": "43e916910023487f43c0c903e3654fb2eee9a9990004e9a72425b9ccb1abb43c",
+      "workloads": {
+        "tabletop-placed3": {
+          "input_sha256": "c3d829e99bd3032d6abeb844d3c72a0942a844559a759694f42ce6187b4d59a0",
+          "results_sha256": "8d3df1e468034e3a825732ffbca471951fde7d6437f96f3a88d96f2109914d1e",
+          "seconds": [
+            1.3384307520464063,
+            1.3382700090296566,
+            1.339041355997324,
+            1.3374568730359897,
+            1.3389396129641682
+          ],
+          "median_seconds": 1.3384307520464063,
+          "allocated_bytes": 1523985412,
+          "exact_match": true,
+          "changed_rows": [],
+          "time_reduction": 0.192044230231318
+        },
+        "excavator-recorded22": {
+          "input_sha256": "ab4469f334ddab188153d0477d7792973bcdec7a74e760871dd6c4af9e3890a9",
+          "results_sha256": "1fdb81b508d3730373be30fb25067d81d15f54d2d78ec9d971bc6b7de2466125",
+          "seconds": [
+            1.009044710895978,
+            1.0122593030100688,
+            1.011747836950235,
+            1.0110972280381247,
+            1.0116129430243745
+          ],
+          "median_seconds": 1.0116129430243745,
+          "allocated_bytes": 1523985412,
+          "exact_match": true,
+          "changed_rows": [],
+          "time_reduction": 0.23766149012982818
+        }
+      }
+    },
+    "graph": {
+      "binary_sha256": "c188b14b06a0f18828252bdbdb5e8c1af70cf30e0ae44cba54b4aab5b23f686c",
+      "harness_sha256": "43e916910023487f43c0c903e3654fb2eee9a9990004e9a72425b9ccb1abb43c",
+      "workloads": {
+        "tabletop-placed3": {
+          "input_sha256": "c3d829e99bd3032d6abeb844d3c72a0942a844559a759694f42ce6187b4d59a0",
+          "results_sha256": "8d3df1e468034e3a825732ffbca471951fde7d6437f96f3a88d96f2109914d1e",
+          "seconds": [
+            1.2677745120599866,
+            1.2667108919704333,
+            1.265394697082229,
+            1.266992976074107,
+            1.2665969070512801
+          ],
+          "median_seconds": 1.2667108919704333,
+          "allocated_bytes": 1524509700,
+          "exact_match": true,
+          "changed_rows": [],
+          "time_reduction": 0.23533856926737728
+        },
+        "excavator-recorded22": {
+          "input_sha256": "ab4469f334ddab188153d0477d7792973bcdec7a74e760871dd6c4af9e3890a9",
+          "results_sha256": "1fdb81b508d3730373be30fb25067d81d15f54d2d78ec9d971bc6b7de2466125",
+          "seconds": [
+            0.842623145901598,
+            0.8433034709887579,
+            0.8450888150837272,
+            0.8436237359419465,
+            0.8443356420611963
+          ],
+          "median_seconds": 0.8436237359419465,
+          "allocated_bytes": 1524509700,
+          "exact_match": true,
+          "changed_rows": [],
+          "time_reduction": 0.3642559971342766
+        }
+      }
+    }
+  },
+  "first_experiment": {
+    "baseline": {
+      "tabletop-placed3": {
+        "seconds": [
+          1.6656365570379421,
+          1.712370855966583,
+          1.6947161180432886,
+          1.6994310560403392,
+          1.6837693720590323
+        ],
+        "median_seconds": 1.6947161180432886,
+        "allocated_bytes": 1523982340,
+        "results_sha256": "8d3df1e468034e3a825732ffbca471951fde7d6437f96f3a88d96f2109914d1e"
+      },
+      "excavator-recorded22": {
+        "seconds": [
+          1.350441858987324,
+          1.3572448400082067,
+          1.3487226630095392,
+          1.355923105031252,
+          1.3465069790836424
+        ],
+        "median_seconds": 1.350441858987324,
+        "allocated_bytes": 1523982340,
+        "results_sha256": "1fdb81b508d3730373be30fb25067d81d15f54d2d78ec9d971bc6b7de2466125"
+      }
+    },
+    "compaction": {
+      "tabletop-placed3": {
+        "seconds": [
+          1.3654991399962455,
+          1.3655067249201238,
+          1.3817878699628636,
+          1.3772766980109736,
+          1.385049902019091
+        ],
+        "median_seconds": 1.3772766980109736,
+        "allocated_bytes": 1523985412,
+        "results_sha256": "8d3df1e468034e3a825732ffbca471951fde7d6437f96f3a88d96f2109914d1e"
+      },
+      "excavator-recorded22": {
+        "seconds": [
+          1.0335493229795247,
+          1.0508963309694082,
+          1.0391652419930324,
+          1.0597256500041112,
+          1.053154036984779
+        ],
+        "median_seconds": 1.0508963309694082,
+        "allocated_bytes": 1523985412,
+        "results_sha256": "1fdb81b508d3730373be30fb25067d81d15f54d2d78ec9d971bc6b7de2466125"
+      }
+    },
+    "graph": {
+      "tabletop-placed3": {
+        "seconds": [
+          1.3075161720626056,
+          1.3232939770678058,
+          1.3151707929791883,
+          1.3104725880548358,
+          1.334564137039706
+        ],
+        "median_seconds": 1.3151707929791883,
+        "allocated_bytes": 1524509700,
+        "results_sha256": "8d3df1e468034e3a825732ffbca471951fde7d6437f96f3a88d96f2109914d1e"
+      },
+      "excavator-recorded22": {
+        "seconds": [
+          0.8714824280468747,
+          0.8647019900381565,
+          0.8753887669881806,
+          0.8792136830743402,
+          0.8749900549883023
+        ],
+        "median_seconds": 0.8749900549883023,
+        "allocated_bytes": 1524509700,
+        "results_sha256": "1fdb81b508d3730373be30fb25067d81d15f54d2d78ec9d971bc6b7de2466125"
+      }
+    }
+  },
+  "improvements": {
+    "tabletop-placed3": {
+      "compaction_time_reduction": 0.192044230231318,
+      "graph_additional_time_reduction": 0.05358503603291853,
+      "combined_time_reduction": 0.23533856926737728
+    },
+    "excavator-recorded22": {
+      "compaction_time_reduction": 0.23766149012982818,
+      "graph_additional_time_reduction": 0.16606075301903322,
+      "combined_time_reduction": 0.3642559971342766
+    }
+  },
+  "nsight_systems_excavator": {
+    "baseline": {
+      "total_kernel_ms": 1267.27958,
+      "kernels": [
+        {
+          "name": "stacking_core::cuda_detail::<unnamed>::reset_counts(stacking_core::cuda_job_t *, unsigned long)",
+          "launches": 1,
+          "total_ms": 0.000672
+        },
+        {
+          "name": "stacking_core::cuda_detail::<unnamed>::queries(stacking_core::cuda_detail::pose_view_t)",
+          "launches": 76,
+          "total_ms": 62.058581
+        },
+        {
+          "name": "stacking_core::cuda_detail::<unnamed>::support_kernel(stacking_core::cuda_detail::scene_data_t, const stacking_core::cuda_query_t *, stacking_core::cuda_query_result_t *, unsigned long, const unsigned int *)",
+          "launches": 76,
+          "total_ms": 78.057088
+        },
+        {
+          "name": "void stacking_core::cuda_detail::<unnamed>::contact_kernel<(bool)0>(stacking_core::cuda_detail::scene_data_t, const stacking_core::cuda_query_t *, stacking_core::cuda_query_result_t *, unsigned long, stacking_core::cuda_direction_config_t, const unsigned int *, const stacking_core::cuda_direction_config_t *)",
+          "launches": 76,
+          "total_ms": 167.208981
+        },
+        {
+          "name": "void stacking_core::cuda_detail::<unnamed>::contact_kernel<(bool)1>(stacking_core::cuda_detail::scene_data_t, const stacking_core::cuda_query_t *, stacking_core::cuda_query_result_t *, unsigned long, stacking_core::cuda_direction_config_t, const unsigned int *, const stacking_core::cuda_direction_config_t *)",
+          "launches": 76,
+          "total_ms": 168.335824
+        },
+        {
+          "name": "stacking_core::cuda_detail::<unnamed>::graph(stacking_core::cuda_detail::pose_view_t)",
+          "launches": 76,
+          "total_ms": 232.273445
+        },
+        {
+          "name": "stacking_core::cuda_detail::<unnamed>::progress(stacking_core::cuda_detail::pose_view_t, unsigned int *)",
+          "launches": 754,
+          "total_ms": 0.690816
+        },
+        {
+          "name": "stacking_core::cuda_detail::<unnamed>::prepare(stacking_core::cuda_detail::force_view_t)",
+          "launches": 19264,
+          "total_ms": 155.945735
+        },
+        {
+          "name": "stacking_core::cuda_detail::<unnamed>::bodies(stacking_core::cuda_detail::force_view_t)",
+          "launches": 19264,
+          "total_ms": 134.822225
+        },
+        {
+          "name": "stacking_core::cuda_detail::<unnamed>::project(stacking_core::cuda_detail::force_view_t)",
+          "launches": 19264,
+          "total_ms": 223.696858
+        },
+        {
+          "name": "stacking_core::cuda_detail::<unnamed>::reduce(stacking_core::cuda_detail::force_view_t)",
+          "launches": 19264,
+          "total_ms": 31.979808
+        },
+        {
+          "name": "stacking_core::cuda_detail::<unnamed>::finish_bodies(stacking_core::cuda_detail::force_view_t)",
+          "launches": 76,
+          "total_ms": 0.91376
+        },
+        {
+          "name": "stacking_core::cuda_detail::<unnamed>::finish_contacts(stacking_core::cuda_detail::force_view_t)",
+          "launches": 76,
+          "total_ms": 0.875233
+        },
+        {
+          "name": "stacking_core::cuda_detail::<unnamed>::finish_jobs(stacking_core::cuda_detail::force_view_t)",
+          "launches": 76,
+          "total_ms": 0.119744
+        },
+        {
+          "name": "stacking_core::cuda_detail::<unnamed>::contacts(stacking_core::cuda_detail::pose_view_t)",
+          "launches": 76,
+          "total_ms": 2.995458
+        },
+        {
+          "name": "stacking_core::cuda_detail::<unnamed>::objective(stacking_core::cuda_detail::pose_view_t)",
+          "launches": 76,
+          "total_ms": 6.06823
+        },
+        {
+          "name": "stacking_core::cuda_detail::<unnamed>::accept(stacking_core::cuda_detail::pose_view_t)",
+          "launches": 76,
+          "total_ms": 0.978688
+        },
+        {
+          "name": "stacking_core::cuda_detail::<unnamed>::step(stacking_core::cuda_detail::pose_view_t)",
+          "launches": 76,
+          "total_ms": 0.258434
+        }
+      ]
+    },
+    "optimized": {
+      "total_kernel_ms": 722.427965,
+      "kernels": [
+        {
+          "name": "stacking_core::cuda_detail::<unnamed>::reset_counts(stacking_core::cuda_job_t *, unsigned long)",
+          "launches": 1,
+          "total_ms": 0.000672
+        },
+        {
+          "name": "stacking_core::cuda_detail::<unnamed>::queries(stacking_core::cuda_detail::pose_view_t)",
+          "launches": 76,
+          "total_ms": 48.365562
+        },
+        {
+          "name": "void stacking_core::cuda_detail::<unnamed>::queued_queries<(int)0>(stacking_core::cuda_detail::scene_data_t, const stacking_core::cuda_query_t *, stacking_core::cuda_query_result_t *, stacking_core::cuda_detail::query_queue_t, stacking_core::cuda_direction_config_t, const stacking_core::cuda_direction_config_t *)",
+          "launches": 76,
+          "total_ms": 2.241254
+        },
+        {
+          "name": "void stacking_core::cuda_detail::<unnamed>::queued_queries<(int)1>(stacking_core::cuda_detail::scene_data_t, const stacking_core::cuda_query_t *, stacking_core::cuda_query_result_t *, stacking_core::cuda_detail::query_queue_t, stacking_core::cuda_direction_config_t, const stacking_core::cuda_direction_config_t *)",
+          "launches": 76,
+          "total_ms": 36.090708
+        },
+        {
+          "name": "void stacking_core::cuda_detail::<unnamed>::queued_queries<(int)2>(stacking_core::cuda_detail::scene_data_t, const stacking_core::cuda_query_t *, stacking_core::cuda_query_result_t *, stacking_core::cuda_detail::query_queue_t, stacking_core::cuda_direction_config_t, const stacking_core::cuda_direction_config_t *)",
+          "launches": 76,
+          "total_ms": 38.885829
+        },
+        {
+          "name": "stacking_core::cuda_detail::<unnamed>::graph(stacking_core::cuda_detail::pose_view_t)",
+          "launches": 76,
+          "total_ms": 37.460697
+        },
+        {
+          "name": "stacking_core::cuda_detail::<unnamed>::progress(stacking_core::cuda_detail::pose_view_t, unsigned int *)",
+          "launches": 754,
+          "total_ms": 0.689733
+        },
+        {
+          "name": "stacking_core::cuda_detail::<unnamed>::prepare(stacking_core::cuda_detail::force_view_t)",
+          "launches": 19264,
+          "total_ms": 156.322921
+        },
+        {
+          "name": "stacking_core::cuda_detail::<unnamed>::bodies(stacking_core::cuda_detail::force_view_t)",
+          "launches": 19264,
+          "total_ms": 134.446211
+        },
+        {
+          "name": "stacking_core::cuda_detail::<unnamed>::project(stacking_core::cuda_detail::force_view_t)",
+          "launches": 19264,
+          "total_ms": 224.01103
+        },
+        {
+          "name": "stacking_core::cuda_detail::<unnamed>::reduce(stacking_core::cuda_detail::force_view_t)",
+          "launches": 19264,
+          "total_ms": 31.933728
+        },
+        {
+          "name": "stacking_core::cuda_detail::<unnamed>::finish_bodies(stacking_core::cuda_detail::force_view_t)",
+          "launches": 76,
+          "total_ms": 0.88688
+        },
+        {
+          "name": "stacking_core::cuda_detail::<unnamed>::finish_contacts(stacking_core::cuda_detail::force_view_t)",
+          "launches": 76,
+          "total_ms": 0.854564
+        },
+        {
+          "name": "stacking_core::cuda_detail::<unnamed>::finish_jobs(stacking_core::cuda_detail::force_view_t)",
+          "launches": 76,
+          "total_ms": 0.119778
+        },
+        {
+          "name": "stacking_core::cuda_detail::<unnamed>::contacts(stacking_core::cuda_detail::pose_view_t)",
+          "launches": 76,
+          "total_ms": 2.942214
+        },
+        {
+          "name": "stacking_core::cuda_detail::<unnamed>::objective(stacking_core::cuda_detail::pose_view_t)",
+          "launches": 76,
+          "total_ms": 5.962388
+        },
+        {
+          "name": "stacking_core::cuda_detail::<unnamed>::accept(stacking_core::cuda_detail::pose_view_t)",
+          "launches": 76,
+          "total_ms": 0.954916
+        },
+        {
+          "name": "stacking_core::cuda_detail::<unnamed>::step(stacking_core::cuda_detail::pose_view_t)",
+          "launches": 76,
+          "total_ms": 0.25888
+        }
+      ]
+    },
+    "interpretation": "Summed kernel durations in one warmed 256-job solve. CUDA API wait time overlaps GPU execution and is not added. Force sweep counts are unchanged."
+  },
+  "resources": {
+    "queued_support_registers": 99,
+    "queued_contact_registers": 143,
+    "queued_hausdorff_registers": 148,
+    "query_generation_registers": 70,
+    "graph_registers_before": 56,
+    "graph_registers_after": 48,
+    "modified_kernel_stack_bytes": 0,
+    "modified_kernel_spill_load_bytes": 0,
+    "modified_kernel_spill_store_bytes": 0,
+    "hardware_counter_limitation": "Nsight Compute ERR_NVGPUCTRPERM; occupancy and branch-efficiency counters not available."
+  },
+  "validation": {
+    "exact_results": 512,
+    "relevant_ctest_targets": 12,
+    "sanitizers": [
+      "memcheck",
+      "racecheck",
+      "initcheck",
+      "synccheck"
+    ],
+    "synthetic_stress_contacts": 136,
+    "qualification": "Preserves the existing experimental GPU baseline; does not close CPU-parity or consumer/MCTS acceptance gaps."
+  }
+}

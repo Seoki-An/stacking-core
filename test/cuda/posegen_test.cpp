@@ -326,6 +326,58 @@ void capacity_tests(cuda_capacity_t cap) {
   near((last.gradient - again.gradient).norm(), 0, 1e-5);
 }
 
+// Exceed one graph block and one support queue wave, with a full contact
+// capacity. Repeated geometry is intentional: identities must stay distinct.
+void many_contacts() {
+  constexpr int count = 136;
+  auto p = item();
+  Matrix3X nodes(3, 8);
+  int i = 0;
+  for (double x : {-.4, .4})
+    for (double y : {-.3, .3})
+      for (double z : {-.35, .35})
+        nodes.col(i++) = Vector3(x, y, z);
+  std::vector<geometry_config_t> geometries;
+  for (int g = 0; g < count; ++g)
+    geometries.push_back(dsf_vert_geometry_config_t{
+        .properties = {.id = GeometryId{unsigned(g + 1)},
+                       .material = {.friction = .6}},
+        .nodes = nodes,
+        .sharpness = 20});
+  auto m = std::make_shared<BodyModel>(
+      body_model_config_t{.id = BodyModelId{500},
+                          .inertial = inertial_t{},
+                          .geometries = std::move(geometries)});
+  auto pose = p.problem.scene.body(p.problem.candidate).frameFromBody();
+  auto scene = std::make_shared<SceneSnapshot>(scene_snapshot_config_t{
+      .frame = FrameId{3},
+      .bodies = {BodyInstance(
+          {.id = EntityId{10}, .model = m, .frame_from_body = pose})}});
+  p.problem.scene = SceneView(scene, {EntityId{10}});
+  p.config.force_solver.max_iters = 16;
+  auto cap = cuda_capacity_t::small(2);
+  cap.geometries = count;
+  cap.contacts = count;
+  cap.incidences = count;
+  CudaPoseGenerator gpu(cap);
+  auto initial = gpu.solve(std::span(&p, 1))[0];
+  require(initial.job.contact_count == count);
+  check_eval(p, initial);
+  p.config.trust_region.tol = 1e-8;
+  p.config.trust_region.max_iters = 3;
+  auto single = gpu.solve(std::span(&p, 1))[0];
+  require(single.result && single.result->solver.objective_evals > 1);
+  std::vector<posegen_batch_item_t> jobs{item(), p};
+  auto mixed = gpu.solve(jobs)[1];
+  require(single.status == mixed.status && mixed.result);
+  require(single.objective == mixed.objective);
+  require(single.gradient == mixed.gradient && single.hessian == mixed.hessian);
+  require(single.result->optimal_pose.position ==
+          mixed.result->optimal_pose.position);
+  require(single.result->solver.force_solver.iters ==
+          mixed.result->solver.force_solver.iters);
+}
+
 void tests() {
   auto cap = cuda_capacity_t::small(8);
   cap.bodies = 8;
@@ -364,6 +416,7 @@ void tests() {
     near(single.objective, mixed[j].objective, 1e-7);
     near((single.gradient - mixed[j].gradient).norm(), 0, 1e-7);
   }
+  many_contacts();
   finite_difference(gpu);
   capacity_tests(cap);
   auto limited = item();

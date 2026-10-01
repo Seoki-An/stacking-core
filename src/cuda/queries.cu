@@ -60,11 +60,9 @@ __device__ bool validate(scene_data_t scene, cuda_query_t q, bool pair,
   }
   return true;
 }
-__global__ void support_kernel(scene_data_t scene, cuda_query_t const* queries,
-                               cuda_query_result_t* results, std::size_t count, unsigned const* active) {
-  auto index = (static_cast<std::size_t>(blockIdx.x) * blockDim.x + threadIdx.x) / 32;
-  if (index >= count || (active && !active[index]))
-    return;
+__device__ __forceinline__ void evaluate_support(
+    scene_data_t scene, cuda_query_t const* queries,
+    cuda_query_result_t* results, std::size_t index) {
   auto q = queries[index];
   if (q.kind == cuda_query_kind_e::contact || q.kind == cuda_query_kind_e::hausdorff)
     return;
@@ -146,13 +144,10 @@ __global__ void support_kernel(scene_data_t scene, cuda_query_t const* queries,
 }
 
 template <bool Hausdorff>
-__global__ void contact_kernel(scene_data_t scene, cuda_query_t const* queries,
-                               cuda_query_result_t* results, std::size_t count,
-                               cuda_direction_config_t config, unsigned const* active,
-                               cuda_direction_config_t const* configs) {
-  auto index = (static_cast<std::size_t>(blockIdx.x) * blockDim.x + threadIdx.x) / 32;
-  if (index >= count || (active && !active[index]))
-    return;
+__device__ __forceinline__ void evaluate_contact(
+    scene_data_t scene, cuda_query_t const* queries,
+    cuda_query_result_t* results, std::size_t index,
+    cuda_direction_config_t config, cuda_direction_config_t const* configs) {
   auto q = queries[index];
   if (q.kind != (Hausdorff ? cuda_query_kind_e::hausdorff : cuda_query_kind_e::contact))
     return;
@@ -385,6 +380,43 @@ __global__ void contact_kernel(scene_data_t scene, cuda_query_t const* queries,
       out.status = cuda_query_status_e::ill_conditioned;
   }
 }
+// One warp owns one query, including all reductions in the evaluator.
+__global__ void support_kernel(scene_data_t scene, cuda_query_t const* queries,
+                               cuda_query_result_t* results, std::size_t count,
+                               unsigned const* active) {
+  auto index = (static_cast<std::size_t>(blockIdx.x) * blockDim.x + threadIdx.x) / 32;
+  if (index < count && (!active || active[index]))
+    evaluate_support(scene, queries, results, index);
+}
+template <bool Hausdorff>
+__global__ void contact_kernel(scene_data_t scene, cuda_query_t const* queries,
+                               cuda_query_result_t* results, std::size_t count,
+                               cuda_direction_config_t config, unsigned const* active,
+                               cuda_direction_config_t const* configs) {
+  auto index = (static_cast<std::size_t>(blockIdx.x) * blockDim.x + threadIdx.x) / 32;
+  if (index < count && (!active || active[index]))
+    evaluate_contact<Hausdorff>(scene, queries, results, index, config, configs);
+}
+// Compact per-job queues avoid a device-to-host count readback. A bounded
+// number of warps drains each queue; padded feature slots remain stable.
+template <int Kind>
+__global__ void queued_queries(scene_data_t scene, cuda_query_t const* queries,
+                              cuda_query_result_t* results, query_queue_t queue,
+                              cuda_direction_config_t config,
+                              cuda_direction_config_t const* configs) {
+  auto j = blockIdx.y;
+  auto base = j * queue.capacity;
+  auto offset = Kind == 0 ? 0 : (Kind == 1 ? queue.contact_offset : queue.hausdorff_offset);
+  unsigned count = queue.counts[3 * j + Kind];
+  for (unsigned i = blockIdx.x * 4 + threadIdx.x / 32; i < count; i += gridDim.x * 4) {
+    auto index = base + queue.indices[base + offset + i];
+    if constexpr (Kind == 0)
+      evaluate_support(scene, queries, results, index);
+    else
+      evaluate_contact<Kind == 2>(scene, queries, results, index, config, configs);
+    __syncwarp();
+  }
+}
 } // namespace
 void launch_queries(scene_data_t scene, cuda_query_t const* queries,
                     cuda_query_result_t* results, std::size_t count,
@@ -402,6 +434,21 @@ void launch_queries(scene_data_t scene, cuda_query_t const* queries,
   if (kinds & 4)
     contact_kernel<true>
         <<<blocks, 128, 0, stream>>>(scene, queries, results, count, config, active, configs);
+  auto error = cudaGetLastError();
+  if (error != cudaSuccess)
+    throw std::runtime_error(cudaGetErrorString(error));
+}
+void launch_queued_queries(scene_data_t scene, cuda_query_t const* queries,
+                           cuda_query_result_t* results, query_queue_t queue,
+                           cuda_direction_config_t config,
+                           cuda_direction_config_t const* hausdorff_configs,
+                           cudaStream_t stream) {
+  queued_queries<0><<<dim3(1, scene.batch), 128, 0, stream>>>(
+      scene, queries, results, queue, config, nullptr);
+  queued_queries<1><<<dim3(4, scene.batch), 128, 0, stream>>>(
+      scene, queries, results, queue, config, nullptr);
+  queued_queries<2><<<dim3(1, scene.batch), 128, 0, stream>>>(
+      scene, queries, results, queue, {}, hausdorff_configs);
   auto error = cudaGetLastError();
   if (error != cudaSuccess)
     throw std::runtime_error(cudaGetErrorString(error));

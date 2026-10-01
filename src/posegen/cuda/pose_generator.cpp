@@ -72,7 +72,7 @@ public:
     Buffer<pose_body_t> bodies;
     Buffer<cuda_query_t> queries;
     Buffer<cuda_query_result_t> features;
-    Buffer<unsigned> active, flags;
+    Buffer<unsigned> query_indices, query_counts, flags;
     Buffer<cuda_direction_config_t> hausdorff;
     Buffer<force_job_t> force_jobs;
     Buffer<force_body_t> force_bodies;
@@ -80,6 +80,7 @@ public:
     Buffer<force_incidence_t> incidences;
     Buffer<pose_contact_t> contacts;
     Buffer<pose_warm_t> warm;
+    Buffer<int> warm_lookup;
     Buffer<pose_contribution_t> contributions;
     Buffer<pose_output_contact_t> accepted_contacts;
     Buffer<float> accepted_wrenches;
@@ -89,12 +90,14 @@ public:
         : jobs(c.batch), bodies(checked_product(c.batch, c.bodies)),
           queries(checked_product(c.batch,
                                   c.geometries + 2 * c.pairs + c.bodies + 5)),
-          features(queries.count()), active(queries.count()), flags(1),
+          features(queries.count()), query_indices(queries.count()),
+          query_counts(checked_product(c.batch, 3)), flags(1),
           hausdorff(c.batch), force_jobs(c.batch),
           force_bodies(checked_product(c.batch, c.bodies)),
           force_contacts(checked_product(c.batch, c.contacts)),
           incidences(checked_product(c.batch, c.incidences)),
           contacts(force_contacts.count()), warm(force_contacts.count()),
+          warm_lookup(checked_product(force_contacts.count(), 2)),
           contributions(force_contacts.count()),
           accepted_contacts(force_contacts.count()),
           accepted_wrenches(checked_product(bodies.count(), 6)),
@@ -107,7 +110,8 @@ public:
       zero(bodies);
       zero(queries);
       zero(features);
-      zero(active);
+      zero(query_indices);
+      zero(query_counts);
       zero(flags);
       zero(hausdorff);
       zero(force_jobs);
@@ -116,6 +120,7 @@ public:
       zero(incidences);
       zero(contacts);
       zero(warm);
+      zero(warm_lookup);
       zero(contributions);
       zero(accepted_contacts);
       zero(accepted_wrenches);
@@ -123,11 +128,13 @@ public:
     }
     std::size_t bytes() const {
       return jobs.bytes() + bodies.bytes() + queries.bytes() +
-             features.bytes() + active.bytes() + flags.bytes() +
-             hausdorff.bytes() + force_jobs.bytes() + force_bodies.bytes() +
-             force_contacts.bytes() + incidences.bytes() + contacts.bytes() +
-             warm.bytes() + contributions.bytes() + accepted_contacts.bytes() +
-             accepted_wrenches.bytes() + accepted_counts.bytes();
+             features.bytes() + query_indices.bytes() + query_counts.bytes() +
+             flags.bytes() + hausdorff.bytes() + force_jobs.bytes() +
+             force_bodies.bytes() + force_contacts.bytes() +
+             incidences.bytes() + contacts.bytes() + warm.bytes() +
+             warm_lookup.bytes() + contributions.bytes() +
+             accepted_contacts.bytes() + accepted_wrenches.bytes() +
+             accepted_counts.bytes();
     }
   };
   std::unique_ptr<Storage> storage;
@@ -267,12 +274,15 @@ CudaPoseGenerator::solve(std::span<posegen_batch_item_t const> items) {
                      s.bodies.get(),
                      s.queries.get(),
                      s.features.get(),
-                     s.active.get(),
+                     {s.query_indices.get(), s.query_counts.get(),
+                      s.query_capacity, cap.geometries + 5,
+                      cap.geometries + 5 + cap.pairs},
                      {s.force_jobs.get(), s.force_bodies.get(),
                       s.force_contacts.get(), s.incidences.get(), items.size(),
                       cap.bodies, cap.contacts, cap.incidences},
                      s.contacts.get(),
                      s.warm.get(),
+                     s.warm_lookup.get(),
                      s.contributions.get(),
                      s.accepted_contacts.get(),
                      s.accepted_wrenches.get(),
@@ -293,12 +303,8 @@ CudaPoseGenerator::solve(std::span<posegen_batch_item_t const> items) {
     for (int outer = 0; outer <= outer_limit; ++outer) {
       pose_queries(view, stream);
       check(cudaGetLastError(), "posegen queries");
-      launch_queries(scene, s.queries.get(), s.features.get(),
-                     items.size() * s.query_capacity, narrow, 3, stream,
-                     s.active.get());
-      launch_queries(scene, s.queries.get(), s.features.get(),
-                     items.size() * s.query_capacity, {}, 4, stream,
-                     s.active.get(), s.hausdorff.get());
+      launch_queued_queries(scene, s.queries.get(), s.features.get(),
+                            view.queue, narrow, s.hausdorff.get(), stream);
       pose_graph(view, stream);
       check(cudaGetLastError(), "posegen graph");
       unsigned flags = progress();

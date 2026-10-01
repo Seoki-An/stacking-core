@@ -375,3 +375,25 @@ test executable without a workload argument runs the synthetic regression
 suite; with an exported workload it emits diagnostic JSON. Constructor memory
 allocation is excluded from benchmark timing. CPU timings use a fresh solver
 per frozen input, so they are not the cached/threaded consumer baseline.
+
+## GPU scheduling regression comparison
+
+Use `cuda_posegen_regression.py` before and after an optimization, preserving
+the original build/package so both binaries can be rerun. It compares all
+exposed GPU result fields exactly across the two retained 256-input workloads.
+It caps DSF sharpness at 24 in memory and keeps Small capacities unchanged.
+A warmup precedes five measured solves; allocations and validation are excluded.
+
+```sh
+PYTHONPATH=build-cuda/python python benchmarks/cuda_posegen_regression.py \
+  --output /tmp/posegen-before.json.gz
+# Rebuild the optimized implementation, then:
+PYTHONPATH=build-cuda/python python benchmarks/cuda_posegen_regression.py \
+  --reference /tmp/posegen-before.json.gz --output /tmp/posegen-after.json.gz
+```
+
+The harness exits unsuccessfully on changed outputs or nondeterministic
+repetitions. Keep the full captures when investigating differences; the compact
+[checked-in scheduling report](results/cuda-posegen-scheduling.json) stores
+output hashes and timings. See the [design notes](../docs/gpu-design.md) for
+queue/graph details and the remaining FP32 CPU-parity limitations.

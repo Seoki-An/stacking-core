@@ -8,6 +8,38 @@ import posegen_workload as workload
 
 
 class CudaPosegenTest(unittest.TestCase):
+    def test_capacity_and_queue_reuse(self):
+        if not core.cuda_capabilities()['devices']:
+            self.skipTest('no CUDA device')
+        data = workload.read_json(Path(__file__).parent / 'data/excavator-recorded22.json.gz')
+        for model in data['models']:
+            model['sharpnesses'] = [min(value, 24) for value in model['sharpnesses']]
+        rows = [row for stream in data['streams'] for row in stream]
+        # Contact-rich scenes, a rejected geometry trial, and a long-running
+        # job exercise queue draining, cached backgrounds, and inactive slots.
+        data['streams'] = [[rows[i] for i in (0, 31, 116, 223)]]
+        items = [core.CudaPosegenBatchItem(i, problem, cfg)
+                 for i, (_, cfg, problem) in enumerate(workload.prepare(data)[0])]
+        cap = core.CudaCapacity.small(len(items))
+        padded = core.CudaPoseGenerator(cap)
+        cap.pairs = 512
+        compact = core.CudaPoseGenerator(cap)
+        def records(result):
+            out = workload.plain(result)
+            for slot, record in enumerate(out):
+                if record['failed_query'] is not None:
+                    self.assertEqual(record['failed_query']['job'], slot)
+                    # This diagnostic uses the current batch slot, whereas
+                    # comparisons after reordering use stable request IDs.
+                    record['failed_query']['job'] = record['request_id']
+            return out
+
+        expected = records(padded.solve(items))
+        self.assertEqual(expected, records(compact.solve(items)))
+        self.assertEqual(expected[::-1], records(compact.solve(items[::-1])))
+        self.assertEqual(expected[:1], records(compact.solve(items[:1])))
+        self.assertEqual(expected, records(compact.solve(items)))
+
     def test_completed_job_isolation(self):
         if not core.cuda_capabilities()['devices']:
             self.skipTest('no CUDA device')

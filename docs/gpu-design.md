@@ -972,8 +972,10 @@ Numerical intermediates stay on the device. The host reads a four-byte progress
 flag between groups of up to 32 force sweeps and between outer iterations;
 final result arrays are downloaded after the batch completes. Background
 features are cached within a solve, but this first version rebuilds the force
-graph each evaluation. Graph construction uses one thread per job; contact
-contributions use one warp per contact and outer updates one warp per job.
+graph each evaluation. Graph construction uses one cooperative 128-thread block
+per job; contact contributions use one warp per contact and outer updates one
+warp per job. Active geometry work is queued by query kind, without clearing or
+launching warps for every padded query slot. See the scheduling measurements below.
 Workspaces/models are reusable, while each `solve()` starts new request state.
 There is no implicit warm history across calls or CUDA Graph capture yet.
 
@@ -1038,8 +1040,8 @@ The Small workspace reserves 1,523,982,340 bytes for 256 jobs, or approximately
 2.84 GiB for 512 jobs, excluding the model cache and CUDA runtime. This is
 **512 complete posegen jobs**, each reserving up to 4,096 pair candidates and
 512 contacts, not 512 individual contact queries. Padded feature buffers
-currently dominate this reservation; compaction and launch-overhead work belong
-to subsequent profiling. Timings in the report include first scene/model
+dominated this original reservation. The scheduling optimization below compacts
+execution descriptors while retaining padded feature storage. Timings in the report include first scene/model
 upload, solve and result download but exclude constructor allocation. They are
 single diagnostic runs, not consumer/MCTS speedup measurements.
 
@@ -1047,7 +1049,8 @@ Final validation passes 12 relevant CUDA/posegen/Python tests, three CPU-only
 regressions and a plain C++ consumer of the installed package. Compute Sanitizer
 memcheck, racecheck, initcheck and synccheck report no errors on the native
 posegen regression suite. The RTX 5060 Ti / CUDA 13.0.88 / `sm_120` Release
-compiler audit reports:
+compiler audit of the initial Step 5 implementation reports (updated scheduling
+kernel resources are listed below):
 
 | New posegen kernel | Registers/thread | Stack bytes/thread | Shared bytes/block |
 | --- | ---: | ---: | ---: |
@@ -1063,8 +1066,84 @@ All report zero register spill loads/stores. The small outer-kernel stack
 frames are still local storage and are not an occupancy/performance guarantee.
 The revised shared geometry kernels use 90 registers for support, 139 for
 contact and 148 for Hausdorff, with zero stack/spill bytes. Step 4 force kernels,
-including force reconstruction, are unchanged. Actual bottleneck profiling and
-force-reconstruction tuning remain deferred.
+including force reconstruction, are unchanged. Subsequent scheduling profiling
+is recorded below; force-reconstruction tuning remains deferred.
+
+### Scheduling optimization: active queries and cooperative graph assembly
+
+The changes were validated sequentially against the original Step 5 binary
+(`f55e26b`). Neither solver tolerances nor numerical force/pose algorithms were
+changed. The comparison uses both retained 256-item workloads, DSF sharpness
+capped **in memory** at 24, the original Small capacities (including 4,096 pairs
+per job), and five warmed repetitions per stage on the RTX 5060 Ti. Construction,
+model preparation, and result comparison are outside the timed interval;
+`solve()` uploads, execution, synchronization, and result downloads are inside.
+
+| 256 independent stage solves | Original | Query queues | Plus cooperative graph | Total time reduction |
+| --- | ---: | ---: | ---: | ---: |
+| Tabletop three-body scene | 1.657 s | 1.338 s | 1.267 s | 23.5% |
+| Excavator recorded 22 stones | 1.327 s | 1.012 s | 0.844 s | 36.4% |
+
+These are GPU-to-GPU scheduling measurements, not CPU or end-to-end MCTS
+speedups. The [measurement record](../benchmarks/results/cuda-posegen-scheduling.json)
+retains all timing samples, binary identities, and hashes of the compared
+outputs. The [comparison harness](../benchmarks/cuda_posegen_regression.py)
+saves full outputs and fails if any exposed result field changes or repeated
+solves are nondeterministic. At both stages, all 512 results match the baseline
+exactly: statuses, failure diagnostics, accepted poses, objectives, gradients,
+Hessians, contact outputs, net wrenches, constraint residuals, and solver stats.
+This preserves the existing FP32 baseline; the CPU-parity limitations above
+remain open.
+
+The table uses a confirmation run of all three preserved binaries through the
+same permanent harness. The report also retains the initial sequential runs,
+which showed 22.4%/35.2% overall time reductions. One warmed excavator Nsight
+Systems capture attributes graph assembly to 232.27 ms before and 37.46 ms
+after; support/contact/Hausdorff kernels together fall from 413.61 ms to
+77.22 ms. Force sweep counts remain unchanged. These are summed kernel times,
+not additional wall-time savings to add to the table. The 256-job workspace
+reservation increases from 1,523,982,340 to 1,524,509,700 bytes (about 515 KiB),
+excluding immutable model allocations and CUDA runtime overhead.
+
+**Query queues.** Query generation directly appends local result-slot indices
+to three per-scene queues: support, contact, and Hausdorff. Only three counts
+are reset per scene. Queue capacities are G+5, P, and B; the original check
+already bounds background plus candidate pairs by P. The queue indices share
+a padded allocation, while the potentially large feature buffers retain their
+original addresses for background caching and failure reporting. Four support
+warps, sixteen contact warps, and four Hausdorff warps per scene drain these
+queues. Each warp still evaluates one query at a time using the same geometry
+math. Counts stay on the device; there is no extra host synchronization, global
+prefix scan, or cross-scene work-stealing mechanism. Large individual queues
+therefore still have a load-balancing limit. The standalone query API keeps its
+original launch path.
+
+**Graph assembly.** One 128-thread block per scene snapshots the previous
+force state, initializes bodies, constructs contact frames and Jacobians, and
+copies warm state in parallel. Contact selection, connectivity, and incidence
+slot reservation remain ordered on thread zero, preserving the first failure
+and the reduction order seen by ADMM. A per-scene hash table with twice the
+contact capacity replaces the quadratic old-contact scan. The key is the
+oriented body/geometry pair (or ground geometry), which is unique in the current
+single-witness contact representation. Hash collisions use linear probing and
+full key comparison. The existing witness-distance/normal threshold still
+gates reuse, including rejected-trial scratch state. Supporting multiple
+witnesses per geometry pair in the future would require revisiting this key.
+
+The modified kernels have zero compiler-reported stack bytes and spill
+loads/stores. Queued support/contact/Hausdorff use 99/143/148 registers per
+thread; query generation uses 70 and cooperative graph assembly 48 (previously
+56). Queue loop bookkeeping increases some register counts despite reducing
+wall time. No register caps or fast-math changes were introduced. Native and
+Python CUDA regressions pass, including capacity changes, reordering, reused
+slots, completed-job isolation, overflow and rejected trials. A 136-contact
+synthetic case also fills the configured contact capacity, exceeds one graph
+block, drains multiple support queue waves, compares its initial evaluation to
+the CPU, and checks repeat/mixed-batch warm solves. Compute Sanitizer
+memcheck, racecheck, initcheck and synccheck report no errors on the native
+posegen suite. Nsight Compute hardware counters remain unavailable because of
+driver performance-counter permissions; zero spills does not establish optimal
+occupancy or eliminate warp divergence.
 
 ## Implementation sequence and acceptance evidence
 

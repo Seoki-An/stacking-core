@@ -8,6 +8,18 @@ struct scene_data_t {
   model_view_t const* models;
   std::size_t batch, body_capacity, geometry_capacity;
 };
+// Three compact queues per scene: support, contact, and Hausdorff.
+// Entries are local indices into the original query/result storage.
+struct query_queue_t {
+  unsigned* indices;
+  unsigned* counts;
+  std::size_t capacity, contact_offset, hausdorff_offset;
+};
+void launch_queued_queries(scene_data_t scene, cuda_query_t const* queries,
+                           cuda_query_result_t* results, query_queue_t queue,
+                           cuda_direction_config_t config,
+                           cuda_direction_config_t const* hausdorff_configs,
+                           cudaStream_t stream);
 void launch_queries(scene_data_t scene, cuda_query_t const* queries,
                     cuda_query_result_t* results, std::size_t count,
                     cuda_direction_config_t config, unsigned kinds,
