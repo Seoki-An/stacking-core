@@ -1,4 +1,5 @@
 #include "packing.hpp"
+#include "runtime.hpp"
 #include "queries.cuh"
 #include "storage.cuh"
 #include <algorithm>
@@ -13,70 +14,9 @@
 
 namespace stacking_core {
 namespace {
-void check(cudaError_t error, char const* operation) {
-  if (error != cudaSuccess)
-    throw std::runtime_error(std::string(operation) + ": " + cudaGetErrorString(error));
-}
-class DeviceGuard {
-public:
-  explicit DeviceGuard(int device) {
-    check(cudaGetDevice(&previous_), "cudaGetDevice");
-    check(cudaSetDevice(device), "cudaSetDevice");
-  }
-  ~DeviceGuard() {
-    cudaSetDevice(previous_);
-  }
-
-private:
-  int previous_ = 0;
-};
-template <typename T> class Buffer {
-public:
-  Buffer() = default;
-  explicit Buffer(std::size_t count) : count_(count) {
-    if (count)
-      check(cudaMalloc(reinterpret_cast<void**>(&data_),
-                       cuda_detail::checked_product(count, sizeof(T))),
-            "cudaMalloc");
-  }
-  ~Buffer() {
-    if (data_)
-      cudaFree(data_);
-  }
-  Buffer(Buffer const&) = delete;
-  Buffer& operator=(Buffer const&) = delete;
-  T* get() const {
-    return data_;
-  }
-  std::size_t count() const {
-    return count_;
-  }
-  std::size_t bytes() const {
-    return count_ * sizeof(T);
-  }
-  void upload(std::span<T const> values, cudaStream_t stream) {
-    if (values.size() > count_)
-      throw std::length_error("CUDA buffer upload overflow");
-    if (!values.empty())
-      check(cudaMemcpyAsync(data_, values.data(), values.size_bytes(),
-                            cudaMemcpyHostToDevice, stream),
-            "cudaMemcpyAsync upload");
-  }
-  std::vector<T> download(cudaStream_t stream, std::size_t count = SIZE_MAX) const {
-    count = std::min(count, count_);
-    std::vector<T> values(count);
-    if (count)
-      check(cudaMemcpyAsync(values.data(), data_, count * sizeof(T),
-                            cudaMemcpyDeviceToHost, stream),
-            "cudaMemcpyAsync download");
-    check(cudaStreamSynchronize(stream), "cudaStreamSynchronize");
-    return values;
-  }
-
-private:
-  T* data_ = nullptr;
-  std::size_t count_ = 0;
-};
+using cuda_detail::check;
+using cuda_detail::DeviceGuard;
+using cuda_detail::Buffer;
 class ModelEntry {
 public:
   std::shared_ptr<BodyModel const> owner;

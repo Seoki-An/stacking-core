@@ -251,6 +251,9 @@ S_i = I₆ + W_i J_iᵀ D_i⁻¹ J_i
 f_i = D_i⁻¹ r_i - D_i⁻¹ J_i S_i⁻¹ W_i J_iᵀ D_i⁻¹ r_i
 ```
 
+A [step-by-step Woodbury derivation](woodbury-force-solve.md) explains why
+the force vector still has `3 d_i` entries while only the factorization is 6×6.
+
 This is already implemented by `ForceGraph::solve_graph_admm`. Keep its
 6×6 pivoted LU formulation initially: `S_i` is not generally symmetric, so
 replacing it with Cholesky without reformulating the system would be wrong.
@@ -800,6 +803,128 @@ Query-type dispatch is uniform within each warp. Node masking, lane-0 updates,
 and column ownership intentionally leave subsets of lanes active. Full-mask
 support reductions and broadcasts are reached by every lane in an active warp.
 No zero-divergence or full-utilization claim follows from the spill-free report.
+
+## Implemented GPU force graphs (Step 4)
+
+[`CudaForceSolver`](../include/stacking_core/posegen/cuda_force.hpp), exported by
+`stacking-core::posegen-cuda`, solves batches of **frozen CPU contact graphs** in
+FP32. The public C++ and Python inputs contain nodes, ground/pair incidences,
+3×6 contact Jacobians, gap/friction, candidate index, and the existing posegen
+configuration. This API does not build contacts or switch `PoseGenerator` to
+GPU. Full objective/outer-loop integration remains Step 5. Python reports
+`force_graph_solve=True` while `posegen_solve=False`.
+
+The [implementation](../src/posegen/cuda/force.cu) follows the CPU graph ADMM
+update order with four separate kernels per sweep:
+
+1. One thread per contact computes the previous-force representative, incidence
+   RHS, and diagonal penalty.
+2. One warp per body gathers its incidence coordinates, assembles the 6×6
+   capacitance matrix, applies partial-pivot LU, and updates its force copies.
+   Factors persist until that job changes beta. The tiny matrix scratch uses
+   768 bytes of shared memory per 128-thread block.
+3. One thread per contact projects the expanded four-component cone variable
+   and updates the unscaled cone/consensus duals.
+4. One warp per job reduces CPU-defined residuals/scales, updates both betas at
+   the configured interval, and freezes converged or failed jobs.
+
+Consecutive kernels run on one owned stream, providing phase boundaries.
+Incidences are grouped by body; contacts reference those slots. The iteration
+loop remains on the host and checks for remaining active jobs every 32 sweeps.
+There is no CPU body solve, device allocation, or force-state download inside
+an ADMM iteration. Kernel fusion and CUDA graph capture are still future work.
+
+The implementation retains mass normalization, boundary wrench suppression,
+pair-copy regularization, candidate-only complementarity, and the CPU's
+previous-force representative convention. The returned force-value terms
+match `PoseObjective`, including its omission of wrench constants for isolated
+nodes. Final wrench vectors, cone violation, and envelope contact multipliers
+are also returned. When both force weights are off, forces and duals reset to
+zero with zero ADMM sweeps; the smoothed cone is intentionally not enforced in
+this CPU-compatible path.
+
+Warm starts are explicit per-contact force copies, representatives, auxiliaries,
+and **unscaled** duals. The caller must match topology/order and contact frames;
+a stale vector length is rejected. Each call restarts beta from its supplied
+configuration, just as CPU `ForceGraph::solve` does. Changed graphs/configuration
+are repacked, so factors cannot leak across calls or reused job slots.
+
+Buffers are allocated once from `CudaCapacity.batch/bodies/contacts/incidences`.
+Per-job body/contact/incidence overflow returns the existing capacity diagnostic
+and no partial force state. Malformed graphs/configuration throw before upload.
+Nonfinite arithmetic or singular body factors return `numerical_failure` with
+no force state; reaching the iteration cap returns `iteration_limit`, never
+success. This backend accepts only `graph_admm` and does not silently substitute
+another force solver.
+
+A minimal Python frozen-graph solve:
+
+```python
+import numpy as np
+import stacking_core as core
+
+solver = core.CudaForceSolver(core.CudaCapacity.small(batch=512))
+problem = core.CudaForceProblem()
+problem.candidate = 0
+problem.nodes = [core.CudaForceNode()]
+contact = core.CudaForceContact()  # second=UINT32_MAX means ground
+contact.jac = [np.hstack((np.eye(3), np.zeros((3, 3)))), np.zeros((3, 6))]
+problem.contacts = [contact]
+result = solver.solve([problem])[0]
+assert result.status == core.CudaForceStatus.converged
+problem.warm_start = result.state
+```
+
+### Step 4 validation
+
+The [native tests](../test/cuda/force_test.cpp) compare the existing double-precision
+`ForceGraph` against GPU forces, auxiliaries, unscaled duals, cone multipliers,
+objective terms, net wrenches, and residuals. Fixed iteration prefixes 1, 2, 19,
+20, 21, 40, and 41 check beta-update boundaries and factorization counts. Cases
+include off-diagonal wrench weights, boundaries, mass ratios, isolated bodies,
+empty graphs, disabled force objectives, warm starts, iteration caps, numerical
+failure, changed coefficients/topology, reordered batches, slot reuse, and each
+force capacity limit. Independent reconstruction checks the force value and
+wrenches and bounds physical cone violation by the reported primal residual.
+
+The [retained-workload test](../benchmarks/test_cuda_force.py) builds CPU contact
+graphs at all 256 saved stage inputs of each workload, then freezes those graphs
+for independent CPU/GPU force solves. Only the in-memory DSF sharpness is capped
+at 24; saved poses, force configuration, and source fixtures are unchanged.
+These are cold force solves at saved input poses, not full posegen replay or
+reproduction of the original solver's warm history.
+
+| Frozen inputs | Graphs | Contacts across graphs | Converged | Iteration-limited | Maximum scaled force error |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Tabletop placed-three | 256 | 9,777 | 147 | 109 | 8.35e-4 |
+| Excavator recorded-22 | 256 | 15,512 | 256 | 0 | 2.07e-4 |
+
+CPU and GPU convergence classifications agree for every graph. Iteration counts
+can differ: 58 tabletop graphs differ by at most three iterations, and 107
+excavator graphs by at most four. Scaled force error is
+`abs(gpu-cpu)/(1+abs(cpu))` per representative-force coordinate. Declared
+workload tolerances are 1e-3 for forces/auxiliaries, 3e-4 for objective terms and
+wrenches, 5e-4 for residuals, and 1e-3 for cone multipliers. Synthetic force-state
+checks use 3e-4; fixed-prefix beta checks use 1e-3 and exact update/factor counts.
+Independent value/wrench reconstruction uses 5e-5. The force iteration limits
+and convergence tolerances are not relaxed to obtain these comparisons.
+
+On the RTX 5060 Ti, CUDA 13.0, `sm_120`, Release `-O3` without fast math, all
+seven force kernels compile with zero stack/spill bytes and 34–40 registers per
+thread. The body kernel uses 40 registers and 768 bytes shared memory per block.
+This is compiler resource evidence, not measured runtime utilization.
+Compute Sanitizer memcheck, racecheck, initcheck, and synccheck pass. Ten selected
+CUDA-build regressions and three CPU-only regressions pass. An installed
+C++-only consumer links `stacking-core::posegen-cuda` and solves 512 jobs.
+
+The force workspace with Small capacity at batch 512 reserves **106,747,904
+bytes (101.8 MiB)**, excluding scene/model/query buffers and CUDA runtime overhead.
+Its capacities are per job: 32 bodies, 512 contacts, and 1,024 incidences. This
+is much larger than the Step 3 benchmark's 512 individual contact queries,
+which are not 512 complete force graphs. Smaller explicit capacities reduce
+this reservation. Test wall times include graph packing, transfers, and solve;
+CPU test times additionally include reference construction and assertions and
+are not published as a speedup benchmark.
 
 ## Implementation sequence and acceptance evidence
 

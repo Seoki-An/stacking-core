@@ -329,3 +329,25 @@ The revised implementation is 14.6–31.6× faster for these query batches, comb
 precision, data-ownership, and numerical changes. All benchmark queries converge
 within the same 1e-6 direction tolerance in five iterations. This is not a full
 posegen, force-solver, simulation, or MCTS benchmark.
+
+## Frozen GPU force graphs (Step 4)
+
+`test_cuda_force.py` exports all 256 saved stage inputs from each of
+`tabletop-placed3` and `excavator-recorded22` to the native CUDA force test.
+The native test constructs the CPU contact graph at each input pose and compares
+independent CPU and FP32 GPU graph ADMM solves, with the saved force settings.
+Sharpness is capped at 24 in the test copy; original fixtures are unchanged.
+This tests frozen lower-level force problems, not complete GPU posegen.
+
+```bash
+ctest --test-dir build-cuda -R 'cuda-(force|workload-force)$' --output-on-failure
+```
+
+The checks cover 25,289 contacts across 512 graphs, force-value and residual
+parity, independent cone/value reconstruction, explicit warm starts, adaptive
+beta, iteration limits, padded batches, overflow, and numerical failures.
+See [Step 4 acceptance evidence](../docs/gpu-design.md#step-4-validation) for
+counts, tolerances, register use, and memory. Printed timings are diagnostic:
+the CPU interval includes reference construction/checks, so their ratio is not
+a solver speedup measurement. The machine-readable validation record is
+[`cuda-force-fp32.json`](results/cuda-force-fp32.json).

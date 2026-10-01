@@ -217,6 +217,7 @@ void ForceGraph::init() {
 
 posegen_force_solver_stats_t ForceGraph::solve() {
   init();
+  admm_stats_ = {};
   posegen_objective_config_t const& obj = config_.objective;
   posegen_force_solver_stats_t stats;
 
@@ -298,6 +299,8 @@ posegen_force_solver_stats_t ForceGraph::solve_graph_admm() {
 
   Scalar beta_contact = solver.beta_contact;
   Scalar beta_consensus = solver.beta_consensus;
+  admm_stats_.beta_contact = beta_contact;
+  admm_stats_.beta_consensus = beta_consensus;
   bool lhs_dirty = true;
   stats.converged = false;
   for (int iter = 0; iter < solver.max_iters; ++iter) {
@@ -344,6 +347,7 @@ posegen_force_solver_stats_t ForceGraph::solve_graph_admm() {
         capacitance.noalias() +=
           k_wrench * (node.jac.transpose() * node.d_inv_jac);
         node.capacitance_lu.compute(capacitance);
+        ++admm_stats_.factorizations;
       }
       *node.rhs -= node.q;
       Vector6 const proj = node.capacitance_lu.solve(
@@ -432,6 +436,9 @@ posegen_force_solver_stats_t ForceGraph::solve_graph_admm() {
       if (std::isfinite(beta_ratio) && beta_ratio > 0.0) {
         beta_consensus *= beta_ratio;
         beta_contact *= beta_ratio;
+        ++admm_stats_.beta_updates;
+        admm_stats_.beta_contact = beta_contact;
+        admm_stats_.beta_consensus = beta_consensus;
         lhs_dirty = true;
       }
     }

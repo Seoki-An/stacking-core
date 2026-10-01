@@ -1,5 +1,6 @@
 #pragma once
 #include <stacking_core/cuda.hpp>
+#include <stacking_core/posegen/cuda_force.hpp>
 #include <stacking_core/posegen/types.hpp>
 
 namespace stacking_core {

@@ -5,9 +5,10 @@ Refactored core library for the stacking project.
 The [GPU design](docs/gpu-design.md) and
 [posegen workload baseline](benchmarks/README.md) describe the planned CUDA path
 and its measured CPU reference. Optional [CUDA batch preparation](docs/gpu-design.md#implemented-cuda-infrastructure-step-2)
-and [GPU geometry queries](docs/gpu-design.md#implemented-gpu-geometry-queries-step-3)
-are available with `STACKING_CORE_ENABLE_CUDA=ON`; full GPU numerical solvers are not
-implemented yet.
+[GPU geometry queries](docs/gpu-design.md#implemented-gpu-geometry-queries-step-3),
+and [batched force graph ADMM](docs/gpu-design.md#implemented-gpu-force-graphs-step-4)
+are available with `STACKING_CORE_ENABLE_CUDA=ON`. The complete GPU posegen and
+simulation solvers are not implemented yet.
 
 ## Build
 

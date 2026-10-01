@@ -1,0 +1,100 @@
+{
+  "scope": "Step 4 frozen contact graph ADMM validation; not complete posegen or MCTS.",
+  "base_revision": "8fd0504",
+  "gpu": "NVIDIA GeForce RTX 5060 Ti",
+  "cuda": "13.0.88",
+  "architecture": 120,
+  "optimization": "Release -O3, no fast math",
+  "precision": "float32",
+  "sharpness_cap_in_test_copy": 24,
+  "workloads": {
+    "tabletop-placed3": {
+      "jobs": 256,
+      "contacts": 9777,
+      "converged": 147,
+      "capped": 109,
+      "max_iters": 1000,
+      "device_bytes": 53373952,
+      "iteration_differences": 58,
+      "max_iter_difference": 3,
+      "max_scaled_force_error": 0.00083455,
+      "gpu_upload_solve_download_ms": 77.7673,
+      "cpu_reference_with_checks_ms": 279.31,
+      "timing_scope": "Single diagnostic run only; CPU interval includes reference construction and assertions. Not a speedup benchmark."
+    },
+    "excavator-recorded22": {
+      "jobs": 256,
+      "contacts": 15512,
+      "converged": 256,
+      "capped": 0,
+      "max_iters": 652,
+      "device_bytes": 53373952,
+      "iteration_differences": 107,
+      "max_iter_difference": 4,
+      "max_scaled_force_error": 0.000206453,
+      "gpu_upload_solve_download_ms": 78.6522,
+      "cpu_reference_with_checks_ms": 370.77,
+      "timing_scope": "Single diagnostic run only; CPU interval includes reference construction and assertions. Not a speedup benchmark."
+    }
+  },
+  "tolerances": {
+    "definition": "abs(gpu-cpu) <= tolerance*(1+abs(cpu))",
+    "synthetic_state": 0.0003,
+    "workload_state": 0.001,
+    "objective_wrenches": 0.0003,
+    "residuals": 0.0005,
+    "multipliers": 0.001,
+    "fixed_prefix_betas": 0.001,
+    "independent_reconstruction": 5e-05
+  },
+  "fixed_iteration_prefixes": [
+    1,
+    2,
+    19,
+    20,
+    21,
+    40,
+    41
+  ],
+  "resources": {
+    "registers_per_thread": {
+      "prepare": 34,
+      "bodies": 40,
+      "project": 35,
+      "reduce": 40,
+      "finish_bodies": 40,
+      "finish_contacts": 40,
+      "finish_jobs": 39
+    },
+    "stack_bytes": 0,
+    "spill_load_bytes": 0,
+    "spill_store_bytes": 0,
+    "body_block_shared_bytes": 768,
+    "small_capacity_batch_512_device_bytes": 106747904
+  },
+  "checks": {
+    "cuda_build_tests_passed": 10,
+    "cpu_only_tests_passed": 3,
+    "sanitizers": [
+      "memcheck",
+      "racecheck",
+      "initcheck",
+      "synccheck"
+    ],
+    "sanitizer_errors": 0,
+    "installed_cpp_only_consumer_jobs": 512
+  },
+  "source_sha256": {
+    "src/posegen/cuda/force.cpp": "3d449424ad6cbdab7e0007ad6cbc3c39070a48e8d830866d5c2db7b8cf60c28a",
+    "src/posegen/cuda/force.cu": "559539b5e75166b05bb7f1185bd7d50685579c0d127c92fe848240b33a5d2795",
+    "src/posegen/cuda/force.cuh": "86f57e5a878c93a9e855fc2735452d4c79827dda79e50d089babe4368ef31acb",
+    "include/stacking_core/posegen/cuda_force.hpp": "75b9fa3d6eb4ec5e1525bc7868726b81411b12a0e93634188ecbc1fdbddbebb6",
+    "test/cuda/force_test.cpp": "a4915f0b914883d2248d0c49424f6b18b13e449687fc2af6189b7384f0a654a7",
+    "benchmarks/test_cuda_force.py": "dffc2bd36b50b079dd1fc605247bce116ec88e3629cc8f583f51337c4eab9ddc"
+  },
+  "fixture_sha256": {
+    "tabletop-placed3": "c3d829e99bd3032d6abeb844d3c72a0942a844559a759694f42ce6187b4d59a0",
+    "excavator-recorded22": "ab4469f334ddab188153d0477d7792973bcdec7a74e760871dd6c4af9e3890a9"
+  },
+  "compiler_report": "ptxas info    : 0 bytes gmem\nptxas info    : Compiling entry function '_ZN13stacking_core11cuda_detail40_GLOBAL__N__b2978e25_8_force_cu_42c3e50811finish_jobsENS0_12force_view_tE' for 'sm_120'\nptxas info    : Function properties for _ZN13stacking_core11cuda_detail40_GLOBAL__N__b2978e25_8_force_cu_42c3e50811finish_jobsENS0_12force_view_tE\n    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads\nptxas info    : Used 39 registers, used 0 barriers\nptxas info    : Compile time = 8.808 ms\nptxas info    : Compiling entry function '_ZN13stacking_core11cuda_detail40_GLOBAL__N__b2978e25_8_force_cu_42c3e50815finish_contactsENS0_12force_view_tE' for 'sm_120'\nptxas info    : Function properties for _ZN13stacking_core11cuda_detail40_GLOBAL__N__b2978e25_8_force_cu_42c3e50815finish_contactsENS0_12force_view_tE\n    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads\nptxas info    : Used 40 registers, used 0 barriers\nptxas info    : Compile time = 13.203 ms\nptxas info    : Compiling entry function '_ZN13stacking_core11cuda_detail40_GLOBAL__N__b2978e25_8_force_cu_42c3e50813finish_bodiesENS0_12force_view_tE' for 'sm_120'\nptxas info    : Function properties for _ZN13stacking_core11cuda_detail40_GLOBAL__N__b2978e25_8_force_cu_42c3e50813finish_bodiesENS0_12force_view_tE\n    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads\nptxas info    : Used 40 registers, used 0 barriers\nptxas info    : Compile time = 11.589 ms\nptxas info    : Compiling entry function '_ZN13stacking_core11cuda_detail40_GLOBAL__N__b2978e25_8_force_cu_42c3e5086reduceENS0_12force_view_tE' for 'sm_120'\nptxas info    : Function properties for _ZN13stacking_core11cuda_detail40_GLOBAL__N__b2978e25_8_force_cu_42c3e5086reduceENS0_12force_view_tE\n    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads\nptxas info    : Used 40 registers, used 0 barriers\nptxas info    : Compile time = 14.715 ms\nptxas info    : Compiling entry function '_ZN13stacking_core11cuda_detail40_GLOBAL__N__b2978e25_8_force_cu_42c3e5087projectENS0_12force_view_tE' for 'sm_120'\nptxas info    : Function properties for _ZN13stacking_core11cuda_detail40_GLOBAL__N__b2978e25_8_force_cu_42c3e5087projectENS0_12force_view_tE\n    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads\nptxas info    : Used 35 registers, used 0 barriers\nptxas info    : Compile time = 11.206 ms\nptxas info    : Compiling entry function '_ZN13stacking_core11cuda_detail40_GLOBAL__N__b2978e25_8_force_cu_42c3e5086bodiesENS0_12force_view_tE' for 'sm_120'\nptxas info    : Function properties for _ZN13stacking_core11cuda_detail40_GLOBAL__N__b2978e25_8_force_cu_42c3e5086bodiesENS0_12force_view_tE\n    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads\nptxas info    : Used 40 registers, used 0 barriers, 768 bytes smem\nptxas info    : Compile time = 24.509 ms\nptxas info    : Compiling entry function '_ZN13stacking_core11cuda_detail40_GLOBAL__N__b2978e25_8_force_cu_42c3e5087prepareENS0_12force_view_tE' for 'sm_120'\nptxas info    : Function properties for _ZN13stacking_core11cuda_detail40_GLOBAL__N__b2978e25_8_force_cu_42c3e5087prepareENS0_12force_view_tE\n    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads\nptxas info    : Used 34 registers, used 0 barriers\nptxas info    : Compile time = 10.192 ms\n"
+}

@@ -32,6 +32,11 @@ struct force_factor_info_t<force_factor_e::pair_contact> {
 
 namespace force_graph {
 
+struct admm_stats_t {
+  Scalar beta_contact = 0, beta_consensus = 0;
+  int beta_updates = 0, factorizations = 0;
+};
+
 struct node_t {
   using vector_map_t = Eigen::Map<Eigen::VectorXd>;
 
@@ -149,12 +154,14 @@ public:
   }
 
   [[nodiscard]] posegen_force_solver_stats_t solve();
+  [[nodiscard]] force_graph::admm_stats_t const& admm_stats() const { return admm_stats_; }
 
 private:
   void init();
   [[nodiscard]] posegen_force_solver_stats_t solve_graph_admm();
   [[nodiscard]] posegen_force_solver_stats_t solve_per_contact();
 
+  force_graph::admm_stats_t admm_stats_;
   posegen_config_t const& config_;
   EntityId candidate_;
   std::map<EntityId, force_graph::node_t> nodes_;

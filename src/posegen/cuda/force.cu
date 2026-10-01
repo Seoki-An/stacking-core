@@ -1,0 +1,400 @@
+#include "force.cuh"
+#include <cmath>
+
+namespace stacking_core::cuda_detail {
+namespace {
+constexpr unsigned mask = 0xffffffffu;
+__device__ float sum(float x) {
+  for (int d = 16; d; d >>= 1)
+    x += __shfl_down_sync(mask, x, d);
+  return __shfl_sync(mask, x, 0);
+}
+__device__ float maximum(float x) {
+  for (int d = 16; d; d >>= 1)
+    x = fmaxf(x, __shfl_down_sync(mask, x, d));
+  return __shfl_sync(mask, x, 0);
+}
+__global__ void prepare(force_view_t v) {
+  auto &job = v.jobs[blockIdx.y];
+  int c = blockIdx.x * blockDim.x + threadIdx.x;
+  if (job.status || c >= job.contacts)
+    return;
+  auto &e = v.contacts[blockIdx.y * v.contact_capacity + c];
+  auto *inc = v.incidences + blockIdx.y * v.incidence_capacity;
+  auto &a = inc[e.first];
+  for (int k = 0; k < 3; ++k) {
+    e.representative[k] = a.force[k];
+    if (e.second >= 0) {
+      auto const &b = inc[e.second];
+      e.representative[k] = .5f * (a.force[k] + a.consensus[k] / job.beta_consensus + b.force[k] +
+                                   b.consensus[k] / job.beta_consensus);
+    }
+  }
+  for (int side = 0; side < (e.second < 0 ? 1 : 2); ++side) {
+    auto &x = inc[side ? e.second : e.first];
+    auto const &body = v.bodies[blockIdx.y * v.body_capacity + x.body];
+    float penalty = job.beta_contact + (x.pair ? job.beta_consensus : 0);
+    if (job.dirty)
+      x.inv = 1 / (x.base + penalty);
+    for (int k = 0; k < 3; ++k) {
+      float q = 0;
+      if (!body.boundary)
+        for (int t = 0; t < 6; ++t)
+          q -= x.jac[6 * k + t] * job.config.wrench[6 * t + 2] * body.mass * job.config.gravity;
+      x.q[k] = q;
+      x.rhs[k] =
+          job.beta_contact * x.auxiliary[k == 2 ? 3 : k] - x.contact_dual[k == 2 ? 3 : k] - q;
+      if (x.pair)
+        x.rhs[k] += job.beta_consensus * e.representative[k] - x.consensus[k];
+    }
+  }
+}
+// One full warp owns a body. Each lane updates strided force coordinates;
+// small matrix scratch lives in shared memory, not per-thread local arrays.
+__global__ void bodies(force_view_t v) {
+  int lane = threadIdx.x % 32, warp = threadIdx.x / 32;
+  int n = blockIdx.x * 4 + warp;
+  auto &job = v.jobs[blockIdx.y];
+  if (job.status || n >= job.bodies)
+    return;
+  auto &b = v.bodies[blockIdx.y * v.body_capacity + n];
+  if (!b.count)
+    return;
+  auto *inc = v.incidences + blockIdx.y * v.incidence_capacity + b.offset;
+  __shared__ float scratch[4][48];
+  float *m = scratch[warp];
+  float *rhs = m + 36;
+  float *proj = m + 42;
+  if (job.dirty) {
+    for (int k = lane; k < 36; k += 32) {
+      float val = 0;
+      for (int i = 0; i < b.count; ++i)
+        for (int r = 0; r < 3; ++r)
+          val += inc[i].jac[6 * r + k / 6] * inc[i].inv * inc[i].jac[6 * r + k % 6];
+      m[k] = val;
+    }
+    __syncwarp(mask);
+    for (int k = lane; k < 36; k += 32) {
+      float val = k / 6 == k % 6 ? 1 : 0;
+      if (!b.boundary)
+        for (int r = 0; r < 6; ++r)
+          val += job.config.wrench[6 * (k / 6) + r] * m[6 * r + k % 6];
+      b.lu[k] = val;
+    }
+    __syncwarp(mask);
+  }
+  for (int k = lane; k < 36; k += 32)
+    m[k] = b.lu[k];
+  __syncwarp(mask);
+  if (job.dirty && lane == 0) {
+    b.failed = 0;
+    // Partial-pivot LU of I + W J^T D^-1 J (generally nonsymmetric).
+    for (int k = 0; k < 6; ++k) {
+      int p = k;
+      for (int r = k + 1; r < 6; ++r)
+        if (fabsf(m[6 * r + k]) > fabsf(m[6 * p + k]))
+          p = r;
+      b.piv[k] = p;
+      if (!isfinite(m[6 * p + k]) || m[6 * p + k] == 0) {
+        b.failed = 1;
+        break;
+      }
+      for (int c = 0; c < 6; ++c) {
+        float t = m[6 * k + c];
+        m[6 * k + c] = m[6 * p + c];
+        m[6 * p + c] = t;
+      }
+      for (int r = k + 1; r < 6; ++r) {
+        m[6 * r + k] /= m[6 * k + k];
+        for (int c = k + 1; c < 6; ++c)
+          m[6 * r + c] -= m[6 * r + k] * m[6 * k + c];
+      }
+    }
+  }
+  __syncwarp(mask);
+  if (job.dirty)
+    for (int k = lane; k < 36; k += 32)
+      b.lu[k] = m[k];
+  for (int k = 0; k < 6; ++k) {
+    float val = 0;
+    for (int r = lane; r < 3 * b.count; r += 32)
+      val += inc[r / 3].jac[6 * (r % 3) + k] * inc[r / 3].inv * inc[r / 3].rhs[r % 3];
+    val = sum(val);
+    if (lane == k)
+      rhs[k] = val;
+  }
+  __syncwarp(mask);
+  if (lane < 6) {
+    float val = 0;
+    if (!b.boundary)
+      for (int k = 0; k < 6; ++k)
+        val += job.config.wrench[6 * lane + k] * rhs[k];
+    proj[lane] = val;
+  }
+  __syncwarp(mask);
+  if (lane == 0 && !b.failed) {
+    for (int k = 0; k < 6; ++k) {
+      float t = proj[k];
+      proj[k] = proj[b.piv[k]];
+      proj[b.piv[k]] = t;
+    }
+    for (int r = 0; r < 6; ++r)
+      for (int c = 0; c < r; ++c)
+        proj[r] -= m[6 * r + c] * proj[c];
+    for (int r = 5; r >= 0; --r) {
+      for (int c = r + 1; c < 6; ++c)
+        proj[r] -= m[6 * r + c] * proj[c];
+      proj[r] /= m[6 * r + r];
+    }
+  }
+  __syncwarp(mask);
+  float residual = 0, scale = 0;
+  bool failed = b.failed;
+  for (int r = lane; r < 3 * b.count; r += 32) {
+    auto &a = inc[r / 3];
+    int k = r % 3;
+    float f = a.rhs[k];
+    for (int c = 0; c < 6; ++c)
+      f -= a.jac[6 * k + c] * proj[c];
+    f *= a.inv;
+    a.force[k] = f;
+    float d = a.rhs[k] - (job.beta_contact + (a.pair ? job.beta_consensus : 0)) * f;
+    scale = fmaxf(scale, fmaxf(fabsf(d), fabsf(a.q[k])));
+    d += a.q[k] + a.consensus[k] + a.contact_dual[k == 2 ? 3 : k];
+    residual += d * d;
+    failed = failed || !isfinite(f) || !isfinite(d);
+  }
+  residual = sum(residual);
+  scale = maximum(scale);
+  failed = __any_sync(mask, failed || !isfinite(residual));
+  if (lane == 0) {
+    b.dual = sqrtf(residual);
+    b.scale = scale;
+    b.failed = failed;
+  }
+}
+__global__ void project(force_view_t v) {
+  auto &job = v.jobs[blockIdx.y];
+  int c = blockIdx.x * blockDim.x + threadIdx.x;
+  if (job.status || c >= job.contacts)
+    return;
+  auto &e = v.contacts[blockIdx.y * v.contact_capacity + c];
+  auto *inc = v.incidences + blockIdx.y * v.incidence_capacity;
+  e.primal = e.primal_scale = e.dual_scale = 0;
+  e.failed = 0;
+  for (int side = 0; side < (e.second < 0 ? 1 : 2); ++side) {
+    auto &a = inc[side ? e.second : e.first];
+    float expanded[4] = {a.force[0], a.force[1], job.config.eps, a.force[2]};
+    float x[4];
+    for (int k = 0; k < 4; ++k)
+      x[k] = expanded[k] + a.contact_dual[k] / job.beta_contact;
+    float r = sqrtf(x[0] * x[0] + x[1] * x[1] + x[2] * x[2]), n = x[3];
+    if (n < -e.friction * r) {
+      for (int k = 0; k < 4; ++k)
+        x[k] = 0;
+    } else if (!(r < e.friction * n)) {
+      n = (e.friction * r + n) / (e.friction * e.friction + 1);
+      // At the apex r=n=0 the projection is zero (avoid CPU's 0/0).
+      float scale = r > 0 ? e.friction * n / r : 0;
+      for (int k = 0; k < 3; ++k)
+        x[k] *= scale;
+      x[3] = n;
+    }
+    float consensus = 0, cone = 0;
+    for (int k = 0; k < 3; ++k) {
+      float d = a.force[k] - e.representative[k];
+      consensus += d * d;
+      if (a.pair)
+        a.consensus[k] += job.beta_consensus * d;
+      e.primal_scale = fmaxf(e.primal_scale, fabsf(a.force[k]));
+      e.dual_scale = fmaxf(e.dual_scale, fabsf(a.consensus[k]));
+      e.failed |= !isfinite(a.consensus[k]);
+    }
+    for (int k = 0; k < 4; ++k) {
+      a.auxiliary[k] = x[k];
+      float d = expanded[k] - x[k];
+      cone += d * d;
+      a.contact_dual[k] += job.beta_contact * d;
+      e.primal_scale = fmaxf(e.primal_scale, fabsf(x[k]));
+      e.dual_scale = fmaxf(e.dual_scale, fabsf(a.contact_dual[k]));
+      e.failed |= !isfinite(x[k]) || !isfinite(a.contact_dual[k]);
+    }
+    e.primal += sqrtf(consensus) + sqrtf(cone);
+  }
+  e.failed |= !isfinite(e.primal);
+}
+__global__ void reduce(force_view_t v) {
+  auto &job = v.jobs[blockIdx.x];
+  if (job.status)
+    return;
+  int lane = threadIdx.x;
+  float primal = 0, dual = 0, ps = 1e-3f, ds = 1e-3f;
+  int factors = 0, failed = 0;
+  for (int n = lane; n < job.bodies; n += 32) {
+    auto const &b = v.bodies[blockIdx.x * v.body_capacity + n];
+    dual += b.dual;
+    ds = fmaxf(ds, b.scale);
+    failed |= b.failed;
+    factors += b.count != 0;
+  }
+  for (int c = lane; c < job.contacts; c += 32) {
+    auto const &e = v.contacts[blockIdx.x * v.contact_capacity + c];
+    primal += e.primal;
+    ps = fmaxf(ps, e.primal_scale);
+    ds = fmaxf(ds, e.dual_scale);
+    failed |= e.failed;
+  }
+  primal = sum(primal);
+  dual = sum(dual);
+  ps = maximum(ps);
+  ds = maximum(ds);
+  factors = int(sum(float(factors)));
+  failed = __any_sync(mask, failed);
+  if (lane)
+    return;
+  job.primal = primal;
+  job.dual = dual;
+  ++job.iters;
+  if (job.dirty)
+    job.factorizations += factors;
+  job.dirty = 0;
+  if (failed || !isfinite(primal) || !isfinite(dual)) {
+    job.status = 3;
+    return;
+  }
+  if (job.iters % job.config.interval == 0) {
+    float ratio = dual > 0 ? sqrtf((primal / ps) / (dual / ds)) : 1;
+    if (isfinite(ratio) && ratio > 0) {
+      job.beta_contact *= ratio;
+      job.beta_consensus *= ratio;
+      ++job.beta_updates;
+      job.dirty = 1;
+      if (!isfinite(job.beta_contact) || !isfinite(job.beta_consensus) || job.beta_contact <= 0 ||
+          job.beta_consensus <= 0) {
+        job.status = 3;
+        return;
+      }
+    }
+  }
+  if (primal < job.config.tol_abs + job.config.tol_rel * ps &&
+      dual < job.config.tol_abs + job.config.tol_rel * ds)
+    job.status = 1;
+  else if (job.iters >= job.config.max_iters)
+    job.status = 2;
+}
+__global__ void finish_bodies(force_view_t v) {
+  int lane = threadIdx.x % 32, n = blockIdx.x * 4 + threadIdx.x / 32;
+  auto const &job = v.jobs[blockIdx.y];
+  if (job.status >= 3 || n >= job.bodies)
+    return;
+  auto &b = v.bodies[blockIdx.y * v.body_capacity + n];
+  auto *inc = v.incidences + blockIdx.y * v.incidence_capacity + b.offset;
+  for (int k = 0; k < 6; ++k) {
+    float val = 0;
+    for (int r = lane; r < 3 * b.count; r += 32)
+      val += inc[r / 3].jac[6 * (r % 3) + k] * inc[r / 3].force[r % 3];
+    val = sum(val);
+    if (lane == k)
+      b.wrench[k] = val - (k == 2 ? b.mass * job.config.gravity : 0);
+  }
+  __syncwarp(mask);
+  float reg = 0, comp = 0;
+  for (int r = lane; r < 3 * b.count; r += 32) {
+    auto const &a = inc[r / 3];
+    float sq = a.force[r % 3] * a.force[r % 3];
+    reg += .5f * job.config.rho * sq;
+    if (!b.boundary && b.candidate)
+      comp += .5f * job.config.k_comp * a.gap_sq * sq;
+  }
+  reg = sum(reg);
+  comp = sum(comp);
+  if (lane == 0) {
+    b.c_reg = reg;
+    b.c_comp = comp;
+    b.c_feq = 0;
+    if (!b.boundary && b.count)
+      for (int r = 0; r < 6; ++r)
+        for (int c = 0; c < 6; ++c)
+          b.c_feq += .5f * b.wrench[r] * job.config.wrench[6 * r + c] * b.wrench[c];
+    b.failed |= !isfinite(b.c_feq) || !isfinite(reg) || !isfinite(comp);
+    for (int k = 0; k < 6; ++k)
+      b.failed |= !isfinite(b.wrench[k]);
+  }
+}
+__global__ void finish_contacts(force_view_t v) {
+  auto const &job = v.jobs[blockIdx.y];
+  int c = blockIdx.x * blockDim.x + threadIdx.x;
+  if (job.status >= 3 || c >= job.contacts)
+    return;
+  auto &e = v.contacts[blockIdx.y * v.contact_capacity + c];
+  auto *inc = v.incidences + blockIdx.y * v.incidence_capacity;
+  float r = sqrtf(e.representative[0] * e.representative[0] +
+                  e.representative[1] * e.representative[1] + job.config.eps * job.config.eps);
+  float grad[3] = {e.representative[0] / r, e.representative[1] / r, -e.friction};
+  float dot = 0, norm = 0;
+  for (int k = 0; k < 3; ++k) {
+    float diff = 0;
+    for (int side = 0; side < (e.second < 0 ? 1 : 2); ++side) {
+      auto const &a = inc[side ? e.second : e.first];
+      auto const &b = v.bodies[blockIdx.y * v.body_capacity + a.body];
+      diff += a.base * e.representative[k];
+      if (!b.boundary)
+        for (int t = 0; t < 6; ++t)
+          for (int u = 0; u < 6; ++u)
+            diff += a.jac[6 * k + t] * job.config.wrench[6 * t + u] * b.wrench[u];
+    }
+    dot += grad[k] * diff;
+    norm += grad[k] * grad[k];
+  }
+  e.multiplier = job.iters && norm > 0 ? -dot / norm : 0;
+  e.violation = fmaxf(0, r - e.friction * e.representative[2]);
+  e.failed |= !isfinite(e.multiplier) || !isfinite(r);
+}
+__global__ void finish_jobs(force_view_t v) {
+  auto &job = v.jobs[blockIdx.x];
+  if (job.status >= 3)
+    return;
+  int lane = threadIdx.x;
+  float feq = 0, comp = 0, reg = 0, cone = 0;
+  bool failed = false;
+  for (int n = lane; n < job.bodies; n += 32) {
+    auto const &b = v.bodies[blockIdx.x * v.body_capacity + n];
+    feq += b.c_feq;
+    comp += b.c_comp;
+    reg += b.c_reg;
+    failed |= b.failed;
+  }
+  for (int c = lane; c < job.contacts; c += 32) {
+    auto const &e = v.contacts[blockIdx.x * v.contact_capacity + c];
+    cone = fmaxf(cone, e.violation);
+    failed |= e.failed;
+  }
+  feq = sum(feq);
+  comp = sum(comp);
+  reg = sum(reg);
+  cone = maximum(cone);
+  failed = __any_sync(mask, failed || !isfinite(feq) || !isfinite(comp) || !isfinite(reg));
+  if (!lane) {
+    job.c_feq = feq;
+    job.c_comp = comp;
+    job.c_reg = reg;
+    job.cone_violation = cone;
+    if (failed)
+      job.status = 3;
+  }
+}
+} // namespace
+void force_sweep(force_view_t v, cudaStream_t stream) {
+  dim3 contacts((v.contact_capacity + 127) / 128, v.batch);
+  dim3 nodes((v.body_capacity + 3) / 4, v.batch);
+  prepare<<<contacts, 128, 0, stream>>>(v);
+  bodies<<<nodes, 128, 0, stream>>>(v);
+  project<<<contacts, 128, 0, stream>>>(v);
+  reduce<<<v.batch, 32, 0, stream>>>(v);
+}
+void force_finish(force_view_t v, cudaStream_t stream) {
+  finish_bodies<<<dim3((v.body_capacity + 3) / 4, v.batch), 128, 0, stream>>>(v);
+  finish_contacts<<<dim3((v.contact_capacity + 127) / 128, v.batch), 128, 0, stream>>>(v);
+  finish_jobs<<<v.batch, 32, 0, stream>>>(v);
+}
+} // namespace stacking_core::cuda_detail

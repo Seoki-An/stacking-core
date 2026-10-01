@@ -53,6 +53,8 @@ public:
     pose_t const& candidate_pose,
     posegen_evaluation_profile_t* profile = nullptr);
   void profile_scene(posegen_profile_t& profile) const;
+  // Internal frozen-graph inspection for backend parity tests.
+  [[nodiscard]] ForceGraph const& force_graph() const { return graph_; }
 
 private:
   struct ground_contact_t {

@@ -8,6 +8,7 @@
 #endif
 
 namespace stacking_core::python {
+void bind_cuda_force(nb::module_& module);
 void bind_cuda(nb::module_& module) {
   module.def("cuda_capabilities", [] {
     nb::dict result;
@@ -19,6 +20,7 @@ void bind_cuda(nb::module_& module) {
     result["compiled"] = true;
     result["batch_preparation"] = true;
     result["geometry_queries"] = true;
+    result["force_graph_solve"] = true;
     result["geometry_precision"] = "float32";
     try {
       for (auto const& info : cuda_devices()) {
@@ -37,6 +39,7 @@ void bind_cuda(nb::module_& module) {
     result["compiled"] = false;
     result["batch_preparation"] = false;
     result["geometry_queries"] = false;
+    result["force_graph_solve"] = false;
     result["geometry_precision"] = nb::none();
 #endif
     result["devices"] = devices;
@@ -216,6 +219,7 @@ void bind_cuda(nb::module_& module) {
       .def_prop_ro("model_count", &CudaContext::model_count)
       .def("create_workspace", &CudaContext::create_workspace,
            nb::call_guard<nb::gil_scoped_release>());
+  bind_cuda_force(module);
 #endif
 }
 } // namespace stacking_core::python
