@@ -8,7 +8,7 @@ import posegen_workload as workload
 class CudaWorkloadPackingTest(unittest.TestCase):
     def test_recorded_scene_batches_and_overflow(self):
         capabilities = core.cuda_capabilities()
-        self.assertFalse(capabilities['posegen_solve'])
+        self.assertEqual(capabilities['posegen_solve'], capabilities['compiled'])
         if not capabilities['devices']:
             self.skipTest(capabilities['error'] or 'no CUDA device')
         data = workload.read_json(Path(__file__).parent / 'data/excavator-recorded22.json.gz')

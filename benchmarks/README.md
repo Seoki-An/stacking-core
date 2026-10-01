@@ -351,3 +351,27 @@ counts, tolerances, register use, and memory. Printed timings are diagnostic:
 the CPU interval includes reference construction/checks, so their ratio is not
 a solver speedup measurement. The machine-readable validation record is
 [`cuda-force-fp32.json`](results/cuda-force-fp32.json).
+
+## Experimental full GPU posegen (Step 5)
+
+`cuda_posegen.py` reports CPU/GPU initial evaluations and complete independent
+solves for all 512 saved stage inputs. It caps sharpness at 24 in memory and
+recomputes CPU references; it does not change the corpus. It reports numerical
+mismatches and unresolved jobs instead of converting them into passing parity
+assertions. It does not replay propagated four-stage schedules or apps filters.
+
+```bash
+cmake --build build-cuda --target stacking-core-cuda-posegen-test stacking-core-python
+PYTHONPATH=build-cuda/python:benchmarks python benchmarks/cuda_posegen.py \
+  --reference build-cuda/test/cuda/stacking-core-cuda-posegen-test \
+  --output benchmarks/results/cuda-posegen-fp32.json
+ctest --test-dir build-cuda -R 'cuda-posegen$' --output-on-failure
+```
+
+[Recorded diagnostics](results/cuda-posegen-fp32.json) and
+[the implementation/acceptance notes](../docs/gpu-design.md#experimental-batched-gpu-posegen-step-5)
+explain the remaining FP32 feature-selection and precision limits. The native
+test executable without a workload argument runs the synthetic regression
+suite; with an exported workload it emits diagnostic JSON. Constructor memory
+allocation is excluded from benchmark timing. CPU timings use a fresh solver
+per frozen input, so they are not the cached/threaded consumer baseline.

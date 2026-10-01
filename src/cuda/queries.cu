@@ -61,9 +61,9 @@ __device__ bool validate(scene_data_t scene, cuda_query_t q, bool pair,
   return true;
 }
 __global__ void support_kernel(scene_data_t scene, cuda_query_t const* queries,
-                               cuda_query_result_t* results, std::size_t count) {
+                               cuda_query_result_t* results, std::size_t count, unsigned const* active) {
   auto index = (static_cast<std::size_t>(blockIdx.x) * blockDim.x + threadIdx.x) / 32;
-  if (index >= count)
+  if (index >= count || (active && !active[index]))
     return;
   auto q = queries[index];
   if (q.kind == cuda_query_kind_e::contact || q.kind == cuda_query_kind_e::hausdorff)
@@ -148,9 +148,10 @@ __global__ void support_kernel(scene_data_t scene, cuda_query_t const* queries,
 template <bool Hausdorff>
 __global__ void contact_kernel(scene_data_t scene, cuda_query_t const* queries,
                                cuda_query_result_t* results, std::size_t count,
-                               cuda_direction_config_t config) {
+                               cuda_direction_config_t config, unsigned const* active,
+                               cuda_direction_config_t const* configs) {
   auto index = (static_cast<std::size_t>(blockIdx.x) * blockDim.x + threadIdx.x) / 32;
-  if (index >= count)
+  if (index >= count || (active && !active[index]))
     return;
   auto q = queries[index];
   if (q.kind != (Hausdorff ? cuda_query_kind_e::hausdorff : cuda_query_kind_e::contact))
@@ -159,9 +160,17 @@ __global__ void contact_kernel(scene_data_t scene, cuda_query_t const* queries,
   clear_result(out);
   if (!validate(scene, q, true, out))
     return;
+  if (configs) config = configs[q.job];
   unsigned lane = threadIdx.x & 31;
-  auto const& first = scene.bodies[q.job * scene.body_capacity + q.first];
-  auto const& second = scene.bodies[q.job * scene.body_capacity + q.second];
+  auto first = scene.bodies[q.job * scene.body_capacity + q.first];
+  auto second = scene.bodies[q.job * scene.body_capacity + q.second];
+  // Translation cancels from the directional objective. Keep witnesses local
+  // until output so large world coordinates do not erase the tangent residual.
+  auto origin = position(first.frame_from_body);
+  for (int k=0;k<3;++k) {
+    first.frame_from_body.value[k] = 0;
+    second.frame_from_body.value[k] -= origin(k);
+  }
   auto m1 = scene.models[first.model], m2 = scene.models[second.model];
   support_cache_t cache1, cache2;
   vec_t center1, center2;
@@ -227,9 +236,9 @@ __global__ void contact_kernel(scene_data_t scene, cuda_query_t const* queries,
         boundary = step.boundary;
         if (!finite(step.value))
           stop = 3;
-        else if (dot(step.value, step.value) <= FLT_EPSILON * FLT_EPSILON)
-          stop = 2;
         trial = unit(dir + V * step.value);
+        if (!stop && trial(0)==dir(0) && trial(1)==dir(1) && trial(2)==dir(2))
+          stop = 2;
         pred = -(dot(g, step.value) + .5f * dot(step.value, H * step.value));
       }
     }
@@ -307,13 +316,16 @@ __global__ void contact_kernel(scene_data_t scene, cuda_query_t const* queries,
     out.geometry_first = Hausdorff ? a.geometry : q.geometry_first;
     out.geometry_second = Hausdorff ? b.geometry : q.geometry_second;
     for (int r = 0; r < 3; ++r) {
-      out.point_first[r] = a.point(r);
-      out.point_second[r] = b.point(r);
+      out.point_first[r] = origin(r) + a.point(r);
+      out.point_second[r] = origin(r) + b.point(r);
       out.normal[r] = dir(r);
     }
   }
   if constexpr (!Hausdorff) {
-    float resolution = 8 * FLT_EPSILON * fmaxf(norm(a.point), norm(b.point));
+    // Recentering improves arithmetic, but the uploaded world poses were
+    // already rounded to FP32. Keep that input uncertainty in the gap guard.
+    float resolution = 8 * FLT_EPSILON *
+                       fmaxf(norm(origin + a.point), norm(origin + b.point));
     if (norm(delta) <= resolution) {
       status(out, cuda_query_status_e::ill_conditioned);
       return;
@@ -377,18 +389,19 @@ __global__ void contact_kernel(scene_data_t scene, cuda_query_t const* queries,
 void launch_queries(scene_data_t scene, cuda_query_t const* queries,
                     cuda_query_result_t* results, std::size_t count,
                     cuda_direction_config_t config, unsigned kinds,
-                    cudaStream_t stream) {
+                    cudaStream_t stream, unsigned const* active,
+                    cuda_direction_config_t const* configs) {
   if (!count)
     return;
   unsigned blocks = static_cast<unsigned>((count + 3) / 4);
   if (kinds & 1)
-    support_kernel<<<blocks, 128, 0, stream>>>(scene, queries, results, count);
+    support_kernel<<<blocks, 128, 0, stream>>>(scene, queries, results, count, active);
   if (kinds & 2)
     contact_kernel<false>
-        <<<blocks, 128, 0, stream>>>(scene, queries, results, count, config);
+        <<<blocks, 128, 0, stream>>>(scene, queries, results, count, config, active, configs);
   if (kinds & 4)
     contact_kernel<true>
-        <<<blocks, 128, 0, stream>>>(scene, queries, results, count, config);
+        <<<blocks, 128, 0, stream>>>(scene, queries, results, count, config, active, configs);
   auto error = cudaGetLastError();
   if (error != cudaSuccess)
     throw std::runtime_error(cudaGetErrorString(error));

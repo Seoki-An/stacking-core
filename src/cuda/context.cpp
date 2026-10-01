@@ -1,5 +1,6 @@
 #include "packing.hpp"
 #include "runtime.hpp"
+#include "workspace_access.hpp"
 #include "queries.cuh"
 #include "storage.cuh"
 #include <algorithm>
@@ -372,5 +373,22 @@ cuda_pair_batch_t CudaWorkspace::detect_pairs(double margin,
       out.pairs[j].assign(pairs.begin() + j * c.pairs,
                           pairs.begin() + j * c.pairs + out.jobs[j].pair_count);
   return out;
+}
+void cuda_detail::workspace_access_t::run(
+    CudaWorkspace& workspace,
+    std::function<void(scene_data_t, cuda_body_t*, cudaStream_t)> const& callback) {
+  auto& impl = *workspace.impl_;
+  std::lock_guard lock(impl.context->mutex);
+  DeviceGuard guard(impl.context->info.index);
+  auto& s = *impl.storage;
+  auto c = impl.capacity;
+  try {
+    callback({s.jobs.get(), s.bodies.get(), s.models.get(), c.batch, c.bodies, c.geometries},
+             s.bodies.get(), impl.context->stream);
+    check(cudaStreamSynchronize(impl.context->stream), "CUDA device pipeline");
+  } catch (...) {
+    cudaStreamSynchronize(impl.context->stream);
+    throw;
+  }
 }
 } // namespace stacking_core

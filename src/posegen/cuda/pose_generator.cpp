@@ -1,0 +1,432 @@
+#include "../../cuda/runtime.hpp"
+#include "../../cuda/workspace_access.hpp"
+#include "../validation.hpp"
+#include "posegen.cuh"
+#include <algorithm>
+#include <mutex>
+#include <numeric>
+#include <stacking_core/posegen/cuda_pose_generator.hpp>
+namespace stacking_core {
+using namespace cuda_detail;
+namespace {
+pose_config_t pack_config(posegen_config_t const &c) {
+  pose_config_t p;
+  auto const &o = c.objective;
+  auto const &tr = c.trust_region;
+  auto const &f = c.force_solver;
+  p.force.max_iters = f.max_iters;
+  p.force.interval = f.beta_update_interval;
+  p.force.tol_abs = pack_scalar(f.tol_abs);
+  p.force.tol_rel = pack_scalar(f.tol_rel);
+  p.force.rho = pack_scalar(o.rho);
+  p.force.k_comp = pack_scalar(o.k_comp);
+  p.force.eps = pack_scalar(o.eps_cone);
+  p.force.gravity = pack_scalar(o.gravity);
+  for (int r = 0; r < 6; ++r)
+    for (int k = 0; k < 6; ++k)
+      p.force.wrench[6 * r + k] = pack_scalar(o.k_wrench(r, k));
+  p.beta_contact = pack_scalar(f.beta_contact);
+  p.beta_consensus = pack_scalar(f.beta_consensus);
+  p.eps_gap = pack_scalar(o.eps_gap);
+  p.eps_comp = pack_scalar(o.eps_comp);
+  p.eps_target = pack_scalar(o.eps_target);
+  p.k_gap = pack_scalar(o.k_gap);
+  p.k_gap_c = pack_scalar(o.k_gap_c);
+  p.k_target = pack_scalar(o.k_target);
+  p.k_potential = pack_scalar(o.k_potential);
+  p.k_xy = pack_scalar(o.k_xy);
+  p.k_box = pack_scalar(o.k_box);
+  p.k_reg = pack_scalar(o.k_reg);
+  p.k_lower = pack_scalar(o.k_lower);
+  p.w_box = pack_scalar(o.w_box);
+  p.ground_height = pack_scalar(o.ground_height);
+  p.scene_tol = pack_scalar(o.narrow_phase_scene_tol);
+  p.candidate_tol = pack_scalar(o.narrow_phase_candidate_tol);
+  p.max_iters = tr.max_iters;
+  p.tr_eps = pack_scalar(tr.eps);
+  p.tr_tol = pack_scalar(tr.tol);
+  p.delta_init = pack_scalar(tr.delta_init);
+  p.delta_max = pack_scalar(tr.delta_max);
+  p.delta_reduce = pack_scalar(tr.delta_reduction_rate);
+  p.delta_expand = pack_scalar(tr.delta_expansion_rate);
+  p.lower = pack_scalar(tr.delta_lower_thresh);
+  p.upper = pack_scalar(tr.delta_upper_thresh);
+  p.improvement = pack_scalar(tr.improvement_thresh);
+  if (p.force.eps <= 0 || p.force.rho <= 0 || p.force.tol_abs <= 0 ||
+      p.beta_contact <= 0 || p.beta_consensus <= 0 || p.tr_tol <= 0 ||
+      p.tr_eps <= 0 || p.delta_init <= 0)
+    throw std::invalid_argument(
+        "CUDA posegen positive configuration underflows FP32");
+  return p;
+}
+} // namespace
+class CudaPoseGenerator::Impl {
+public:
+  int device;
+  cuda_capacity_t capacity;
+  CudaContext context;
+  std::unique_ptr<CudaWorkspace> workspace;
+  std::mutex mutex;
+  struct Storage {
+    Buffer<pose_job_t> jobs;
+    Buffer<pose_body_t> bodies;
+    Buffer<cuda_query_t> queries;
+    Buffer<cuda_query_result_t> features;
+    Buffer<unsigned> active, flags;
+    Buffer<cuda_direction_config_t> hausdorff;
+    Buffer<force_job_t> force_jobs;
+    Buffer<force_body_t> force_bodies;
+    Buffer<force_contact_t> force_contacts;
+    Buffer<force_incidence_t> incidences;
+    Buffer<pose_contact_t> contacts;
+    Buffer<pose_warm_t> warm;
+    Buffer<pose_contribution_t> contributions;
+    Buffer<pose_output_contact_t> accepted_contacts;
+    Buffer<float> accepted_wrenches;
+    Buffer<int> accepted_counts;
+    std::size_t query_capacity;
+    explicit Storage(cuda_capacity_t c)
+        : jobs(c.batch), bodies(checked_product(c.batch, c.bodies)),
+          queries(checked_product(c.batch,
+                                  c.geometries + 2 * c.pairs + c.bodies + 5)),
+          features(queries.count()), active(queries.count()), flags(1),
+          hausdorff(c.batch), force_jobs(c.batch),
+          force_bodies(checked_product(c.batch, c.bodies)),
+          force_contacts(checked_product(c.batch, c.contacts)),
+          incidences(checked_product(c.batch, c.incidences)),
+          contacts(force_contacts.count()), warm(force_contacts.count()),
+          contributions(force_contacts.count()),
+          accepted_contacts(force_contacts.count()),
+          accepted_wrenches(checked_product(bodies.count(), 6)),
+          accepted_counts(c.batch),
+          query_capacity(c.geometries + 2 * c.pairs + c.bodies + 5) {
+      auto zero = [](auto &b) {
+        check(cudaMemset(b.get(), 0, b.bytes()), "zero posegen storage");
+      };
+      zero(jobs);
+      zero(bodies);
+      zero(queries);
+      zero(features);
+      zero(active);
+      zero(flags);
+      zero(hausdorff);
+      zero(force_jobs);
+      zero(force_bodies);
+      zero(force_contacts);
+      zero(incidences);
+      zero(contacts);
+      zero(warm);
+      zero(contributions);
+      zero(accepted_contacts);
+      zero(accepted_wrenches);
+      zero(accepted_counts);
+    }
+    std::size_t bytes() const {
+      return jobs.bytes() + bodies.bytes() + queries.bytes() +
+             features.bytes() + active.bytes() + flags.bytes() +
+             hausdorff.bytes() + force_jobs.bytes() + force_bodies.bytes() +
+             force_contacts.bytes() + incidences.bytes() + contacts.bytes() +
+             warm.bytes() + contributions.bytes() + accepted_contacts.bytes() +
+             accepted_wrenches.bytes() + accepted_counts.bytes();
+    }
+  };
+  std::unique_ptr<Storage> storage;
+  Impl(cuda_capacity_t c, int d) : device(d), capacity(c), context(d) {
+    validate_capacity(c);
+    if (c.batch > 65535 || c.bodies > INT32_MAX / 6 ||
+        c.geometries > INT32_MAX / 8 || c.pairs > INT32_MAX / 8 ||
+        c.contacts > INT32_MAX / 3 || c.incidences > INT32_MAX / 3)
+      throw std::invalid_argument(
+          "CUDA posegen capacity exceeds indexing limits");
+    workspace = context.create_workspace(c);
+    DeviceGuard guard(d);
+    storage = std::make_unique<Storage>(c);
+  }
+  ~Impl() {
+    int previous = 0;
+    cudaGetDevice(&previous);
+    if (cudaSetDevice(device) == cudaSuccess) {
+      storage.reset();
+      cudaSetDevice(previous);
+    }
+  }
+};
+CudaPoseGenerator::CudaPoseGenerator(cuda_capacity_t c, int device)
+    : impl_(std::make_unique<Impl>(c, device)) {}
+CudaPoseGenerator::~CudaPoseGenerator() = default;
+std::size_t CudaPoseGenerator::allocated_bytes() const {
+  return impl_->storage->bytes() + impl_->workspace->allocated_bytes();
+}
+std::vector<cuda_posegen_result_t>
+CudaPoseGenerator::solve(std::span<posegen_batch_item_t const> items) {
+  auto cap = impl_->capacity;
+  if (items.size() > cap.batch)
+    throw std::length_error("CUDA posegen batch capacity exceeded");
+  if (items.empty())
+    return {};
+  std::lock_guard lock(impl_->mutex);
+  DeviceGuard guard(impl_->device);
+  std::vector<pose_job_t> jobs(cap.batch);
+  std::vector<pose_body_t> bodies(checked_product(cap.batch, cap.bodies));
+  std::vector<cuda_direction_config_t> haus(cap.batch);
+  std::vector<cuda_scene_item_t> scenes;
+  std::vector<std::vector<EntityId>> ids(items.size());
+  int force_limit = 0, outer_limit = 0;
+  for (std::size_t j = 0; j < items.size(); ++j) {
+    auto const &item = items[j];
+    auto const &problem = item.problem;
+    posegen_detail::validate_config(item.config);
+    posegen_detail::validate_problem(problem);
+    if (item.config.force_solver.method != posegen_force_solver_e::graph_admm)
+      throw std::invalid_argument("CUDA posegen supports only graph_admm");
+    auto &p = jobs[j];
+    p.config = pack_config(item.config);
+    p.delta = p.config.delta_init;
+    p.initial =
+        pack_pose(problem.scene.body(problem.candidate).frameFromBody());
+    p.accepted_pose = p.initial;
+    ids[j].assign(problem.scene.entityIds().begin(),
+                  problem.scene.entityIds().end());
+    // Keep scene pair orientation from the caller; candidate pairs are
+    // generated candidate-second on device.
+    cuda_scene_item_t scene{item.request_id, problem.scene, {}};
+    double total_mass = 0;
+    int masses = 0;
+    for (std::size_t n = 0; n < ids[j].size(); ++n) {
+      auto id = ids[j][n];
+      unsigned tag = id == problem.candidate ? 1 : 0;
+      if (std::find(problem.targets.begin(), problem.targets.end(), id) !=
+          problem.targets.end())
+        tag = 2;
+      if (std::find(problem.boundaries.begin(), problem.boundaries.end(), id) !=
+          problem.boundaries.end())
+        tag = 4;
+      scene.body_tags.push_back(tag);
+      if (tag == 1)
+        p.candidate = n;
+      auto const &model = problem.scene.body(id).model();
+      if (tag != 2) {
+        double mass = model.hasInertial() ? model.inertial().mass : 1;
+        if (!std::isfinite(mass) || mass < 0 || (!tag && mass == 0))
+          throw std::invalid_argument("CUDA posegen invalid mass");
+        if (mass > 0) {
+          total_mass += mass;
+          ++masses;
+        }
+      }
+      for (std::size_t g = 0; g < model.geometryCount(); ++g)
+        if (model.geometry(g).type() != geometry_type_e::dsf_vert)
+          p.status = 6;
+    }
+    double mass_scale = masses ? total_mass / masses : 1;
+    if (!std::isfinite(mass_scale))
+      throw std::invalid_argument("CUDA posegen mass normalization overflow");
+    if (ids[j].size() <= cap.bodies)
+      for (std::size_t n = 0; n < ids[j].size(); ++n) {
+        auto const &model = problem.scene.body(ids[j][n]).model();
+        double mass = model.hasInertial() ? model.inertial().mass : 1;
+        bodies[j * cap.bodies + n].mass =
+            scene.body_tags[n] == 2 ? 0 : pack_scalar(mass / mass_scale);
+      }
+    auto const &h = item.config.hausdorff;
+    haus[j].max_iters = h.max_iters;
+    haus[j].radius_init = pack_scalar(h.radius_init);
+    haus[j].gain_lower = pack_scalar(h.gain_ratio_lower_thresh);
+    haus[j].gain_upper = pack_scalar(h.gain_ratio_upper_thresh);
+    haus[j].radius_reduction = pack_scalar(h.radius_reduction_rate);
+    haus[j].radius_expansion = pack_scalar(h.radius_expansion_rate);
+    scenes.push_back(std::move(scene));
+    force_limit = std::max(force_limit, p.config.force.max_iters);
+    outer_limit = std::max(outer_limit, p.config.max_iters);
+  }
+  auto packed = impl_->workspace->upload(scenes);
+  for (std::size_t j = 0; j < items.size(); ++j) {
+    if (packed[j].status != cuda_status_e::ready)
+      jobs[j].status =
+          packed[j].status == cuda_status_e::capacity_overflow ? 5 : 6;
+  }
+  auto &s = *impl_->storage;
+  std::vector<cuda_query_t> failed_queries(items.size());
+  std::vector<cuda_query_result_t> failed_features(items.size());
+  std::vector<pose_output_contact_t> contacts;
+  std::vector<float> wrenches;
+  std::vector<int> counts;
+  workspace_access_t::run(*impl_->workspace, [&](scene_data_t scene,
+                                                 cuda_body_t *sb,
+                                                 cudaStream_t stream) {
+    scene.batch = items.size();
+    s.jobs.upload(jobs, stream);
+    s.bodies.upload(bodies, stream);
+    s.hausdorff.upload(haus, stream);
+    check(cudaMemsetAsync(s.accepted_counts.get(), 0, s.accepted_counts.bytes(),
+                          stream),
+          "reset posegen results");
+    pose_view_t view{scene,
+                     sb,
+                     s.jobs.get(),
+                     s.bodies.get(),
+                     s.queries.get(),
+                     s.features.get(),
+                     s.active.get(),
+                     {s.force_jobs.get(), s.force_bodies.get(),
+                      s.force_contacts.get(), s.incidences.get(), items.size(),
+                      cap.bodies, cap.contacts, cap.incidences},
+                     s.contacts.get(),
+                     s.warm.get(),
+                     s.contributions.get(),
+                     s.accepted_contacts.get(),
+                     s.accepted_wrenches.get(),
+                     s.accepted_counts.get(),
+                     s.query_capacity,
+                     cap.pairs};
+    auto progress = [&] {
+      pose_progress(view, s.flags.get(), stream);
+      check(cudaGetLastError(), "posegen progress");
+      return s.flags.download(stream)[0];
+    };
+    cuda_direction_config_t narrow;
+    narrow.max_iters = 1000;
+    narrow.radius_init = 1;
+    narrow.gain_lower = .75f;
+    narrow.gain_upper = .25f;
+    narrow.radius_expansion = 2;
+    for (int outer = 0; outer <= outer_limit; ++outer) {
+      pose_queries(view, stream);
+      check(cudaGetLastError(), "posegen queries");
+      launch_queries(scene, s.queries.get(), s.features.get(),
+                     items.size() * s.query_capacity, narrow, 3, stream,
+                     s.active.get());
+      launch_queries(scene, s.queries.get(), s.features.get(),
+                     items.size() * s.query_capacity, {}, 4, stream,
+                     s.active.get(), s.hausdorff.get());
+      pose_graph(view, stream);
+      check(cudaGetLastError(), "posegen graph");
+      unsigned flags = progress();
+      for (int iter = 0; (flags & 2) && iter < force_limit; ++iter) {
+        force_sweep(view.force, stream);
+        check(cudaGetLastError(), "posegen force sweep");
+        if ((iter + 1) % 32 == 0)
+          flags = progress();
+      }
+      force_finish(view.force, stream);
+      pose_objective(view, stream);
+      pose_accept(view, stream);
+      pose_step(view, stream);
+      check(cudaGetLastError(), "posegen objective/step");
+      if (!(progress() & 1))
+        break;
+    }
+    jobs = s.jobs.download(stream, items.size());
+    for (std::size_t j = 0; j < items.size(); ++j)
+      if (jobs[j].failed_query >= 0) {
+        auto index = j * s.query_capacity + jobs[j].failed_query;
+        check(cudaMemcpyAsync(&failed_queries[j], s.queries.get() + index,
+                              sizeof(cuda_query_t), cudaMemcpyDeviceToHost,
+                              stream),
+              "failed query");
+        check(cudaMemcpyAsync(&failed_features[j], s.features.get() + index,
+                              sizeof(cuda_query_result_t),
+                              cudaMemcpyDeviceToHost, stream),
+              "failed feature");
+      }
+    contacts = s.accepted_contacts.download(stream);
+    wrenches = s.accepted_wrenches.download(stream);
+    counts = s.accepted_counts.download(stream);
+    check(cudaMemcpyAsync(packed.data(), scene.jobs,
+                          items.size() * sizeof(cuda_job_t),
+                          cudaMemcpyDeviceToHost, stream),
+          "posegen job status");
+    check(cudaStreamSynchronize(stream), "posegen results");
+  });
+  std::vector<cuda_posegen_result_t> result(items.size());
+  for (std::size_t j = 0; j < items.size(); ++j) {
+    auto const &p = jobs[j];
+    auto &out = result[j];
+    out.request_id = items[j].request_id;
+    out.job = packed[j];
+    out.geometry_rejections = p.geometry_rejections;
+    if (p.status == 6 && out.job.status == cuda_status_e::ready) {
+      out.job.status = cuda_status_e::unsupported_input;
+      out.job.resource = cuda_resource_e::geometries;
+    }
+    if (p.failed_query >= 0) {
+      out.failed_query = failed_queries[j];
+      out.failed_feature = failed_features[j];
+    }
+    out.status = p.status == 1   ? cuda_posegen_status_e::converged
+                 : p.status == 2 ? cuda_posegen_status_e::iteration_limit
+                 : p.status == 3 ? cuda_posegen_status_e::geometry_failure
+                 : p.status == 5 ? cuda_posegen_status_e::capacity_overflow
+                 : p.status == 7 ? cuda_posegen_status_e::precision_limit
+                 : p.status == 6 ? cuda_posegen_status_e::unsupported_input
+                                 : cuda_posegen_status_e::numerical_failure;
+    if (!p.valid)
+      continue;
+    posegen_result_t r;
+    auto const *pose = p.accepted_pose.value;
+    r.optimal_pose = {Vector3(pose[0], pose[1], pose[2]),
+                      Quaternion(pose[6], pose[3], pose[4], pose[5])};
+    out.objective = p.current.value;
+    for (int a = 0; a < 6; ++a) {
+      out.gradient[a] = p.current.grad[a];
+      for (int b = 0; b < 6; ++b)
+        out.hessian(a, b) = p.current.hess[6 * a + b];
+    }
+    r.c_feq = p.current.force.c_feq;
+    r.c_comp = p.current.force.c_comp;
+    r.c_gap = p.current.c_gap;
+    r.solver.iters = p.iters;
+    r.solver.accepted_iters = p.accepted;
+    r.solver.objective_evals = p.evals;
+    r.solver.converged = p.status == 1;
+    r.solver.grad_norm = out.gradient.norm();
+    r.solver.trust_region_radius = p.delta;
+    r.solver.scene_graph_rebuilds = p.rebuilds;
+    r.solver.scene_graph_reuses = p.reuses;
+    r.solver.force_solver = {p.current.force.iters, p.current.force.status == 1,
+                             p.current.force.primal, p.current.force.dual};
+    for (std::size_t n = 0; n < ids[j].size(); ++n) {
+      if (scenes[j].body_tags[n] & 2)
+        continue;
+      auto id = ids[j][n];
+      r.contact_force[id] = {};
+      r.contact_point[id] = {};
+      r.contact_normal[id] = {};
+      if (!(scenes[j].body_tags[n] & 4))
+        for (int k = 0; k < 6; ++k)
+          r.net_wrench[id][k] = wrenches[(j * cap.bodies + n) * 6 + k];
+    }
+    std::vector<int> order(counts[j]);
+    std::iota(order.begin(), order.end(), 0);
+    std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
+      auto key = [&](int c) {
+        auto const &e = contacts[j * cap.contacts + c];
+        return std::tuple{e.second >= 0, ids[j][e.first].value(),
+                          e.second < 0 ? 0 : ids[j][e.second].value()};
+      };
+      return key(a) < key(b);
+    });
+    for (int c : order) {
+      auto const &e = contacts[j * cap.contacts + c];
+      if (e.gap >= p.config.scene_tol)
+        continue;
+      for (int side = 0; side < (e.second < 0 ? 1 : 2); ++side) {
+        auto id = ids[j][side ? e.second : e.first];
+        r.contact_force[id].emplace_back(e.force[side][0], e.force[side][1],
+                                         e.force[side][2]);
+        r.contact_point[id].emplace_back(e.point[side][0], e.point[side][1],
+                                         e.point[side][2]);
+        float sign = e.second < 0 || side ? -1.f : 1.f;
+        r.contact_normal[id].emplace_back(
+            sign * e.normal[0], sign * e.normal[1], sign * e.normal[2]);
+      }
+    }
+    auto const &forces = r.contact_force[items[j].problem.candidate];
+    r.candidate_contact_forces.resize(3, forces.size());
+    for (std::size_t c = 0; c < forces.size(); ++c)
+      r.candidate_contact_forces.col(c) = forces[c];
+    out.result = std::move(r);
+  }
+  return result;
+}
+} // namespace stacking_core

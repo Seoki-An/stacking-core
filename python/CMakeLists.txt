@@ -16,6 +16,7 @@ nanobind_add_module(
   bindings.cpp
   bindings_cuda.cpp
   bindings_cuda_force.cpp
+  bindings_cuda_posegen.cpp
   bindings_simulation.cpp
   bindings_scene.cpp
   bindings_kinematics.cpp
@@ -122,4 +123,9 @@ if(BUILD_TESTING AND STACKING_CORE_ENABLE_CUDA)
       "OPENBLAS_NUM_THREADS=1" "OMP_NUM_THREADS=1" "MKL_NUM_THREADS=1"
       "${Python_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/benchmarks/test_cuda_force.py"
       "$<TARGET_FILE:stacking-core-cuda-force-test>")
+  add_test(NAME stacking-core.cuda-posegen-bindings
+    COMMAND "${CMAKE_COMMAND}" -E env
+      "PYTHONPATH=${stacking_core_python_path}"
+      "OPENBLAS_NUM_THREADS=1" "OMP_NUM_THREADS=1" "MKL_NUM_THREADS=1"
+      "${Python_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/benchmarks/test_cuda_posegen.py")
 endif()

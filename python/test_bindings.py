@@ -18,9 +18,10 @@ def identity_pose(z: float = 0.0) -> np.ndarray:
 
 
 class SimulationBindingsTest(unittest.TestCase):
-    def test_cuda_capabilities_do_not_claim_a_solver(self):
+    def test_cuda_capabilities_match_available_backends(self):
         info = stacking_core.cuda_capabilities()
-        self.assertFalse(info['posegen_solve'])
+        self.assertEqual(info['posegen_solve'], info['compiled'])
+        self.assertEqual(info['posegen_experimental'], info['compiled'])
         self.assertFalse(info['simulation_solve'])
         self.assertEqual(info['compiled'], hasattr(stacking_core, 'CudaContext'))
         self.assertEqual(info['batch_preparation'], info['compiled'])

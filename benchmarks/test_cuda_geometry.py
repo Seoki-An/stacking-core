@@ -40,7 +40,7 @@ class CudaGeometryTest(unittest.TestCase):
             self.skipTest(capabilities['error'] or 'no CUDA device')
         self.assertTrue(capabilities['geometry_queries'])
         self.assertEqual(capabilities['geometry_precision'], 'float32')
-        self.assertFalse(capabilities['posegen_solve'])
+        self.assertEqual(capabilities['posegen_solve'], capabilities['compiled'])
         for name in ('tabletop-placed3', 'excavator-recorded22'):
             with self.subTest(workload=name):
                 data = workload.read_json(Path(__file__).parent / f'data/{name}.json.gz')

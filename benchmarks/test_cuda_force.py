@@ -47,7 +47,7 @@ class CudaForceTest(unittest.TestCase):
         if not core.cuda_capabilities()['devices']:
             self.skipTest('no CUDA device')
         self.assertTrue(core.cuda_capabilities()['force_graph_solve'])
-        self.assertFalse(core.cuda_capabilities()['posegen_solve'])
+        self.assertTrue(core.cuda_capabilities()['posegen_solve'])
         solver = core.CudaForceSolver(core.CudaCapacity.small(2))
         p = core.CudaForceProblem()
         p.nodes = [core.CudaForceNode()]

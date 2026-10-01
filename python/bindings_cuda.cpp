@@ -9,15 +9,19 @@
 
 namespace stacking_core::python {
 void bind_cuda_force(nb::module_& module);
+void bind_cuda_posegen(nb::module_& module);
 void bind_cuda(nb::module_& module) {
   module.def("cuda_capabilities", [] {
     nb::dict result;
     result["posegen_solve"] = false;
+    result["posegen_experimental"] = false;
     result["simulation_solve"] = false;
     nb::list devices;
     result["error"] = nb::none();
 #ifdef STACKING_CORE_ENABLE_CUDA
     result["compiled"] = true;
+    result["posegen_solve"] = true;
+    result["posegen_experimental"] = true;
     result["batch_preparation"] = true;
     result["geometry_queries"] = true;
     result["force_graph_solve"] = true;
@@ -220,6 +224,7 @@ void bind_cuda(nb::module_& module) {
       .def("create_workspace", &CudaContext::create_workspace,
            nb::call_guard<nb::gil_scoped_release>());
   bind_cuda_force(module);
+  bind_cuda_posegen(module);
 #endif
 }
 } // namespace stacking_core::python

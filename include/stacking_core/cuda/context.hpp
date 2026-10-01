@@ -10,6 +10,7 @@
 #include <vector>
 
 namespace stacking_core {
+namespace cuda_detail { struct workspace_access_t; }
 
 struct cuda_capacity_t {
   std::size_t batch = 1, bodies = 32, geometries = 128;
@@ -105,6 +106,7 @@ private:
   std::unique_ptr<Impl> impl_;
   CudaWorkspace(std::shared_ptr<CudaContext::Impl> context, cuda_capacity_t capacity);
   friend class CudaContext;
+  friend struct cuda_detail::workspace_access_t;
 };
 
 } // namespace stacking_core

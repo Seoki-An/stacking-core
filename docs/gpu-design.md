@@ -614,8 +614,9 @@ No automatic retry or numerical fallback is implemented yet; the caller chooses
 a larger workspace or CPU execution.
 
 Python always exposes `cuda_capabilities()`, including build availability,
-devices, and runtime errors. It explicitly reports `posegen_solve=False` and
-`simulation_solve=False`. CUDA builds additionally expose preparation types:
+devices, and runtime errors. Step 2 reported both solver capabilities as false;
+Step 5 now exposes experimental posegen, while `simulation_solve` remains false.
+CUDA builds additionally expose preparation types:
 
 ```python
 info = stacking_core.cuda_capabilities()
@@ -710,9 +711,8 @@ Query buffers allocate lazily, reuse their high-water capacity, and count toward
 `allocated_bytes`. Queries per job are bounded by the workspace's pair capacity.
 This first API synchronously uploads queries and downloads results; numerical
 kernels execute on the GPU. Device-resident contact graph assembly and objective
-integration are later steps. Python exposes these APIs when
-`cuda_capabilities()['geometry_queries']` is true; `posegen_solve` and
-`simulation_solve` remain false. CUDA builds report
+integration belong to Step 5 below. Python exposes these APIs when
+`cuda_capabilities()['geometry_queries']` is true. CUDA builds report
 `geometry_precision='float32'`, and Python result arrays have dtype `float32`.
 
 ```python
@@ -811,8 +811,8 @@ No zero-divergence or full-utilization claim follows from the spill-free report.
 FP32. The public C++ and Python inputs contain nodes, ground/pair incidences,
 3×6 contact Jacobians, gap/friction, candidate index, and the existing posegen
 configuration. This API does not build contacts or switch `PoseGenerator` to
-GPU. Full objective/outer-loop integration remains Step 5. Python reports
-`force_graph_solve=True` while `posegen_solve=False`.
+GPU. Full objective/outer-loop integration is provided by the experimental
+Step 5 API below. Python reports `force_graph_solve=True`.
 
 The [implementation](../src/posegen/cuda/force.cu) follows the CPU graph ADMM
 update order with four separate kernels per sweep:
@@ -925,6 +925,146 @@ which are not 512 complete force graphs. Smaller explicit capacities reduce
 this reservation. Test wall times include graph packing, transfers, and solve;
 CPU test times additionally include reference construction and assertions and
 are not published as a speedup benchmark.
+
+## Experimental batched GPU posegen (Step 5)
+
+[`CudaPoseGenerator`](../include/stacking_core/posegen/cuda_pose_generator.hpp)
+now runs the complete numerical posegen loop in FP32. It is an explicit,
+experimental backend in `stacking-core::posegen-cuda`; `PoseGenerator` remains
+the CPU solver. CUDA Python builds report `posegen_solve=True` and
+`posegen_experimental=True`. This advertises API availability, not completion
+of the consumer acceptance gate. Simulation remains unavailable on CUDA.
+
+```python
+solver = stacking_core.CudaPoseGenerator(stacking_core.CudaCapacity.small(32))
+items = [stacking_core.CudaPosegenBatchItem(request_id, problem, config)]
+results = solver.solve(items)
+for out in results:
+    if (out.status == stacking_core.CudaPosegenStatus.converged
+            and out.result.solver.force_solver.converged):
+        pose = out.result.optimal_pose
+```
+
+Each item optimizes one candidate's six pose coordinates against its scene,
+targets and boundaries. Items carry independent configurations and request IDs.
+The backend supports DSF-Vert bodies, analytic ground/box constraints and graph
+ADMM. Other force methods are rejected; scenes containing other geometry types
+return `unsupported_input`. Existing checked model/body/geometry/pair/contact/
+incidence capacities apply. No contacts are truncated and no CPU fallback is
+silently invoked.
+
+The [host workspace](../src/posegen/cuda/pose_generator.cpp) uploads models and
+scenes, then launches these device phases:
+
+1. Generate candidate/background queries and cache invariant background
+   features. DSF support, narrow phase and target Hausdorff queries use the
+   existing warp-cooperative geometry kernels.
+2. Build connected components, the reachable contact graph and body incidence
+   lists. Geometry-aware witness matching transfers force/dual warm state from
+   the last evaluated graph, including rejected-trial scratch.
+3. Run the Step 4 graph ADMM kernels unchanged and compute objective values,
+   six-dimensional gradients and approximate Hessians on the GPU.
+4. Compute truncated-CG trust-region steps, pose updates, acceptance and
+   transported BFGS updates. Accepted poses, objective data, forces, contact
+   outputs and wrenches are stored separately from trial scratch.
+
+Numerical intermediates stay on the device. The host reads a four-byte progress
+flag between groups of up to 32 force sweeps and between outer iterations;
+final result arrays are downloaded after the batch completes. Background
+features are cached within a solve, but this first version rebuilds the force
+graph each evaluation. Graph construction uses one thread per job; contact
+contributions use one warp per contact and outer updates one warp per job.
+Workspaces/models are reusable, while each `solve()` starts new request state.
+There is no implicit warm history across calls or CUDA Graph capture yet.
+
+A failed initial evaluation returns no numerical result. A later failure
+returns the **last accepted** result with a failure status. Unresolved trial
+geometry is rejected with a smaller trust region; an unresolved initial state
+or exhausted geometry retries remains `geometry_failure`. `failed_query` and
+`failed_feature` identify terminal geometry failures, and `geometry_rejections`
+counts these trial rejections. `precision_limit` means a proposed pose change
+rounds back to the same FP32 pose before satisfying the configured stopping
+criteria. Other statuses distinguish iteration limits, numerical failure,
+capacity overflow and unsupported input. Outer convergence does not imply
+inner force convergence; both diagnostics must be inspected.
+
+Geometry direction searches now evaluate translated coordinates to reduce
+cancellation and stop on an unrepresentable direction update instead of an
+absolute step-size cutoff. The direction tolerance remains 1e-6; the existing
+near-zero-gap derivative guard still accounts for the precision of the uploaded
+world coordinates. A separating support plane can discard a pair beyond the
+activation margin without requiring its direction search to converge. These
+changes also apply to the standalone geometry API and pass its regressions.
+
+### Step 5 validation and remaining acceptance work
+
+The native regression covers initial objective/gradient/Hessian agreement for
+ground, pairs, compound geometry, boundaries and targets; a full CPU/GPU pose
+trajectory; smooth finite differences; mixed/reordered batches and reused
+slots; inner/outer iteration limits; unsupported geometry; precision limits;
+unresolved geometry; and overflow both initially and after a valid accepted
+state. Synthetic scalar comparisons use `abs(error)/(1+abs(reference))`, with
+5e-4 for values/components and 2e-3 for gradients/wrenches. Hessians use relative
+matrix norm with a 3e-3 tolerance. The existing CPU `k_xy` value-only behavior
+and BFGS transport convention are preserved.
+
+[`cuda_posegen.py`](../benchmarks/cuda_posegen.py) also evaluates all 512 retained
+native stage inputs with sharpness capped at 24 in memory. The immutable corpus
+and original high-sharpness CPU recordings are unchanged. Fresh CPU references
+are computed with the capped models. The [recorded diagnostic report](../benchmarks/results/cuda-posegen-fp32.json)
+is deliberately **not a passing full-posegen parity claim**:
+
+| Workload | Initial evaluations within tolerances | Outer converged | Iteration limit | Precision limit | Geometry failure |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Tabletop, 256 inputs | 254 | 223 | 32 | 0 | 1 |
+| Excavator, 256 inputs | 255 | 204 | 14 | 36 | 2 |
+
+The initial outliers include a near-contact unresolved derivative, a target
+feature discrepancy, and a contact at the 0.1 activation cutoff whose inclusion
+changes after FP32 rounding. Full trajectories are more sensitive: median
+translation differences are about 6.6e-5 m (tabletop) and 9.7e-6 m (excavator),
+but the 95th percentiles are about 0.023 m and 0.033 m. Large outliers and
+nonconvergence remain visible in the report. Saved continuation tolerances
+reach 1e-8; this implementation does not silently loosen them.
+
+The diagnostic runs replay **independent frozen inputs from all four stages**.
+They do not propagate new GPU poses and gap feedback through the actual
+four-stage consumer schedule, include CPU retries, or demonstrate matching
+apps acceptance. That qualification remains open before Step 6 integration.
+Further work must establish an explicit FP32 accuracy/retry policy and verify
+contact/target feature transitions and complete continuation outcomes.
+
+The Small workspace reserves 1,523,982,340 bytes for 256 jobs, or approximately
+2.84 GiB for 512 jobs, excluding the model cache and CUDA runtime. This is
+**512 complete posegen jobs**, each reserving up to 4,096 pair candidates and
+512 contacts, not 512 individual contact queries. Padded feature buffers
+currently dominate this reservation; compaction and launch-overhead work belong
+to subsequent profiling. Timings in the report include first scene/model
+upload, solve and result download but exclude constructor allocation. They are
+single diagnostic runs, not consumer/MCTS speedup measurements.
+
+Final validation passes 12 relevant CUDA/posegen/Python tests, three CPU-only
+regressions and a plain C++ consumer of the installed package. Compute Sanitizer
+memcheck, racecheck, initcheck and synccheck report no errors on the native
+posegen regression suite. The RTX 5060 Ti / CUDA 13.0.88 / `sm_120` Release
+compiler audit reports:
+
+| New posegen kernel | Registers/thread | Stack bytes/thread | Shared bytes/block |
+| --- | ---: | ---: | ---: |
+| Query generation | 64 | 0 | 0 |
+| Graph assembly | 56 | 0 | 0 |
+| Contact objective | 48 | 0 | 576 |
+| Objective reduction | 40 | 0 | 0 |
+| Trust-region step | 35 | 32 | 0 |
+| Trial acceptance | 40 | 64 | 528 |
+| Progress flags | 10 | 0 | 0 |
+
+All report zero register spill loads/stores. The small outer-kernel stack
+frames are still local storage and are not an occupancy/performance guarantee.
+The revised shared geometry kernels use 90 registers for support, 139 for
+contact and 148 for Hausdorff, with zero stack/spill bytes. Step 4 force kernels,
+including force reconstruction, are unchanged. Actual bottleneck profiling and
+force-reconstruction tuning remain deferred.
 
 ## Implementation sequence and acceptance evidence
 

@@ -17,3 +17,8 @@ add_executable(stacking-core-cuda-force-test force_test.cpp)
 target_link_libraries(stacking-core-cuda-force-test PRIVATE stacking-core-posegen-cuda)
 add_test(NAME stacking-core.cuda-force COMMAND stacking-core-cuda-force-test)
 set_tests_properties(stacking-core.cuda-force PROPERTIES SKIP_RETURN_CODE 77)
+
+add_executable(stacking-core-cuda-posegen-test posegen_test.cpp)
+target_link_libraries(stacking-core-cuda-posegen-test PRIVATE stacking-core-posegen-cuda)
+add_test(NAME stacking-core.cuda-posegen COMMAND stacking-core-cuda-posegen-test)
+set_tests_properties(stacking-core.cuda-posegen PROPERTIES SKIP_RETURN_CODE 77)
