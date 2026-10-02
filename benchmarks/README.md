@@ -397,3 +397,272 @@ repetitions. Keep the full captures when investigating differences; the compact
 [checked-in scheduling report](results/cuda-posegen-scheduling.json) stores
 output hashes and timings. See the [design notes](../docs/gpu-design.md) for
 queue/graph details and the remaining FP32 CPU-parity limitations.
+
+## Live stacking-apps continuation and search
+
+`cuda_apps.py` loads the sibling stacking-apps checkout and its real excavator
+assets, solver profiles and placement filters. It measures complete four-stage
+continuation with unchanged sharpness and tolerances. CUDA runs now assert that
+no CPU pose solve is invoked and report invalid candidates and their reasons.
+It records rejected candidates as well as accepted candidates, retry reasons,
+GPU/CPU call times, candidate outputs and source/binary identities.
+
+```sh
+PYTHONPATH=build-cuda/python OPENBLAS_NUM_THREADS=1 python benchmarks/cuda_apps.py \
+  --backend cuda --batch 128 --output /tmp/apps-replay.json
+PYTHONPATH=build-cuda/python OPENBLAS_NUM_THREADS=1 python benchmarks/cuda_apps.py \
+  --backend cpu --scene benchmarks/scenes/excavator-recorded22.json \
+  --proposals 128 --output /tmp/apps-recorded22-cpu.json
+PYTHONPATH=build-cuda/python OPENBLAS_NUM_THREADS=1 python benchmarks/cuda_apps.py \
+  --mode search --backend cuda --batch 128 --seed 0 --steps 3 --seconds 15 \
+  --output /tmp/apps-search-cuda.json
+```
+
+Empty-scene replay captures the proposals from a seeded two-iteration CPU search,
+then replays them with one untimed warmup and three measured repetitions. For a
+recorded scene it freezes the platform sampler's first `--proposals` proposals.
+Compare proposal hashes across runs. `--reference` requires exact replay output
+agreement with a saved GPU report using the same adapter policy; CPU comparison
+is a separate quality analysis. Removing CPU retries intentionally changes some
+outputs relative to the historical hybrid reports.
+Search mode runs independent trees under equal per-step time limits and records
+actual time, which may exceed a deadline while native work completes. Results
+include physical final validation, but no robot motion or hardware execution.
+
+The [historical Step 6 report](results/cuda-step6.json),
+[GPU-only follow-up](results/cuda-posegen-gpu-only.json), and
+[interpretation](../docs/gpu-step6.md)
+retain the measurements and qualification limits. GPU/CPU timer sums may overlap
+in threaded CPU mode; do not add them to wall time. Changing the benchmarking
+chunk size is local to that process and does not rewrite app configuration.
+
+For a large-pool capacity comparison, `--mode throughput` samples exactly
+`--proposals` independent candidates from the platform proposal stream, including
+for an empty scene. It does not run a search to capture its proposals or duplicate
+inputs to fill the batch. The same pool is submitted at each capacity:
+
+```sh
+PYTHONPATH=build-cuda/python OPENBLAS_NUM_THREADS=1 python benchmarks/cuda_apps.py \
+  --mode throughput --backend cuda --batch 128 --proposals 512 \
+  --output /tmp/throughput-128.json
+PYTHONPATH=build-cuda/python OPENBLAS_NUM_THREADS=1 python benchmarks/cuda_apps.py \
+  --mode throughput --backend cuda --batch 512 --proposals 512 \
+  --reference /tmp/throughput-128.json --output /tmp/throughput-512.json
+```
+
+Repeat at capacity 256 and with `--backend cpu` for the 12-worker reference.
+Add `--scene benchmarks/scenes/excavator-recorded22.json` to every command for
+the dense scene. Use separate output/reference files for each scene. The
+harness rejects unavailable proposal counts and nondeterministic repetitions.
+In throughput mode it raises the benchmark-only per-object sampling count when
+needed to fill the requested pool, and rejects duplicate proposals. This leaves
+production settings unchanged. The report records the sampling count and number
+of unique proposals; compare capacities using the same pool size and seed.
+Its wall time includes pose initialization, four-stage continuation, data
+transfers and action filtering, and excludes asset loading, allocation,
+proposal sampling and physical simulation. Native-call times include native
+preparation/transfers; they are not kernel-only event timings.
+
+`usable_per_second` counts valid pose results before action filters;
+`accepted_per_second` counts filter survivors before physical validation.
+`gpu_batches` records actual submitted stage sizes and call latencies (later
+stages can shrink after failures). Driver process-memory snapshots are taken
+outside timing after setup and each run. They include context/model/graph
+memory beyond `workspace_bytes`, but are **not a sampled peak or whole-device
+usage**; unavailable driver reporting is recorded as null. Three measured runs
+support a median comparison, not a reliable tail-latency estimate.
+
+The [512-proposal throughput report](results/cuda-posegen-throughput.json) retains
+all repetitions, submitted stage sizes, memory observations, input/output hashes
+and CPU controls for capacities 128, 256 and 512. Its
+[interpretation](../docs/gpu-step6.md#large-pool-capacity-scaling) distinguishes
+capacity-preserving GPU results from CPU/GPU acceptance differences.
+
+For host attribution, reuse the same saved capacity-512 reference:
+
+```sh
+PYTHONPATH=build-cuda/python OPENBLAS_NUM_THREADS=1 python benchmarks/cuda_apps.py \
+  --mode throughput --backend cuda --batch 512 --proposals 512 \
+  --scene benchmarks/scenes/excavator-recorded22.json --host-profile phases \
+  --reference /tmp/throughput-scene22-512.json --output /tmp/host-phases-scene22.json
+PYTHONPATH=build-cuda/python OPENBLAS_NUM_THREADS=1 python benchmarks/cuda_apps.py \
+  --mode throughput --backend cuda --batch 512 --proposals 512 \
+  --scene benchmarks/scenes/excavator-recorded22.json --host-profile calls --repeats 1 \
+  --reference /tmp/throughput-scene22-512.json --output /tmp/host-calls-scene22.json
+```
+
+`phases` wraps preparation, scene/configuration construction, native calls,
+result conversion and individual filters with nested wall timers. Use exclusive
+times for an additive breakdown; inclusive parent times overlap child phases.
+`calls` runs cProfile only for the measured repetitions and saves top call rows
+in JSON plus a `.repeat-N.prof` file beside the report for full caller/callee
+inspection. It adds substantial overhead; use it for call counts and paths,
+and keep the phase/normal timings separate. Both modes exclude report export,
+VRAM queries, proposal sampling and setup, and require serialized CUDA replay
+or throughput mode. They preserve all normal output/reference assertions.
+
+The [host profiling report](results/cuda-posegen-host-profile.json) and
+[findings](../docs/gpu-step6.md#host-side-profiling) identify the repeated
+fixed-scene work; the profiling change itself makes no production optimization.
+
+The subsequent [scene-reuse report](results/cuda-posegen-scene-reuse.json) measures
+placed-bound preparation first, then active-floor context preparation. It keeps
+the intermediate phase timings, final uninstrumented GPU/CPU controls and exact
+output comparisons against the original pools. The
+[implementation notes](../docs/gpu-step6.md#implemented-batch-local-scene-reuse)
+describe context lifetime, mixed-state isolation and the regression checks.
+
+The [2,048-proposal capacity sweep](results/cuda-posegen-large-batch.json) extends
+this comparison to capacities 512, 1,024 and 2,048 with fresh CPU controls.
+For example, use separate files for this larger pool:
+
+```sh
+PYTHONPATH=build-cuda/python OPENBLAS_NUM_THREADS=1 python benchmarks/cuda_apps.py \
+  --mode throughput --backend cuda --batch 512 --proposals 2048 \
+  --scene benchmarks/scenes/excavator-recorded22.json --output /tmp/large-512.json
+PYTHONPATH=build-cuda/python OPENBLAS_NUM_THREADS=1 python benchmarks/cuda_apps.py \
+  --mode throughput --backend cuda --batch 2048 --proposals 2048 \
+  --scene benchmarks/scenes/excavator-recorded22.json \
+  --reference /tmp/large-512.json --output /tmp/large-2048.json
+```
+
+Also run capacity 1,024 and `--backend cpu`; omit `--scene` for the empty control.
+The [results](../docs/gpu-step6.md#capacity-scaling-beyond-512) show that 2,048
+fits in 16 GB VRAM but slows the dense workload relative to capacity 1,024.
+All GPU records match exactly across capacities. Production capacity is unchanged.
+
+For native attribution, the harness can bracket the first measured repeat for
+Nsight Systems after its ordinary warmup:
+
+```sh
+PYTHONPATH=build-cuda/python OPENBLAS_NUM_THREADS=1 nsys profile \
+  --trace=cuda --sample=none --cpuctxsw=none --cuda-graph-trace=node \
+  --capture-range=cudaProfilerApi --capture-range-end=stop \
+  --output=/tmp/native-2048 \
+  python benchmarks/cuda_apps.py --mode throughput --backend cuda \
+  --batch 2048 --proposals 2048 --repeats 1 --cuda-profile \
+  --scene benchmarks/scenes/excavator-recorded22.json \
+  --reference /tmp/large-512.json --output /tmp/native-2048.json
+nsys stats --report cuda_gpu_kern_sum,cuda_api_sum,cuda_gpu_mem_time_sum,cuda_gpu_mem_size_sum \
+  --format csv --output /tmp/native-2048 /tmp/native-2048.nsys-rep
+```
+
+Repeat at 512 and 1,024, using distinct files. `--cuda-profile` requires the CUDA
+runtime shared library to be discoverable by the loader. Node tracing is needed
+to see the force-sweep kernels inside graph replays; it adds timing overhead.
+CUDA API wait time overlaps device work and must not be added to kernel time.
+The [native report](results/cuda-posegen-native-profile.json) retains kernel/API
+summaries, scheduled block counts, transfer attribution, trace hashes and exact
+output checks. The [analysis](../docs/gpu-step6.md#native-scalability-profiling)
+identifies force body updates as the dominant scaling regression and includes
+a separate unprofiled contact-padding experiment.
+
+The [force-compaction report](results/cuda-posegen-force-compaction.json) repeats
+the same six empty/recorded22 capacity comparisons after active-force scene
+compaction, requiring exact matches to each original pool. It retains all final
+timings and records the preliminary always-indexed trials. The
+[implementation and measured limits](../docs/gpu-step6.md#active-force-scene-compaction)
+distinguish the clear empty-scene gains from near-flat dense-scene performance.
+
+The [force-reuse report](results/cuda-posegen-force-reuse.json) measures the next
+optimization: reuse the invariant force linear term and accumulate the six
+body RHS components in one traversal. It includes a fresh pre-change binary
+control at dense capacity 2,048, six final comparisons, exact output checks and
+rejected cache-trial evidence. The
+[results and validation](../docs/gpu-step6.md#force-sweep-data-reuse) show 7–10%
+lower dense-pool latency without additional workspace memory.
+
+The [layout/fusion report](results/cuda-posegen-force-layout-tail.json) records the
+next three sequential experiments: rejected cooperative substitution, retained
+32-incidence tiles, and retained 256-thread fused tails for at most 64 active
+scenes. It includes a fresh pre-change capacity-1,024 control and final capacity
+comparisons. The [results](../docs/gpu-step6.md#incidence-layout-and-fused-force-tails)
+show that capacity 2,048 becomes fastest for the dense pool while preserving all
+recorded GPU outputs and default workspace bytes.
+
+The [contact-layout report](results/cuda-posegen-contact-layout.json) includes a
+fresh capacity-2,048 baseline, refreshed phase and cProfile data, and six final
+contact-tiling comparisons. The [analysis](../docs/gpu-step6.md#refreshed-host-profile-and-contact-tiling)
+separates repeated diagnostic copying in stacking-apps from native execution
+and records the approximately 11% dense-pipeline gain from contact tiling.
+
+Capture actual MCTS placement submissions, including the parent scene poses:
+
+```sh
+PYTHONPATH=build-cuda/python OPENBLAS_NUM_THREADS=1 python benchmarks/cuda_apps.py \
+  --mode search --backend cuda --batch 128 --seconds 60 --steps 1 \
+  --scene benchmarks/scenes/excavator-mcts8.json \
+  --capture-frontier /tmp/frontier.json.gz --output /tmp/search.json
+```
+
+A search may produce no mixed frontier if physical validation rejects every
+root candidate. Search reports include placement submission sizes, distinct
+state request counts, simulation statistics and budget overshoot. The corpus
+preserves the placement inputs; it is not a resumable search checkpoint.
+The preserved `scenes/excavator-mcts8.json` root was generated from an empty
+scene with eight physically accepted placements. Use it for descendant-search
+experiments; the historical recorded22 root currently rejects all tested root
+candidates during physical validation.
+
+Replay only submissions containing multiple distinct parent scenes:
+
+```sh
+PYTHONPATH=build-cuda/python OPENBLAS_NUM_THREADS=1 python benchmarks/cuda_apps.py \
+  --mode frontier --frontier /tmp/frontier.json.gz --backend cuda --batch 128 \
+  --output /tmp/frontier-128.json
+PYTHONPATH=build-cuda/python OPENBLAS_NUM_THREADS=1 python benchmarks/cuda_apps.py \
+  --mode frontier --frontier /tmp/frontier.json.gz --backend cuda --batch 512 \
+  --frontier-layout pooled --reference /tmp/frontier-128.json \
+  --output /tmp/frontier-pool-512.json
+```
+
+The default `submitted` layout preserves the actual submission boundaries.
+`pooled` combines recorded independent jobs for an offline throughput experiment;
+it does not preserve search feedback barriers or measure live search latency.
+Both include initialization, continuation and action filters, excluding physical
+simulation. Scene identities include poses, so branches with identical body IDs
+remain distinguishable. Capacity/layout comparisons require exact GPU output
+records. A separate `--backend cpu` replay measures the current CPU worker path;
+its numerical outputs need not match CUDA exactly.
+
+The checked-in `scenes/excavator-mcts-frontier.json.gz` corpus contains 287
+proposals from 22 actual mixed submissions and 22 distinct parent scenes,
+with nine or ten placed stones. It preserves diagnostic NumPy arrays and their
+dtypes, avoiding an artificial change in diagnostic-copy cost during replay.
+
+To test more GPU proposals rather than only a larger workspace:
+
+```sh
+PYTHONPATH=build-cuda/python OPENBLAS_NUM_THREADS=1 python benchmarks/cuda_apps.py \
+  --mode search --backend cuda --batch 512 --root-proposals 512 \
+  --seconds 60 --steps 1 --seed 0 --scene benchmarks/scenes/excavator-mcts8.json \
+  --output /tmp/search-population-512.json
+```
+
+`--root-proposals` changes the root CEM population and preserves its elite
+fraction. Iteration count, retained children, physical validation and deeper
+search settings stay at their application values. This is a different search
+policy, so compare outcomes under equal time budgets rather than requiring
+identical search trees. CUDA capacity alone cannot increase the number of
+proposals requested by MCTS.
+
+The [mixed-frontier report](results/cuda-mcts-frontier.json) and
+[analysis](../docs/gpu-step6.md#mixed-mcts-frontiers-and-larger-proposal-populations)
+retain the capacity/layout replay checks and two-seed equal-budget searches,
+including the 512-proposal GPU experiment.
+
+The [host-reuse report](results/cuda-posegen-host-reuse.json) records subsequent
+per-parent scene preparation and single result construction in stacking-apps.
+Recorded22 capacity-2,048 time drops from 11.02 to 9.26 seconds with exact GPU
+output agreement; pooled mixed-frontier replay takes 1.36 seconds. The report
+also records a diagonal force specialization that was removed after timings
+showed no useful gain. `--host-profile phases` now separates scene preparation
+from per-proposal problem construction and final diagnostic attachment.
+
+The [graph-selection report](results/cuda-posegen-graph-selection.json) retains
+the subsequent DSF register-lifetime trials and parallel graph measurements.
+Graph assembly falls from 0.552 to 0.210 seconds in CUDA traces; the same dense
+pipeline falls from 9.25 to 8.89 seconds. Dense, empty and mixed-frontier GPU
+records match exactly, and all four posegen CUDA sanitizer checks pass. The DSF
+variants were reverted; their register/timing/output evidence is included so
+lower register counts are not mistaken for established acceleration.

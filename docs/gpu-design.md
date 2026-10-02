@@ -977,7 +977,8 @@ per job; contact contributions use one warp per contact and outer updates one
 warp per job. Active geometry work is queued by query kind, without clearing or
 launching warps for every padded query slot. See the scheduling measurements below.
 Workspaces/models are reusable, while each `solve()` starts new request state.
-There is no implicit warm history across calls or CUDA Graph capture yet.
+There is no implicit warm history across calls. Step 6 now captures groups of
+32 force sweeps in a CUDA Graph; the host still checks progress between groups.
 
 A failed initial evaluation returns no numerical result. A later failure
 returns the **last accepted** result with a failure status. Unresolved trial
@@ -1032,9 +1033,10 @@ reach 1e-8; this implementation does not silently loosen them.
 The diagnostic runs replay **independent frozen inputs from all four stages**.
 They do not propagate new GPU poses and gap feedback through the actual
 four-stage consumer schedule, include CPU retries, or demonstrate matching
-apps acceptance. That qualification remains open before Step 6 integration.
-Further work must establish an explicit FP32 accuracy/retry policy and verify
-contact/target feature transitions and complete continuation outcomes.
+apps acceptance. The Step 6 adapter now propagates the actual schedule and
+has an explicit retry/precision-limit policy. Its measured outcomes and remaining
+CPU-parity/performance gaps are recorded in [Step 6 validation](gpu-step6.md).
+Contact/target feature transitions and release qualification remain open.
 
 The Small workspace reserves 1,523,982,340 bytes for 256 jobs, or approximately
 2.84 GiB for 512 jobs, excluding the model cache and CUDA runtime. This is
@@ -1144,6 +1146,105 @@ memcheck, racecheck, initcheck and synccheck report no errors on the native
 posegen suite. Nsight Compute hardware counters remain unavailable because of
 driver performance-counter permissions; zero spills does not establish optimal
 occupancy or eliminate warp divergence.
+
+## Step 6: consumer integration and CUDA Graph replay
+
+The current stacking-apps adapter runs the four-stage schedule on a reusable
+128-job workspace, retaining per-candidate pose/gap feedback. Its current policy accepts usable
+iteration/precision-limited stages and rejects failed candidates without CPU
+pose retries. Groups of 32 force sweeps now use a cached CUDA Graph in core, preserving
+kernel order, stopping criteria, and progress-check cadence. The implementation,
+controlled batch-size comparisons, CPU retry measurements, and equal-budget
+multi-step searches are documented in [Step 6 validation](gpu-step6.md).
+
+Graph replay and batching preserve the previous GPU outputs in the tested
+workloads. The user accepted the observed candidate-acceptance difference for
+the GPU-only path (30/128 CPU versus 27/128 GPU in the fixed recorded22 replay).
+Exact CPU parity is not required to proceed; physical checks remain unchanged,
+and batch-capacity changes still require identical GPU outputs. Large-pool
+throughput measurements are recorded in [Step 6 validation](gpu-step6.md).
+Simulation still runs on CPU.
+
+The consumer batch coordinator now prepares placed-stone bounds and active-floor
+geometry once per input state within a call, with no persistent scene cache.
+The [sequential measurements](gpu-step6.md#implemented-batch-local-scene-reuse)
+reduce the 512-proposal recorded22 GPU pipeline from 7.26 s to 5.24 s while
+preserving recorded outputs. This approximately matches the current 12-worker
+CPU wall time on that pool; accepted-candidate throughput still differs.
+
+A subsequent [2,048-proposal capacity sweep](gpu-step6.md#capacity-scaling-beyond-512)
+finds diminishing returns: recorded22 takes 21.20 / 20.27 / 23.53 seconds at
+capacities 512 / 1,024 / 2,048, versus 20.67 seconds with 12 CPU workers.
+GPU outputs remain identical across capacities, while observed process VRAM
+rises from 3,048 to 11,774 MiB. Larger batches alone do not establish a CPU
+speedup.
+
+The [native traces](gpu-step6.md#native-scalability-profiling) now attribute
+88.3% of kernel time at capacity 2,048 to force sweeps. Body updates grow from
+4.21 seconds at 1,024 to 7.45 seconds at 2,048, while collision-query time falls.
+Transfers take about 21 ms; the large copy-API times chiefly wait for preceding
+GPU work. Active-force scheduling and body-update memory accesses are the next
+targets. A contact-capacity-only reduction gives about 1.2% lower pipeline
+latency on the dense pool and preserves outputs, so padding alone is insufficient.
+
+[Active-force scene compaction](gpu-step6.md#active-force-scene-compaction) is now
+implemented at the existing progress boundaries, preserving force state slots
+and arithmetic. Cached smaller graph grids are used only when they remove
+scheduled scene blocks; full grids retain direct indexing. Exact outputs match
+at capacities 512 / 1,024 / 2,048. The 2,048-proposal empty pool improves from
+2.875 to 2.294 seconds at capacity 2,048, while recorded22 improves only from
+23.525 to 22.935 seconds and is roughly unchanged at smaller capacities.
+[Force-sweep data reuse](gpu-step6.md#force-sweep-data-reuse) then removes
+repeated invariant-term computation and traverses body force coordinates once
+for all six auxiliary RHS components. Recorded22 latency falls by 7–10% across
+these capacities, with identical recorded GPU outputs and no additional VRAM.
+Capacity 1,024 remains fastest at 18.26 seconds for 2,048 proposals; capacity
+2,048 takes 20.61 seconds. Larger dense batches still need further optimization.
+
+[Tiled incidence storage and fused force tails](gpu-step6.md#incidence-layout-and-fused-force-tails)
+then reduce recorded22 latency to 16.26 / 13.60 / 12.72 seconds at capacities
+512 / 1,024 / 2,048. The largest tested capacity is now fastest. Incidence fields
+are transposed within 32-entry tiles without duplicating state; at most 64 active
+scenes use 256-thread scene blocks for the existing force-sweep groups. Recorded
+GPU outputs remain identical and default workspace memory is unchanged. A
+cooperative triangular-solve experiment gave no speedup and was removed.
+
+A [refreshed host profile and contact-layout experiment](gpu-step6.md#refreshed-host-profile-and-contact-tiling)
+finds repeated diagnostic copies in stacking-apps and retains tiled contact
+storage in core. Recorded22 takes 14.45 / 11.95 / 11.01 seconds at capacities
+512 / 1,024 / 2,048, with exact recorded GPU outputs and unchanged default
+workspace bytes. The fresh pre-change capacity-2,048 control is 12.36 seconds.
+Empty-scene performance is roughly unchanged. Subsequent
+[host scene reuse and single result construction](gpu-step6.md#host-scene-reuse-and-single-result-construction)
+reduce recorded22 capacity-2,048 time from a fresh 11.02-second control to 9.26
+seconds, with identical GPU outputs. Mixed pooled replay falls from 1.49 to 1.36
+seconds. Result ownership and per-branch isolation are preserved. An exactly
+diagonal force-weight specialization was tested and removed because its paired
+timings did not establish a useful gain.
+
+Subsequent [parallel graph selection](gpu-step6.md#dsf-lifetime-experiments-and-parallel-graph-selection)
+reduces a fresh recorded22 capacity-2,048 control from 9.25 to 8.89 seconds.
+Graph kernel time falls from 0.552 to 0.210 seconds, retaining contact/incidence
+ordering and exact frozen GPU results. Connectivity unions stay ordered; pair
+validation, contact compaction and incidence ranking run cooperatively. Four
+DSF register-lifetime variants were investigated and reverted because they
+changed outcomes, introduced stack storage, or failed to show a useful gain.
+
+An [actual mixed-frontier validation](gpu-step6.md#mixed-mcts-frontiers-and-larger-proposal-populations)
+adds a different constraint: current MCTS submissions often contain only 2–29
+proposals. On 287 recorded requests from 22 parent scenes, preserving those
+submission boundaries takes 8.40 seconds on CUDA; pooling them offline takes
+1.49 seconds, versus 1.73 seconds for pooled CPU workers. GPU outputs match
+exactly across layouts and capacities. This supports heterogeneous batching,
+but the offline gain cannot be treated as a live-search speedup.
+
+Two-seed equal-budget searches also test a 512-proposal GPU root CEM population
+instead of 96. Selected immediate reward and IoU increase in both seeds, while
+fewer candidates receive simulation evaluation. Deeper-node proposal budgets
+remain constrained by child allowances. Separating proposal count from retained
+children is the next application-level batching experiment; longer-horizon
+search quality remains to be established. Production search defaults are
+unchanged.
 
 ## Implementation sequence and acceptance evidence
 

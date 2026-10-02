@@ -17,12 +17,12 @@ public:
   struct Storage {
     Buffer<force_job_t> jobs;
     Buffer<force_body_t> bodies;
-    Buffer<force_contact_t> contacts;
-    Buffer<force_incidence_t> incidences;
+    Buffer<force_contact_block_t> contacts;
+    Buffer<force_incidence_block_t> incidences;
     explicit Storage(cuda_capacity_t c)
         : jobs(c.batch), bodies(checked_product(c.batch, c.bodies)),
-          contacts(checked_product(c.batch, c.contacts)),
-          incidences(checked_product(c.batch, c.incidences)) {}
+          contacts(force_blocks(checked_product(c.batch, c.contacts))),
+          incidences(force_blocks(checked_product(c.batch, c.incidences))) {}
     std::size_t bytes() const {
       return jobs.bytes() + bodies.bytes() + contacts.bytes() + incidences.bytes();
     }
@@ -67,8 +67,10 @@ CudaForceSolver::solve(std::span<cuda_force_problem_t const> problems) {
   std::vector<cuda_force_result_t> results(problems.size());
   std::vector<force_job_t> jobs(cap.batch);
   std::vector<force_body_t> bodies(checked_product(cap.batch, cap.bodies));
-  std::vector<force_contact_t> contacts(checked_product(cap.batch, cap.contacts));
-  std::vector<force_incidence_t> incidences(checked_product(cap.batch, cap.incidences));
+  std::vector<force_contact_block_t> contact_data(force_blocks(checked_product(cap.batch, cap.contacts)));
+  force_contacts_t contacts{contact_data.data()};
+  std::vector<force_incidence_block_t> packed(force_blocks(checked_product(cap.batch, cap.incidences)));
+  force_incidences_t incidences{packed.data()};
   int max_iters = 0;
   for (std::size_t j = 0; j < problems.size(); ++j) {
     auto const &p = problems[j];
@@ -135,8 +137,8 @@ CudaForceSolver::solve(std::span<cuda_force_problem_t const> problems) {
         cfg.wrench[6 * r + c] = pack_scalar(obj.k_wrench(r, c));
     max_iters = std::max(max_iters, job.status == 0 ? cfg.max_iters : 0);
     auto *b = bodies.data() + j * cap.bodies;
-    auto *e = contacts.data() + j * cap.contacts;
-    auto *inc = incidences.data() + j * cap.incidences;
+    auto e = contacts + j * cap.contacts;
+    auto inc = incidences + j * cap.incidences;
     double mass_sum = 0;
     int mass_count = 0;
     for (auto const &node : p.nodes) {
@@ -172,12 +174,13 @@ CudaForceSolver::solve(std::span<cuda_force_problem_t const> problems) {
         warm = p.warm_start[c];
       for (float x : warm.representative)
         (void)pack_scalar(x);
-      std::copy(warm.representative.begin(), warm.representative.end(), e[c].representative);
+      for (int k = 0; k < 3; ++k)
+        e[c].representative[k] = warm.representative[k];
       for (int side = 0; side < (edge.second == UINT32_MAX ? 1 : 2); ++side) {
         auto n = side ? edge.second : edge.first;
         int idx = b[n].offset + b[n].count++;
         (side ? e[c].second : e[c].first) = idx;
-        auto &a = inc[idx];
+        auto a = inc[idx];
         a.body = n;
         a.pair = edge.second != UINT32_MAX;
         double gap = std::max(edge.gap - obj.eps_comp, 0.);
@@ -196,11 +199,12 @@ CudaForceSolver::solve(std::span<cuda_force_problem_t const> problems) {
           a.contact_dual[k] = pack_scalar(warm.contact_dual[side][k]);
         }
         if (job.status == 1) {
-          std::fill_n(a.force, 3, 0);
-          std::fill_n(a.consensus, 3, 0);
-          std::fill_n(a.auxiliary, 4, 0);
-          std::fill_n(a.contact_dual, 4, 0);
-          std::fill_n(e[c].representative, 3, 0);
+          for (int k = 0; k < 3; ++k) a.force[k] = 0;
+          for (int k = 0; k < 3; ++k) a.consensus[k] = 0;
+          for (int k = 0; k < 4; ++k) a.auxiliary[k] = 0;
+          for (int k = 0; k < 4; ++k) a.contact_dual[k] = 0;
+          for (int k = 0; k < 3; ++k)
+            e[c].representative[k] = 0;
         }
       }
     }
@@ -214,9 +218,9 @@ CudaForceSolver::solve(std::span<cuda_force_problem_t const> problems) {
   try {
     s.jobs.upload(jobs, stream);
     s.bodies.upload(bodies, stream);
-    s.contacts.upload(contacts, stream);
-    s.incidences.upload(incidences, stream);
-    force_view_t view{s.jobs.get(),    s.bodies.get(), s.contacts.get(), s.incidences.get(),
+    s.contacts.upload(contact_data, stream);
+    s.incidences.upload(packed, stream);
+    force_view_t view{s.jobs.get(),    s.bodies.get(), {s.contacts.get()}, {s.incidences.get()},
                       problems.size(), cap.bodies,     cap.contacts,     cap.incidences};
     for (int iter = 0; iter < max_iters; ++iter) {
       force_sweep(view, stream);
@@ -231,8 +235,10 @@ CudaForceSolver::solve(std::span<cuda_force_problem_t const> problems) {
     check(cudaGetLastError(), "CUDA force finish launch");
     jobs = s.jobs.download(stream, problems.size());
     bodies = s.bodies.download(stream);
-    contacts = s.contacts.download(stream);
-    incidences = s.incidences.download(stream);
+    contact_data = s.contacts.download(stream);
+    contacts = {contact_data.data()};
+    packed = s.incidences.download(stream);
+    incidences = {packed.data()};
     for (std::size_t j = 0; j < problems.size(); ++j) {
       auto &out = results[j];
       auto const &job = jobs[j];
@@ -261,11 +267,11 @@ CudaForceSolver::solve(std::span<cuda_force_problem_t const> problems) {
         out.net_wrenches.push_back(wrench);
       }
       for (int c = 0; c < job.contacts; ++c) {
-        auto const &e = contacts[j * cap.contacts + c];
+        force_contact_t e = contacts[j * cap.contacts + c];
         cuda_force_state_t state;
         std::copy_n(e.representative, 3, state.representative.begin());
         for (int side = 0; side < (e.second < 0 ? 1 : 2); ++side) {
-          auto const &a = incidences[j * cap.incidences + (side ? e.second : e.first)];
+          force_incidence_t a = incidences[j * cap.incidences + (side ? e.second : e.first)];
           std::copy_n(a.force, 3, state.force[side].begin());
           std::copy_n(a.consensus, 3, state.consensus_dual[side].begin());
           std::copy_n(a.auxiliary, 4, state.auxiliary[side].begin());

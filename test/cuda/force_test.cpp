@@ -13,6 +13,7 @@
 #include <stdexcept>
 using namespace stacking_core;
 using namespace stacking_core::posegen_detail;
+void force_sweep_tests();
 namespace {
 void require(bool yes, std::source_location loc = std::source_location::current()) {
   if (!yes)
@@ -262,6 +263,7 @@ void check_physics(cuda_force_problem_t const &p, cuda_force_result_t const &res
 }
 
 void tests() {
+  force_sweep_tests();
   auto cap = cuda_capacity_t::small(16);
   CudaForceSolver solver(cap);
   std::vector<cuda_force_problem_t> jobs;
@@ -305,6 +307,20 @@ void tests() {
     auto r = solver.solve(std::span(&p, 1))[0];
     compare(r, reference(p), true);
   }
+  // Reused slots must refresh the invariant linear term after input changes,
+  // while penalty updates within a solve must preserve it.
+  auto original = problem(3);
+  original.config.force_solver.max_iters = 41;
+  auto before = solver.solve(std::span(&original, 1))[0];
+  auto modified = original;
+  modified.config.objective.gravity = 3.2;
+  modified.config.objective.k_wrench *= 1.7;
+  modified.nodes[1].mass = 4.3;
+  modified.nodes[0].boundary = true;
+  modified.contacts[1].jac[0](0, 5) = .43;
+  compare(solver.solve(std::span(&modified, 1))[0], reference(modified), true);
+  auto restored = solver.solve(std::span(&original, 1))[0];
+  compare(restored, before, true, 0);
   // Warm starts preserve unscaled duals, but restart configured betas like CPU.
   for (std::size_t i = 0; i < jobs.size(); ++i)
     jobs[i].warm_start = result[i].state;
@@ -321,6 +337,27 @@ void tests() {
   }
   require(solver.allocated_bytes() == bytes);
   require(solver.solve({}).empty());
+  // Non-aligned scene strides share tiles; both state buffers cross tile
+  // boundaries and leave partial allocation tiles. Reordering must stay exact.
+  auto tiled_cap = cap;
+  tiled_cap.batch = 7;
+  tiled_cap.bodies = 3;
+  tiled_cap.contacts = 5;
+  tiled_cap.incidences = 7;
+  CudaForceSolver tiled(tiled_cap);
+  std::vector<cuda_force_problem_t> tiled_jobs;
+  for (int i = 0; i < 7; ++i) {
+    auto p = problem(3);
+    p.config.force_solver.max_iters = 41;
+    p.config.objective.gravity += .1 * i;
+    tiled_jobs.push_back(p);
+  }
+  for (int pass = 0; pass < 2; ++pass) {
+    auto packed = tiled.solve(tiled_jobs);
+    for (std::size_t i = 0; i < tiled_jobs.size(); ++i)
+      compare(packed[i], solver.solve(std::span(&tiled_jobs[i], 1))[0], true, 0);
+    std::reverse(tiled_jobs.begin(), tiled_jobs.end());
+  }
   auto narrow = cap;
   narrow.batch = 3;
   narrow.bodies = 4;

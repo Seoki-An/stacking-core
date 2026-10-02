@@ -13,8 +13,8 @@ set_tests_properties(stacking-core.cuda-geometry PROPERTIES SKIP_RETURN_CODE 77)
 add_executable(stacking-core-cuda-query-benchmark ../../benchmarks/cuda_queries.cpp)
 target_link_libraries(stacking-core-cuda-query-benchmark PRIVATE stacking-core-cuda)
 
-add_executable(stacking-core-cuda-force-test force_test.cpp)
-target_link_libraries(stacking-core-cuda-force-test PRIVATE stacking-core-posegen-cuda)
+add_executable(stacking-core-cuda-force-test force_test.cpp force_sweep_test.cpp)
+target_link_libraries(stacking-core-cuda-force-test PRIVATE stacking-core-posegen-cuda CUDA::cudart)
 add_test(NAME stacking-core.cuda-force COMMAND stacking-core-cuda-force-test)
 set_tests_properties(stacking-core.cuda-force PROPERTIES SKIP_RETURN_CODE 77)
 

@@ -1,5 +1,9 @@
 #include "../../cuda/bounds.cuh"
 #include "posegen.cuh"
+#include <climits>
+#include <cuda/functional>
+#include <cub/block/block_reduce.cuh>
+#include <cub/block/block_scan.cuh>
 namespace stacking_core::cuda_detail {
 namespace {
 __device__ void overflow(pose_view_t v, int j, cuda_resource_e resource,
@@ -180,124 +184,201 @@ __device__ matrix_t frame(vec_t n) {
   }
   return R;
 }
-__device__ bool add_contact(pose_view_t v, int j, int index) {
-  auto &p = v.jobs[j];
-  auto *fc = v.force.contacts + j * v.force.contact_capacity;
-  auto *meta = v.contacts + j * v.force.contact_capacity;
-  auto const &q = v.queries[j * v.query_capacity + index];
-  auto const &f = v.features[j * v.query_capacity + index];
-  if (p.contacts >= v.force.contact_capacity) {
-    overflow(v, j, cuda_resource_e::contacts, p.contacts + 1,
-             v.force.contact_capacity);
-    return false;
-  }
-  int c = p.contacts++;
-  auto &m = meta[c];
-  m = {};
-  fc[c] = {};
-  m.first = q.first;
-  m.second = q.kind == cuda_query_kind_e::ground ? -1 : int(q.second);
-  m.geometry_first = q.geometry_first;
-  m.geometry_second = m.second < 0 ? -1 : int(q.geometry_second);
-  m.query = index;
-  m.gap = f.gap;
-  ++v.force.bodies[j * v.force.body_capacity + m.first].count;
-  if (m.second >= 0)
-    ++v.force.bodies[j * v.force.body_capacity + m.second].count;
-  return true;
-}
+// A block cooperates on selection while retaining the original query order.
+// Connectivity unions remain ordered; contact and incidence writes do not.
 __device__ void select_graph(pose_view_t v, int j) {
+  using Scan = cub::BlockScan<unsigned, 128>;
+  using Reduce = cub::BlockReduce<int, 128>;
+  __shared__ union {
+    Scan::TempStorage scan;
+    Reduce::TempStorage reduce;
+  } scratch;
+  __shared__ int failed;
   auto &p = v.jobs[j];
   auto &job = v.force.jobs[j];
   auto const &scene = v.scene.jobs[j];
   auto *sb = v.scene_bodies + j * v.scene.body_capacity;
   auto *pb = v.bodies + j * v.scene.body_capacity;
   auto *b = v.force.bodies + j * v.force.body_capacity;
-  auto *e = v.force.contacts + j * v.force.contact_capacity;
+  auto e = v.force.contacts + j * v.force.contact_capacity;
   auto *m = v.contacts + j * v.force.contact_capacity;
   auto *f = v.features + j * v.query_capacity;
   auto *q = v.queries + j * v.query_capacity;
-  p.contacts = 0;
   int ground_cap = v.scene.geometry_capacity,
       candidate_start = ground_cap + v.pair_capacity;
-  for (int c = 0; c < p.scene_pairs; ++c) {
-    int idx = ground_cap + c;
-    if (!good(f[idx], false) && !separated(f[idx], p.config.scene_tol)) {
-      p.failed_query = idx;
-      p.status = 3;
-      return;
-    }
-    if (f[idx].gap < p.config.scene_tol)
-      pb[root(pb, q[idx].first)].component = root(pb, q[idx].second);
+  int first_failure = INT_MAX;
+  for (int c = threadIdx.x; c < p.scene_pairs + p.candidate_pairs;
+       c += blockDim.x) {
+    bool candidate = c >= p.scene_pairs;
+    int idx = candidate ? candidate_start + c - p.scene_pairs : ground_cap + c;
+    float tol = candidate ? p.config.candidate_tol : p.config.scene_tol;
+    if (!good(f[idx], candidate) && !separated(f[idx], tol))
+      first_failure = min(first_failure, idx);
   }
-  for (int c = 0; c < p.candidate_pairs; ++c) {
+  int earliest = Reduce(scratch.reduce).Reduce(first_failure, cuda::minimum<int>{});
+  if (threadIdx.x == 0) {
+    p.contacts = 0;
+    if (earliest != INT_MAX) {
+      p.failed_query = earliest;
+      p.status = 3;
+    } else {
+      for (int c = 0; c < p.scene_pairs; ++c) {
+        int idx = ground_cap + c;
+        if (f[idx].gap < p.config.scene_tol)
+          pb[root(pb, q[idx].first)].component = root(pb, q[idx].second);
+      }
+    }
+  }
+  __syncthreads();
+  if (p.status)
+    return;
+  for (int c = threadIdx.x; c < p.candidate_pairs; c += blockDim.x) {
     int idx = candidate_start + c;
-    if (!good(f[idx], true) && !separated(f[idx], p.config.candidate_tol)) {
-      p.failed_query = idx;
-      p.status = 3;
-      return;
-    }
     if (f[idx].gap < p.config.candidate_tol)
-      pb[root(pb, q[idx].first)].reachable = 1;
+      atomicExch(&pb[root(pb, q[idx].first)].reachable, 1);
   }
-  for (unsigned n = 0; n < scene.body_count; ++n)
-    pb[n].reachable = pb[root(pb, n)].reachable;
-  for (unsigned n = 0; n < scene.body_count; ++n) {
-    if (sb[n].tags & 6 || (n != p.candidate && !pb[n].reachable))
-      continue;
-    for (unsigned g = 0; g < sb[n].geometry_count; ++g) {
-      int idx = sb[n].geometry_offset + g;
-      if (!good(f[idx], n == p.candidate)) {
+  __syncthreads();
+  // Root flags are read-only here: avoid racing a root's identical write
+  // against the other members reading it.
+  for (unsigned n = threadIdx.x; n < scene.body_count; n += blockDim.x) {
+    int r = root(pb, n);
+    if (r != n)
+      pb[n].reachable = pb[r].reachable;
+  }
+  __syncthreads();
+
+  unsigned count = 0;
+  unsigned slots = scene.geometry_count + p.scene_pairs + p.candidate_pairs;
+  for (unsigned base = 0; base < slots; base += blockDim.x) {
+    unsigned slot = base + threadIdx.x;
+    int idx = 0;
+    bool selected = false, bad = false;
+    if (slot < scene.geometry_count) {
+      // Geometry offsets are packed in body order. Find the owning body
+      // without inspecting stale queries for targets or unreachable bodies.
+      unsigned lo = 0, hi = scene.body_count;
+      while (lo + 1 < hi) {
+        unsigned mid = (lo + hi) / 2;
+        if (sb[mid].geometry_offset <= slot)
+          lo = mid;
+        else
+          hi = mid;
+      }
+      unsigned n = lo;
+      idx = slot;
+      if (!(sb[n].tags & 6) && (n == p.candidate || pb[n].reachable)) {
+        bad = !good(f[idx], n == p.candidate);
+        selected =
+            !bad && (n == p.candidate || f[idx].gap < p.config.scene_tol);
+      }
+    } else if (slot < scene.geometry_count + p.scene_pairs) {
+      idx = ground_cap + slot - scene.geometry_count;
+      selected = pb[q[idx].first].reachable && pb[q[idx].second].reachable &&
+                 f[idx].gap < p.config.scene_tol;
+    } else if (slot < slots) {
+      idx = candidate_start + slot - scene.geometry_count - p.scene_pairs;
+      selected = f[idx].gap < p.config.candidate_tol;
+    }
+    if (threadIdx.x == 0)
+      failed = blockDim.x;
+    unsigned offset, total;
+    Scan(scratch.scan).ExclusiveSum(unsigned(selected), offset, total);
+    bool full = selected && count + offset >= v.force.contact_capacity;
+    // The common path needs no failure reduction beyond this block vote.
+    if (__syncthreads_or(bad || full)) {
+      if (bad || full)
+        atomicMin(&failed, int(threadIdx.x));
+      __syncthreads();
+    }
+    if (selected && threadIdx.x < failed) {
+      unsigned c = count + offset;
+      auto const &query = q[idx];
+      auto &contact = m[c];
+      contact = {};
+      e[c] = force_contact_t{};
+      contact.first = query.first;
+      contact.second =
+          query.kind == cuda_query_kind_e::ground ? -1 : int(query.second);
+      contact.geometry_first = query.geometry_first;
+      contact.geometry_second =
+          contact.second < 0 ? -1 : int(query.geometry_second);
+      contact.query = idx;
+      contact.gap = f[idx].gap;
+    }
+    if (threadIdx.x == failed) {
+      p.contacts = count + offset;
+      if (bad) {
         p.failed_query = idx;
         p.status = 3;
-        return;
+      } else {
+        overflow(v, j, cuda_resource_e::contacts, count + offset + 1,
+                 v.force.contact_capacity);
       }
-      if ((n == p.candidate || f[idx].gap < p.config.scene_tol) &&
-          !add_contact(v, j, idx))
-        return;
     }
-  }
-  for (int c = 0; c < p.scene_pairs; ++c) {
-    int idx = ground_cap + c;
-    if (pb[q[idx].first].reachable && pb[q[idx].second].reachable &&
-        f[idx].gap < p.config.scene_tol)
-      if (!add_contact(v, j, idx))
-        return;
-  }
-  for (int c = 0; c < p.candidate_pairs; ++c) {
-    int idx = candidate_start + c;
-    if (f[idx].gap < p.config.candidate_tol && !add_contact(v, j, idx))
+    __syncthreads();
+    if (p.status)
       return;
+    count += total;
   }
-  int count = 0;
-  for (unsigned n = 0; n < scene.body_count; ++n) {
-    b[n].offset = count;
-    count += b[n].count;
-    b[n].count = 0;
+  if (threadIdx.x == 0)
+    p.contacts = count;
+  // One warp per body ranks its incidences in contact order. Only integer
+  // topology is reduced; force reduction order remains exactly unchanged.
+  unsigned lane = threadIdx.x & 31;
+  for (unsigned n = threadIdx.x / 32; n < scene.body_count;
+       n += blockDim.x / 32) {
+    unsigned degree = 0;
+    for (unsigned base = 0; base < count; base += 32) {
+      unsigned c = base + lane;
+      bool first = c < count && m[c].first == n;
+      bool second = c < count && m[c].second == int(n);
+      unsigned mask = __ballot_sync(0xffffffffu, first || second);
+      unsigned rank = degree + __popc(mask & ((1u << lane) - 1));
+      if (first)
+        e[c].first = rank;
+      if (second)
+        e[c].second = rank;
+      degree += __popc(mask);
+    }
+    if (lane == 0)
+      b[n].count = degree;
   }
-  if (count > v.force.incidence_capacity) {
-    overflow(v, j, cuda_resource_e::incidences, count,
-             v.force.incidence_capacity);
+  __syncthreads();
+  unsigned incidences = 0;
+  for (unsigned base = 0; base < scene.body_count; base += blockDim.x) {
+    unsigned n = base + threadIdx.x, offset, total;
+    Scan(scratch.scan)
+        .ExclusiveSum(n < scene.body_count ? b[n].count : 0, offset, total);
+    if (n < scene.body_count)
+      b[n].offset = incidences + offset;
+    incidences += total;
+    __syncthreads();
+  }
+  if (incidences > v.force.incidence_capacity) {
+    if (threadIdx.x == 0)
+      overflow(v, j, cuda_resource_e::incidences, incidences,
+               v.force.incidence_capacity);
     return;
   }
-  bool enabled = p.config.force.k_comp != 0;
-  for (float x : p.config.force.wrench)
-    enabled |= x != 0;
-  for (int c = 0; c < p.contacts; ++c) {
-    auto const &contact = m[c];
-    e[c].first = b[contact.first].offset + b[contact.first].count++;
-    if (contact.second >= 0)
-      e[c].second = b[contact.second].offset + b[contact.second].count++;
+  for (unsigned c = threadIdx.x; c < count; c += blockDim.x) {
+    e[c].first += b[m[c].first].offset;
+    if (m[c].second >= 0)
+      e[c].second += b[m[c].second].offset;
   }
-  job.config = p.config.force;
-  job.beta_contact = p.config.beta_contact;
-  job.beta_consensus = p.config.beta_consensus;
-  job.bodies = scene.body_count;
-  job.contacts = p.contacts;
-  job.status = enabled ? 0 : 1;
-  v.scene.jobs[j].contact_count = p.contacts;
-  v.scene.jobs[j].incidence_count = count;
-  ++p.rebuilds;
+  if (threadIdx.x == 0) {
+    bool enabled = p.config.force.k_comp != 0;
+    for (float x : p.config.force.wrench)
+      enabled |= x != 0;
+    job.config = p.config.force;
+    job.beta_contact = p.config.beta_contact;
+    job.beta_consensus = p.config.beta_consensus;
+    job.bodies = scene.body_count;
+    job.contacts = count;
+    job.status = enabled ? 0 : 1;
+    v.scene.jobs[j].contact_count = count;
+    v.scene.jobs[j].incidence_count = incidences;
+    ++p.rebuilds;
+  }
 }
 __device__ unsigned contact_hash(pose_contact_t const &c) {
   unsigned h = 2166136261u;
@@ -324,8 +405,8 @@ __global__ void graph(pose_view_t v) {
   auto *sb = v.scene_bodies + j * v.scene.body_capacity;
   auto *pb = v.bodies + j * v.scene.body_capacity;
   auto *b = v.force.bodies + j * v.force.body_capacity;
-  auto *e = v.force.contacts + j * v.force.contact_capacity;
-  auto *inc = v.force.incidences + j * v.force.incidence_capacity;
+  auto e = v.force.contacts + j * v.force.contact_capacity;
+  auto inc = v.force.incidences + j * v.force.incidence_capacity;
   auto *m = v.contacts + j * v.force.contact_capacity;
   auto *warm = v.warm + j * v.force.contact_capacity;
   auto table_size = 2 * v.force.contact_capacity;
@@ -360,10 +441,7 @@ __global__ void graph(pose_view_t v) {
       slot = (slot + 1) % table_size;
   }
   __syncthreads();
-  // Selection stays ordered: preserve the first failure, connectivity roots,
-  // contact order, and body incidence order used by floating-point reductions.
-  if (threadIdx.x == 0)
-    select_graph(v, j);
+  select_graph(v, j);
   __syncthreads();
   if (p.status)
     return;
@@ -419,8 +497,8 @@ __global__ void graph(pose_view_t v) {
     for (int side = 0; side < (contact.second < 0 ? 1 : 2); ++side) {
       int n = side ? contact.second : contact.first,
           slot = side ? e[c].second : e[c].first;
-      auto &a = inc[slot];
-      a = {};
+      auto a = inc[slot];
+      a = force_incidence_t{};
       a.body = n;
       a.pair = contact.second >= 0;
       float gap = fmaxf(0.f, contact.gap - p.config.eps_comp);

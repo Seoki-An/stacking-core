@@ -26,7 +26,7 @@ __global__ void contacts(pose_view_t v) {
   int column = m.second < 0 ? 0 : 6;
   float gap_c = fminf(m.gap - p.config.eps_gap, 0.f),
         gap_comp = fmaxf(m.gap - p.config.eps_comp, 0.f);
-  auto rep = load3(edge.representative);
+  auto rep = vec(edge.representative[0], edge.representative[1], edge.representative[2]);
   float sq = dot(rep, rep);
   matrix_t R;
   for (int k = 0; k < 9; ++k)

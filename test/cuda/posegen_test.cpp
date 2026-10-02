@@ -1,4 +1,5 @@
 #include "../../src/posegen/objective.hpp"
+#include <algorithm>
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -363,6 +364,24 @@ void many_contacts() {
   auto initial = gpu.solve(std::span(&p, 1))[0];
   require(initial.job.contact_count == count);
   check_eval(p, initial);
+  // Fail on either side of the graph's 128-thread scan boundary. Required
+  // contact capacity reports the first overflow, incidence capacity the total.
+  for (unsigned limit : {127u, 128u, unsigned(count - 1)}) {
+    auto limited = cap;
+    limited.contacts = limit;
+    CudaPoseGenerator contact_limited(limited);
+    auto full = contact_limited.solve(std::span(&p, 1))[0];
+    require(full.status == cuda_posegen_status_e::capacity_overflow && !full.result);
+    require(full.job.resource == cuda_resource_e::contacts &&
+            full.job.required == limit + 1 && full.job.capacity == limit);
+    limited = cap;
+    limited.incidences = limit;
+    CudaPoseGenerator incidence_limited(limited);
+    full = incidence_limited.solve(std::span(&p, 1))[0];
+    require(full.status == cuda_posegen_status_e::capacity_overflow && !full.result);
+    require(full.job.resource == cuda_resource_e::incidences &&
+            full.job.required == count && full.job.capacity == limit);
+  }
   p.config.trust_region.tol = 1e-8;
   p.config.trust_region.max_iters = 3;
   auto single = gpu.solve(std::span(&p, 1))[0];
@@ -376,6 +395,52 @@ void many_contacts() {
           mixed.result->optimal_pose.position);
   require(single.result->solver.force_solver.iters ==
           mixed.result->solver.force_solver.iters);
+}
+
+void force_graph_limits() {
+  CudaPoseGenerator gpu(cuda_capacity_t::small(129));
+  std::vector<posegen_batch_item_t> jobs;
+  int limits[] = {1, 31, 32, 33, 64, 65, 97};
+  for (int i = 0; i < 129; ++i) {
+    auto p = item();
+    p.request_id = i;
+    p.config.force_solver.max_iters = limits[i % 7];
+    p.config.force_solver.tol_abs = 1e-12;
+    p.config.force_solver.tol_rel = 0;
+    jobs.push_back(p);
+  }
+  auto mixed = gpu.solve(jobs);
+  for (std::size_t i = 0; i < jobs.size(); ++i) {
+    auto single = gpu.solve(std::span(&jobs[i], 1))[0];
+    require(single.result && mixed[i].result);
+    require(single.result->solver.force_solver.iters ==
+            jobs[i].config.force_solver.max_iters);
+    require(single.result->solver.force_solver.iters ==
+            mixed[i].result->solver.force_solver.iters);
+    require(single.objective == mixed[i].objective);
+    require(single.gradient == mixed[i].gradient &&
+            single.hessian == mixed[i].hessian);
+  }
+  // Reuse cached grids with different slot mappings and a partially filled
+  // workspace, then grow again. Completed scenes must not be advanced twice.
+  std::reverse(jobs.begin(), jobs.end());
+  for (int count : {9, 64, 65}) {
+    auto partial = gpu.solve(std::span(jobs.data(), count));
+    for (std::size_t i = 0; i < partial.size(); ++i) {
+      auto const &ref = mixed[jobs[i].request_id];
+      require(partial[i].result.has_value());
+      require(partial[i].request_id == ref.request_id);
+      require(partial[i].objective == ref.objective);
+      require(partial[i].gradient == ref.gradient &&
+              partial[i].hessian == ref.hessian);
+      require(partial[i].result->solver.force_solver.iters ==
+              ref.result->solver.force_solver.iters);
+    }
+  }
+  std::reverse(jobs.begin(), jobs.end());
+  auto again = gpu.solve(jobs);
+  for (std::size_t i = 0; i < jobs.size(); ++i)
+    require(again[i].objective == mixed[i].objective);
 }
 
 void tests() {
@@ -416,6 +481,7 @@ void tests() {
     near(single.objective, mixed[j].objective, 1e-7);
     near((single.gradient - mixed[j].gradient).norm(), 0, 1e-7);
   }
+  force_graph_limits();
   many_contacts();
   finite_difference(gpu);
   capacity_tests(cap);

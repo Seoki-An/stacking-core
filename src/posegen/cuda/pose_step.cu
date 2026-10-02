@@ -1,5 +1,6 @@
 #include "../../cuda/math.cuh"
 #include "posegen.cuh"
+#include <cub/block/block_scan.cuh>
 namespace stacking_core::cuda_detail {
 namespace {
 __device__ cuda_pose_t exp_pose(vec_t omega) {
@@ -236,17 +237,28 @@ void pose_accept(pose_view_t v, cudaStream_t stream) {
 namespace stacking_core::cuda_detail {
 namespace {
 __global__ void progress(pose_view_t v, unsigned *flags) {
-  unsigned j = blockIdx.x * blockDim.x + threadIdx.x;
-  if (j >= v.scene.batch)
-    return;
-  unsigned value = (v.jobs[j].status == 0 ? 1u : 0u) |
-                   (v.force.jobs[j].status == 0 ? 2u : 0u);
-  if (value)
-    atomicOr(flags, value);
+  // Stable scene order avoids scattering adjacent work across scene buffers.
+  // One block scans tiles; the final barrier also protects scan scratch reuse.
+  using Scan = cub::BlockScan<unsigned, 128>;
+  __shared__ Scan::TempStorage scratch;
+  unsigned count = 0, pose_active = 0;
+  for (unsigned base = 0; base < v.scene.batch; base += 128) {
+    unsigned j = base + threadIdx.x;
+    unsigned active = j < v.scene.batch && v.force.jobs[j].status == 0;
+    unsigned offset, total;
+    Scan(scratch).ExclusiveSum(active, offset, total);
+    if (active)
+      v.force.active_jobs[count + offset] = j;
+    count += total;
+    pose_active |= __syncthreads_or(j < v.scene.batch && v.jobs[j].status == 0);
+  }
+  if (threadIdx.x == 0) {
+    flags[0] = pose_active | (count ? 2u : 0u);
+    flags[1] = count;
+  }
 }
 } // namespace
 void pose_progress(pose_view_t v, unsigned *flags, cudaStream_t stream) {
-  cudaMemsetAsync(flags, 0, sizeof(unsigned), stream);
-  progress<<<(v.scene.batch + 127) / 128, 128, 0, stream>>>(v, flags);
+  progress<<<1, 128, 0, stream>>>(v, flags);
 }
 } // namespace stacking_core::cuda_detail

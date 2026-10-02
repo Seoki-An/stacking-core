@@ -1,0 +1,4216 @@
+{
+  "device": "RTX 5060 Ti 16 GB",
+  "change": "Tile force-contact fields across 32 contacts, replacing the AoS buffer without duplicating state. Incidence tiles, fused-tail dispatch, force arithmetic, tolerances and iteration rules are unchanged.",
+  "method": "Fresh dense capacity-2048 baseline and host profiles before edits, then contact tiling. Final six cases each use one warmup plus three timed repeats, fixed 2048-proposal pools and exact recorded output assertions. Processes run sequentially.",
+  "timing": "Initialization, four continuation stages, native packing/transfers, result conversion and action filters; excludes setup, proposal sampling, reporting and physical simulation. VRAM observations are snapshots, not peaks.",
+  "host_profiles": {
+    "baseline": {
+      "mode": "throughput",
+      "backend": "cuda",
+      "batch": 2048,
+      "seed": 0,
+      "seconds_per_search": 20,
+      "core": {
+        "revision": "cca339b793c8791a8e32c78c4fcee9414a94e117",
+        "tracked_diff_sha256": "baaa5178d708aa313fb90ec9fe7060a8bad90053798c2040ea35bc2678bb33d4"
+      },
+      "binary": {
+        "path": "/home/inrol-excavator/workspace/stacking/stacking-core/build-cuda/python/stacking_core/_native.cpython-312-x86_64-linux-gnu.so",
+        "sha256": "dd492590cd72bf1a4e839399f6e6abfa7b2e2b0bafe7bae5d530b8f620ae7b94",
+        "harness_sha256": "0d1c17d6bead7dd788097a4327c85f1ad90cd6147627f958114b4669ce858a05"
+      },
+      "apps": {
+        "revision": "3359cf6d41c8bd6af74ada5a967eb4ca0811053c",
+        "tracked_diff_sha256": "fc5107ca35be15fa7821866e074e6be8baf36dbdd7286933ba77fb9065dff096"
+      },
+      "object_count": 49,
+      "harness_sha256": "785b8ba3d783e036caaf1a383db3c65d192df7415e6741a9553ade1666cb020f",
+      "scene": "benchmarks/scenes/excavator-recorded22.json",
+      "host_profile": null,
+      "cuda_profile": false,
+      "notes": "Unmodified app geometry/tolerances. CUDA timed runs assert zero CPU pose solves; simulation remains CPU.",
+      "apps_sources_sha256": {
+        "apps/excavator/config/action_generation.yml": "1882497d2d8f98510d0df5b8e8418c4441214215c2be647222f90cda3c718258",
+        "apps/excavator/config/environment.yml": "78fda3822f4f2fea563d8d084b83a4be59b0c54daa358af668e93aa13550d14d",
+        "apps/excavator/config/inventory.yml": "a29b2d875b6d5599dc3949194dbf297465010fd7f27382b6182ffa78d30ea29a",
+        "apps/excavator/config/mcts.yml": "b759df58fcf8d10a1e4d9d1ce853158fdf769fa2d1ffcb171712f87c42eb2b4f",
+        "apps/excavator/config/perception.yml": "b4cee7c52ddfffe3580fd7d322fbe1d3f888344bf644c6ec9531fa5f6f66a53a",
+        "apps/excavator/config/planning.yml": "c3060120c41a230591a94a76a47c755b7695e1e3dd6e9ee0f7760c1c3588f46f",
+        "apps/excavator/config/solvers/grasp.yml": "83c2161d243318c35c94e5e7093bbabaa561c93ac18a72ddb0e575e8762f31d8",
+        "apps/excavator/config/solvers/motion.yml": "904119038f79dbe5bf9889089688417c4541664f84efc0658b721365fcb9aae4",
+        "apps/excavator/config/solvers/posegen.yml": "b4aac447f98d70746101742e4f30ea579e7bb4f69346f4577ad2cda485766752",
+        "apps/excavator/config/solvers/simulation.yml": "1364baa0eb0d76f0afb416bce9f2b4d5cb2f0076868ffa6d277a7b4198e7cacf",
+        "apps/excavator/config/visualization.yml": "5784f36864378519ba59324d075211b196a9ad8e6064fae95adfb5b01a4bdc31",
+        "packages/stacking-common/src/stacking_common/actions/__init__.py": "f23a3f046f4a8ad9039f28a3139174455e6badf870e970148c42f468b74171ae",
+        "packages/stacking-common/src/stacking_common/actions/_scored_floor.py": "d95431ead40c971c9fd060d8eff3460eb7f13bbda3b2fccadfd177feb6598f15",
+        "packages/stacking-common/src/stacking_common/actions/_support_maps.py": "af84d4efb2d1802db6c059a0059ba2f8f9482d429d5b5cbfc9bb1f59d4ad3c82",
+        "packages/stacking-common/src/stacking_common/actions/cem.py": "01c4d933714fa1f947b9351926af9f6357a136324218b3e3d18916f85e3adbf6",
+        "packages/stacking-common/src/stacking_common/actions/config.py": "97788226298b36cc5fa8f2732fea5d1a81a0a0c34470006c26423c1445ee4861",
+        "packages/stacking-common/src/stacking_common/actions/contracts.py": "066447dec70a531af9a03003ba46ec638cc3ac97f89d85f7325955ec3e0a40a0",
+        "packages/stacking-common/src/stacking_common/actions/core_solver.py": "0b39942a882bfd81ade5c2696a0b4ad5378f0769266fbcef2261510228d410a2",
+        "packages/stacking-common/src/stacking_common/actions/cuda_solver.py": "65a7fd0d990e4c44491589c08b0ded4caba8375cd1533eea4c8ad664cecb6c6e",
+        "packages/stacking-common/src/stacking_common/actions/filtering.py": "d2d7cc2bfde28f55af64c582e8a4062200fee66ae028b55a0ad6ffa04b94a8bc",
+        "packages/stacking-common/src/stacking_common/actions/floor.py": "cacc6416e156a3f98e8da020d81e26fc1ad2932ef9e38649cdd95877c9e4e336",
+        "packages/stacking-common/src/stacking_common/actions/generator.py": "c2f7f9727921163669e5cd09ce06b84fd1d6e76a5ea37257277280a3cd594a46",
+        "packages/stacking-common/src/stacking_common/actions/initialization.py": "ff2b9c2f2838464ab9307263ba008df3631e4551d9e0d264e099b1f3da4ba376",
+        "packages/stacking-common/src/stacking_common/actions/orientation.py": "51a4d4012b4b96da31ef69787c0af11253e70f93659602c1f7c39e4e5d88c3a6",
+        "packages/stacking-common/src/stacking_common/actions/planar.py": "ccad336807408104cabe11ae622092426df9b94f8312a670d2039d8be5f6cd61",
+        "packages/stacking-common/src/stacking_common/actions/ply_height.py": "411fae7446d718553361e4b9af89146a200b2cfb0e32317899bb1680ae41fa3a",
+        "packages/stacking-common/src/stacking_common/actions/scored.py": "4a6ec3748708f406626b8f19f01e8f4886aac4dd3158fafd96837e41f3de1c5a",
+        "packages/stacking-common/src/stacking_common/actions/types.py": "ba6da274a63bf0cb9fbe4636fd736a8a15ed13c8919d0206c1cde31c1292955e"
+      },
+      "sampling_max_poses_per_object": 76,
+      "proposal_count": 2048,
+      "unique_proposal_count": 2048,
+      "proposal_sha256": "19df16f676c53e06d903912e861f9d611ed7101af26e11c026d9b5e8b5951a86",
+      "workspace_bytes": 12196085768,
+      "process_vram_after_setup_mib": 11768.0,
+      "runs": [
+        {
+          "repeat": 0,
+          "seconds": 12.238714553997852,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 4,
+          "gpu_seconds": 7.434326296905056,
+          "gpu_stage_statuses": {
+            "iteration_limit": 308,
+            "converged": 6243,
+            "geometry_failure": 171,
+            "precision_limit": 1083
+          },
+          "gpu_batches": [
+            {
+              "size": 2048,
+              "seconds": 0.6688048400683329
+            },
+            {
+              "size": 1968,
+              "seconds": 2.196640445967205
+            },
+            {
+              "size": 1912,
+              "seconds": 2.279898399952799
+            },
+            {
+              "size": 1877,
+              "seconds": 2.288982610916719
+            }
+          ],
+          "pose_candidates": 2048,
+          "pose_accepted": 875,
+          "invalid_results": 171,
+          "gpu_failures": {
+            "geometry_failure": 171
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 1877,
+          "proposals_per_second": 167.337835273804,
+          "usable_per_second": 153.36577969186038,
+          "accepted_per_second": 71.49443645731371,
+          "process_vram_mib": 11774.0,
+          "records_sha256": "7de5a31a736d959189b4c9b489d3c10d547c11d21fcfc56960b6b6edeba58a80"
+        },
+        {
+          "repeat": 1,
+          "seconds": 12.356547072995454,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 4,
+          "gpu_seconds": 7.371651411987841,
+          "gpu_stage_statuses": {
+            "iteration_limit": 308,
+            "converged": 6243,
+            "geometry_failure": 171,
+            "precision_limit": 1083
+          },
+          "gpu_batches": [
+            {
+              "size": 2048,
+              "seconds": 0.6733808979624882
+            },
+            {
+              "size": 1968,
+              "seconds": 2.2042527709854767
+            },
+            {
+              "size": 1912,
+              "seconds": 2.2419572210637853
+            },
+            {
+              "size": 1877,
+              "seconds": 2.252060521976091
+            }
+          ],
+          "pose_candidates": 2048,
+          "pose_accepted": 875,
+          "invalid_results": 171,
+          "gpu_failures": {
+            "geometry_failure": 171
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 1877,
+          "proposals_per_second": 165.74209509352252,
+          "usable_per_second": 151.90327758327234,
+          "accepted_per_second": 70.81266269864854,
+          "process_vram_mib": 11774.0,
+          "records_sha256": "7de5a31a736d959189b4c9b489d3c10d547c11d21fcfc56960b6b6edeba58a80"
+        },
+        {
+          "repeat": 2,
+          "seconds": 12.32890037202742,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 4,
+          "gpu_seconds": 7.314151863916777,
+          "gpu_stage_statuses": {
+            "iteration_limit": 308,
+            "converged": 6243,
+            "geometry_failure": 171,
+            "precision_limit": 1083
+          },
+          "gpu_batches": [
+            {
+              "size": 2048,
+              "seconds": 0.6619092299370095
+            },
+            {
+              "size": 1968,
+              "seconds": 2.15922137000598
+            },
+            {
+              "size": 1912,
+              "seconds": 2.239494577050209
+            },
+            {
+              "size": 1877,
+              "seconds": 2.2535266869235784
+            }
+          ],
+          "pose_candidates": 2048,
+          "pose_accepted": 875,
+          "invalid_results": 171,
+          "gpu_failures": {
+            "geometry_failure": 171
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 1877,
+          "proposals_per_second": 166.11376020578692,
+          "usable_per_second": 152.24391011047953,
+          "accepted_per_second": 70.97145516604667,
+          "process_vram_mib": 11774.0,
+          "records_sha256": "7de5a31a736d959189b4c9b489d3c10d547c11d21fcfc56960b6b6edeba58a80"
+        },
+        {
+          "repeat": 3,
+          "seconds": 12.405323512968607,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 4,
+          "gpu_seconds": 7.327629851875827,
+          "gpu_stage_statuses": {
+            "iteration_limit": 308,
+            "converged": 6243,
+            "geometry_failure": 171,
+            "precision_limit": 1083
+          },
+          "gpu_batches": [
+            {
+              "size": 2048,
+              "seconds": 0.6654713329626247
+            },
+            {
+              "size": 1968,
+              "seconds": 2.1650824840180576
+            },
+            {
+              "size": 1912,
+              "seconds": 2.2429228599648923
+            },
+            {
+              "size": 1877,
+              "seconds": 2.254153174930252
+            }
+          ],
+          "pose_candidates": 2048,
+          "pose_accepted": 875,
+          "invalid_results": 171,
+          "gpu_failures": {
+            "geometry_failure": 171
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 1877,
+          "proposals_per_second": 165.09041443852772,
+          "usable_per_second": 151.30600971734205,
+          "accepted_per_second": 70.53423468442956,
+          "process_vram_mib": 11774.0,
+          "records_sha256": "7de5a31a736d959189b4c9b489d3c10d547c11d21fcfc56960b6b6edeba58a80"
+        }
+      ],
+      "median_seconds": 12.356547072995454,
+      "median_proposals_per_second": 165.74209509352252,
+      "median_usable_per_second": 151.90327758327234,
+      "median_accepted_per_second": 70.81266269864854,
+      "deterministic_records": true,
+      "exact_reference_match": true,
+      "raw_report": "/tmp/contact-host-baseline.json",
+      "raw_sha256": "9ad97b887b7fb8cb56a614f0b23a8fa29aa3d35be2a12959dfe836ddcfd0316f"
+    },
+    "phases": {
+      "mode": "throughput",
+      "backend": "cuda",
+      "batch": 2048,
+      "seed": 0,
+      "seconds_per_search": 20,
+      "core": {
+        "revision": "cca339b793c8791a8e32c78c4fcee9414a94e117",
+        "tracked_diff_sha256": "baaa5178d708aa313fb90ec9fe7060a8bad90053798c2040ea35bc2678bb33d4"
+      },
+      "binary": {
+        "path": "/home/inrol-excavator/workspace/stacking/stacking-core/build-cuda/python/stacking_core/_native.cpython-312-x86_64-linux-gnu.so",
+        "sha256": "dd492590cd72bf1a4e839399f6e6abfa7b2e2b0bafe7bae5d530b8f620ae7b94",
+        "harness_sha256": "0d1c17d6bead7dd788097a4327c85f1ad90cd6147627f958114b4669ce858a05"
+      },
+      "apps": {
+        "revision": "3359cf6d41c8bd6af74ada5a967eb4ca0811053c",
+        "tracked_diff_sha256": "fc5107ca35be15fa7821866e074e6be8baf36dbdd7286933ba77fb9065dff096"
+      },
+      "object_count": 49,
+      "harness_sha256": "785b8ba3d783e036caaf1a383db3c65d192df7415e6741a9553ade1666cb020f",
+      "scene": "benchmarks/scenes/excavator-recorded22.json",
+      "host_profile": "phases",
+      "cuda_profile": false,
+      "notes": "Unmodified app geometry/tolerances. CUDA timed runs assert zero CPU pose solves; simulation remains CPU.",
+      "apps_sources_sha256": {
+        "apps/excavator/config/action_generation.yml": "1882497d2d8f98510d0df5b8e8418c4441214215c2be647222f90cda3c718258",
+        "apps/excavator/config/environment.yml": "78fda3822f4f2fea563d8d084b83a4be59b0c54daa358af668e93aa13550d14d",
+        "apps/excavator/config/inventory.yml": "a29b2d875b6d5599dc3949194dbf297465010fd7f27382b6182ffa78d30ea29a",
+        "apps/excavator/config/mcts.yml": "b759df58fcf8d10a1e4d9d1ce853158fdf769fa2d1ffcb171712f87c42eb2b4f",
+        "apps/excavator/config/perception.yml": "b4cee7c52ddfffe3580fd7d322fbe1d3f888344bf644c6ec9531fa5f6f66a53a",
+        "apps/excavator/config/planning.yml": "c3060120c41a230591a94a76a47c755b7695e1e3dd6e9ee0f7760c1c3588f46f",
+        "apps/excavator/config/solvers/grasp.yml": "83c2161d243318c35c94e5e7093bbabaa561c93ac18a72ddb0e575e8762f31d8",
+        "apps/excavator/config/solvers/motion.yml": "904119038f79dbe5bf9889089688417c4541664f84efc0658b721365fcb9aae4",
+        "apps/excavator/config/solvers/posegen.yml": "b4aac447f98d70746101742e4f30ea579e7bb4f69346f4577ad2cda485766752",
+        "apps/excavator/config/solvers/simulation.yml": "1364baa0eb0d76f0afb416bce9f2b4d5cb2f0076868ffa6d277a7b4198e7cacf",
+        "apps/excavator/config/visualization.yml": "5784f36864378519ba59324d075211b196a9ad8e6064fae95adfb5b01a4bdc31",
+        "packages/stacking-common/src/stacking_common/actions/__init__.py": "f23a3f046f4a8ad9039f28a3139174455e6badf870e970148c42f468b74171ae",
+        "packages/stacking-common/src/stacking_common/actions/_scored_floor.py": "d95431ead40c971c9fd060d8eff3460eb7f13bbda3b2fccadfd177feb6598f15",
+        "packages/stacking-common/src/stacking_common/actions/_support_maps.py": "af84d4efb2d1802db6c059a0059ba2f8f9482d429d5b5cbfc9bb1f59d4ad3c82",
+        "packages/stacking-common/src/stacking_common/actions/cem.py": "01c4d933714fa1f947b9351926af9f6357a136324218b3e3d18916f85e3adbf6",
+        "packages/stacking-common/src/stacking_common/actions/config.py": "97788226298b36cc5fa8f2732fea5d1a81a0a0c34470006c26423c1445ee4861",
+        "packages/stacking-common/src/stacking_common/actions/contracts.py": "066447dec70a531af9a03003ba46ec638cc3ac97f89d85f7325955ec3e0a40a0",
+        "packages/stacking-common/src/stacking_common/actions/core_solver.py": "0b39942a882bfd81ade5c2696a0b4ad5378f0769266fbcef2261510228d410a2",
+        "packages/stacking-common/src/stacking_common/actions/cuda_solver.py": "65a7fd0d990e4c44491589c08b0ded4caba8375cd1533eea4c8ad664cecb6c6e",
+        "packages/stacking-common/src/stacking_common/actions/filtering.py": "d2d7cc2bfde28f55af64c582e8a4062200fee66ae028b55a0ad6ffa04b94a8bc",
+        "packages/stacking-common/src/stacking_common/actions/floor.py": "cacc6416e156a3f98e8da020d81e26fc1ad2932ef9e38649cdd95877c9e4e336",
+        "packages/stacking-common/src/stacking_common/actions/generator.py": "c2f7f9727921163669e5cd09ce06b84fd1d6e76a5ea37257277280a3cd594a46",
+        "packages/stacking-common/src/stacking_common/actions/initialization.py": "ff2b9c2f2838464ab9307263ba008df3631e4551d9e0d264e099b1f3da4ba376",
+        "packages/stacking-common/src/stacking_common/actions/orientation.py": "51a4d4012b4b96da31ef69787c0af11253e70f93659602c1f7c39e4e5d88c3a6",
+        "packages/stacking-common/src/stacking_common/actions/planar.py": "ccad336807408104cabe11ae622092426df9b94f8312a670d2039d8be5f6cd61",
+        "packages/stacking-common/src/stacking_common/actions/ply_height.py": "411fae7446d718553361e4b9af89146a200b2cfb0e32317899bb1680ae41fa3a",
+        "packages/stacking-common/src/stacking_common/actions/scored.py": "4a6ec3748708f406626b8f19f01e8f4886aac4dd3158fafd96837e41f3de1c5a",
+        "packages/stacking-common/src/stacking_common/actions/types.py": "ba6da274a63bf0cb9fbe4636fd736a8a15ed13c8919d0206c1cde31c1292955e"
+      },
+      "sampling_max_poses_per_object": 76,
+      "proposal_count": 2048,
+      "unique_proposal_count": 2048,
+      "proposal_sha256": "19df16f676c53e06d903912e861f9d611ed7101af26e11c026d9b5e8b5951a86",
+      "workspace_bytes": 12196085768,
+      "process_vram_after_setup_mib": 11768.0,
+      "runs": [
+        {
+          "repeat": 0,
+          "seconds": 12.16875584202353,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 4,
+          "gpu_seconds": 7.298010943108238,
+          "gpu_stage_statuses": {
+            "iteration_limit": 308,
+            "converged": 6243,
+            "geometry_failure": 171,
+            "precision_limit": 1083
+          },
+          "gpu_batches": [
+            {
+              "size": 2048,
+              "seconds": 0.6580145050538704
+            },
+            {
+              "size": 1968,
+              "seconds": 2.1556179110193625
+            },
+            {
+              "size": 1912,
+              "seconds": 2.2341128030093387
+            },
+            {
+              "size": 1877,
+              "seconds": 2.2502657240256667
+            }
+          ],
+          "pose_candidates": 2048,
+          "pose_accepted": 875,
+          "invalid_results": 171,
+          "gpu_failures": {
+            "geometry_failure": 171
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 1877,
+          "proposals_per_second": 168.2998678408392,
+          "usable_per_second": 154.24748629748788,
+          "accepted_per_second": 71.9054611136398,
+          "process_vram_mib": 11774.0,
+          "host_timing": {
+            "phases": {
+              "initialization": {
+                "calls": 2048,
+                "inclusive_seconds": 0.44855682412162423,
+                "exclusive_seconds": 0.44855682412162423
+              },
+              "scene_construction": {
+                "calls": 7805,
+                "inclusive_seconds": 0.16930268821306527,
+                "exclusive_seconds": 0.16930268821306527
+              },
+              "problem_construction": {
+                "calls": 7805,
+                "inclusive_seconds": 1.0994831944117323,
+                "exclusive_seconds": 0.930180506198667
+              },
+              "scheduled_config": {
+                "calls": 7805,
+                "inclusive_seconds": 0.09667113760951906,
+                "exclusive_seconds": 0.09667113760951906
+              },
+              "native_solve": {
+                "calls": 4,
+                "inclusive_seconds": 7.298982466105372,
+                "exclusive_seconds": 7.298982466105372
+              },
+              "result_diagnostics": {
+                "calls": 2048,
+                "inclusive_seconds": 0.43905392626766115,
+                "exclusive_seconds": 0.43905392626766115
+              },
+              "result_conversion": {
+                "calls": 1877,
+                "inclusive_seconds": 1.0025198804214597,
+                "exclusive_seconds": 1.0025198804214597
+              },
+              "continuation": {
+                "calls": 1,
+                "inclusive_seconds": 10.332090304000303,
+                "exclusive_seconds": 0.3953796991845593
+              },
+              "filter_0_PosegenFeasibilityFilter": {
+                "calls": 1877,
+                "inclusive_seconds": 0.010538180242292583,
+                "exclusive_seconds": 0.010538180242292583
+              },
+              "filter_1_ActiveFloorFilter": {
+                "calls": 1737,
+                "inclusive_seconds": 0.2887079957872629,
+                "exclusive_seconds": 0.2887079957872629
+              },
+              "candidate_output": {
+                "calls": 2048,
+                "inclusive_seconds": 1.3300264045828953,
+                "exclusive_seconds": 0.9961646475130692
+              },
+              "filter_2_TargetXYOverlapFilter": {
+                "calls": 886,
+                "inclusive_seconds": 0.03461558104027063,
+                "exclusive_seconds": 0.03461558104027063
+              }
+            },
+            "unattributed_seconds": 0.05808230931870639
+          },
+          "records_sha256": "7de5a31a736d959189b4c9b489d3c10d547c11d21fcfc56960b6b6edeba58a80"
+        },
+        {
+          "repeat": 1,
+          "seconds": 12.359507809975185,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 4,
+          "gpu_seconds": 7.308866919949651,
+          "gpu_stage_statuses": {
+            "iteration_limit": 308,
+            "converged": 6243,
+            "geometry_failure": 171,
+            "precision_limit": 1083
+          },
+          "gpu_batches": [
+            {
+              "size": 2048,
+              "seconds": 0.6626436279620975
+            },
+            {
+              "size": 1968,
+              "seconds": 2.158353838021867
+            },
+            {
+              "size": 1912,
+              "seconds": 2.2364390359725803
+            },
+            {
+              "size": 1877,
+              "seconds": 2.251430417993106
+            }
+          ],
+          "pose_candidates": 2048,
+          "pose_accepted": 875,
+          "invalid_results": 171,
+          "gpu_failures": {
+            "geometry_failure": 171
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 1877,
+          "proposals_per_second": 165.70239134822893,
+          "usable_per_second": 151.86688894561803,
+          "accepted_per_second": 70.7956994285646,
+          "process_vram_mib": 11774.0,
+          "host_timing": {
+            "phases": {
+              "initialization": {
+                "calls": 2048,
+                "inclusive_seconds": 0.444292001076974,
+                "exclusive_seconds": 0.444292001076974
+              },
+              "scene_construction": {
+                "calls": 7805,
+                "inclusive_seconds": 0.16893744468688965,
+                "exclusive_seconds": 0.16893744468688965
+              },
+              "problem_construction": {
+                "calls": 7805,
+                "inclusive_seconds": 1.101806946680881,
+                "exclusive_seconds": 0.9328695019939914
+              },
+              "scheduled_config": {
+                "calls": 7805,
+                "inclusive_seconds": 0.09495932585559785,
+                "exclusive_seconds": 0.09495932585559785
+              },
+              "native_solve": {
+                "calls": 4,
+                "inclusive_seconds": 7.309775243862532,
+                "exclusive_seconds": 7.309775243862532
+              },
+              "result_diagnostics": {
+                "calls": 2048,
+                "inclusive_seconds": 0.4417948651826009,
+                "exclusive_seconds": 0.4417948651826009
+              },
+              "result_conversion": {
+                "calls": 1877,
+                "inclusive_seconds": 1.0716661823680624,
+                "exclusive_seconds": 1.0716661823680624
+              },
+              "continuation": {
+                "calls": 1,
+                "inclusive_seconds": 10.426578979939222,
+                "exclusive_seconds": 0.40657641598954797
+              },
+              "filter_0_PosegenFeasibilityFilter": {
+                "calls": 1877,
+                "inclusive_seconds": 0.01091094734147191,
+                "exclusive_seconds": 0.01091094734147191
+              },
+              "filter_1_ActiveFloorFilter": {
+                "calls": 1737,
+                "inclusive_seconds": 0.2915707411011681,
+                "exclusive_seconds": 0.2915707411011681
+              },
+              "candidate_output": {
+                "calls": 2048,
+                "inclusive_seconds": 1.3768567339284346,
+                "exclusive_seconds": 1.0387875622836873
+              },
+              "filter_2_TargetXYOverlapFilter": {
+                "calls": 886,
+                "inclusive_seconds": 0.03558748320210725,
+                "exclusive_seconds": 0.03558748320210725
+              }
+            },
+            "unattributed_seconds": 0.11178009503055364
+          },
+          "records_sha256": "7de5a31a736d959189b4c9b489d3c10d547c11d21fcfc56960b6b6edeba58a80"
+        },
+        {
+          "repeat": 2,
+          "seconds": 12.415955269010738,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 4,
+          "gpu_seconds": 7.3124031979823485,
+          "gpu_stage_statuses": {
+            "iteration_limit": 308,
+            "converged": 6243,
+            "geometry_failure": 171,
+            "precision_limit": 1083
+          },
+          "gpu_batches": [
+            {
+              "size": 2048,
+              "seconds": 0.663799833972007
+            },
+            {
+              "size": 1968,
+              "seconds": 2.160739988088608
+            },
+            {
+              "size": 1912,
+              "seconds": 2.235733247944154
+            },
+            {
+              "size": 1877,
+              "seconds": 2.25213012797758
+            }
+          ],
+          "pose_candidates": 2048,
+          "pose_accepted": 875,
+          "invalid_results": 171,
+          "gpu_failures": {
+            "geometry_failure": 171
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 1877,
+          "proposals_per_second": 164.9490478684028,
+          "usable_per_second": 151.1764467036094,
+          "accepted_per_second": 70.47383636955685,
+          "process_vram_mib": 11774.0,
+          "host_timing": {
+            "phases": {
+              "initialization": {
+                "calls": 2048,
+                "inclusive_seconds": 0.44590149354189634,
+                "exclusive_seconds": 0.44590149354189634
+              },
+              "scene_construction": {
+                "calls": 7805,
+                "inclusive_seconds": 0.17091690911911428,
+                "exclusive_seconds": 0.17091690911911428
+              },
+              "problem_construction": {
+                "calls": 7805,
+                "inclusive_seconds": 1.1034730458632112,
+                "exclusive_seconds": 0.9325561367440969
+              },
+              "scheduled_config": {
+                "calls": 7805,
+                "inclusive_seconds": 0.09571989229880273,
+                "exclusive_seconds": 0.09571989229880273
+              },
+              "native_solve": {
+                "calls": 4,
+                "inclusive_seconds": 7.313312686979771,
+                "exclusive_seconds": 7.313312686979771
+              },
+              "result_diagnostics": {
+                "calls": 2048,
+                "inclusive_seconds": 0.4435372782172635,
+                "exclusive_seconds": 0.4435372782172635
+              },
+              "result_conversion": {
+                "calls": 1877,
+                "inclusive_seconds": 1.0904740041587502,
+                "exclusive_seconds": 1.0904740041587502
+              },
+              "continuation": {
+                "calls": 1,
+                "inclusive_seconds": 10.459499869961292,
+                "exclusive_seconds": 0.4129829624434933
+              },
+              "filter_0_PosegenFeasibilityFilter": {
+                "calls": 1877,
+                "inclusive_seconds": 0.010603326838463545,
+                "exclusive_seconds": 0.010603326838463545
+              },
+              "filter_1_ActiveFloorFilter": {
+                "calls": 1737,
+                "inclusive_seconds": 0.29214329656679183,
+                "exclusive_seconds": 0.29214329656679183
+              },
+              "candidate_output": {
+                "calls": 2048,
+                "inclusive_seconds": 1.397396087180823,
+                "exclusive_seconds": 1.0604192788014188
+              },
+              "filter_2_TargetXYOverlapFilter": {
+                "calls": 886,
+                "inclusive_seconds": 0.03423018497414887,
+                "exclusive_seconds": 0.03423018497414887
+              }
+            },
+            "unattributed_seconds": 0.11315781832672656
+          },
+          "records_sha256": "7de5a31a736d959189b4c9b489d3c10d547c11d21fcfc56960b6b6edeba58a80"
+        },
+        {
+          "repeat": 3,
+          "seconds": 12.45370011893101,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 4,
+          "gpu_seconds": 7.31808611296583,
+          "gpu_stage_statuses": {
+            "iteration_limit": 308,
+            "converged": 6243,
+            "geometry_failure": 171,
+            "precision_limit": 1083
+          },
+          "gpu_batches": [
+            {
+              "size": 2048,
+              "seconds": 0.6621227649739012
+            },
+            {
+              "size": 1968,
+              "seconds": 2.1692273250082508
+            },
+            {
+              "size": 1912,
+              "seconds": 2.2365968850208446
+            },
+            {
+              "size": 1877,
+              "seconds": 2.250139137962833
+            }
+          ],
+          "pose_candidates": 2048,
+          "pose_accepted": 875,
+          "invalid_results": 171,
+          "gpu_failures": {
+            "geometry_failure": 171
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 1877,
+          "proposals_per_second": 164.44911796830664,
+          "usable_per_second": 150.71825899732008,
+          "accepted_per_second": 70.26024327259195,
+          "process_vram_mib": 11774.0,
+          "host_timing": {
+            "phases": {
+              "initialization": {
+                "calls": 2048,
+                "inclusive_seconds": 0.4430731572210789,
+                "exclusive_seconds": 0.4430731572210789
+              },
+              "scene_construction": {
+                "calls": 7805,
+                "inclusive_seconds": 0.17097917140927166,
+                "exclusive_seconds": 0.17097917140927166
+              },
+              "problem_construction": {
+                "calls": 7805,
+                "inclusive_seconds": 1.1005935637513176,
+                "exclusive_seconds": 0.9296143923420459
+              },
+              "scheduled_config": {
+                "calls": 7805,
+                "inclusive_seconds": 0.09533700824249536,
+                "exclusive_seconds": 0.09533700824249536
+              },
+              "native_solve": {
+                "calls": 4,
+                "inclusive_seconds": 7.319050722057,
+                "exclusive_seconds": 7.319050722057
+              },
+              "result_diagnostics": {
+                "calls": 2048,
+                "inclusive_seconds": 0.44371059990953654,
+                "exclusive_seconds": 0.44371059990953654
+              },
+              "result_conversion": {
+                "calls": 1877,
+                "inclusive_seconds": 1.100153626059182,
+                "exclusive_seconds": 1.100153626059182
+              },
+              "continuation": {
+                "calls": 1,
+                "inclusive_seconds": 10.472102963947691,
+                "exclusive_seconds": 0.4132574439281598
+              },
+              "filter_0_PosegenFeasibilityFilter": {
+                "calls": 1877,
+                "inclusive_seconds": 0.01079999573994428,
+                "exclusive_seconds": 0.01079999573994428
+              },
+              "filter_1_ActiveFloorFilter": {
+                "calls": 1737,
+                "inclusive_seconds": 0.2946385807590559,
+                "exclusive_seconds": 0.2946385807590559
+              },
+              "candidate_output": {
+                "calls": 2048,
+                "inclusive_seconds": 1.419177690637298,
+                "exclusive_seconds": 0.9604379496304318
+              },
+              "filter_2_TargetXYOverlapFilter": {
+                "calls": 886,
+                "inclusive_seconds": 0.1533011645078659,
+                "exclusive_seconds": 0.1533011645078659
+              }
+            },
+            "unattributed_seconds": 0.11934630712494254
+          },
+          "records_sha256": "7de5a31a736d959189b4c9b489d3c10d547c11d21fcfc56960b6b6edeba58a80"
+        }
+      ],
+      "median_seconds": 12.415955269010738,
+      "median_proposals_per_second": 164.9490478684028,
+      "median_usable_per_second": 151.1764467036094,
+      "median_accepted_per_second": 70.47383636955685,
+      "deterministic_records": true,
+      "exact_reference_match": true,
+      "raw_report": "/tmp/contact-host-phases.json",
+      "raw_sha256": "ea793a0efd41819d10203bc5939425b562980bab39dd7879f8f640c7a4434100"
+    },
+    "calls": {
+      "mode": "throughput",
+      "backend": "cuda",
+      "batch": 2048,
+      "seed": 0,
+      "seconds_per_search": 20,
+      "core": {
+        "revision": "cca339b793c8791a8e32c78c4fcee9414a94e117",
+        "tracked_diff_sha256": "baaa5178d708aa313fb90ec9fe7060a8bad90053798c2040ea35bc2678bb33d4"
+      },
+      "binary": {
+        "path": "/home/inrol-excavator/workspace/stacking/stacking-core/build-cuda/python/stacking_core/_native.cpython-312-x86_64-linux-gnu.so",
+        "sha256": "dd492590cd72bf1a4e839399f6e6abfa7b2e2b0bafe7bae5d530b8f620ae7b94",
+        "harness_sha256": "0d1c17d6bead7dd788097a4327c85f1ad90cd6147627f958114b4669ce858a05"
+      },
+      "apps": {
+        "revision": "3359cf6d41c8bd6af74ada5a967eb4ca0811053c",
+        "tracked_diff_sha256": "fc5107ca35be15fa7821866e074e6be8baf36dbdd7286933ba77fb9065dff096"
+      },
+      "object_count": 49,
+      "harness_sha256": "785b8ba3d783e036caaf1a383db3c65d192df7415e6741a9553ade1666cb020f",
+      "scene": "benchmarks/scenes/excavator-recorded22.json",
+      "host_profile": "calls",
+      "cuda_profile": false,
+      "notes": "Unmodified app geometry/tolerances. CUDA timed runs assert zero CPU pose solves; simulation remains CPU.",
+      "apps_sources_sha256": {
+        "apps/excavator/config/action_generation.yml": "1882497d2d8f98510d0df5b8e8418c4441214215c2be647222f90cda3c718258",
+        "apps/excavator/config/environment.yml": "78fda3822f4f2fea563d8d084b83a4be59b0c54daa358af668e93aa13550d14d",
+        "apps/excavator/config/inventory.yml": "a29b2d875b6d5599dc3949194dbf297465010fd7f27382b6182ffa78d30ea29a",
+        "apps/excavator/config/mcts.yml": "b759df58fcf8d10a1e4d9d1ce853158fdf769fa2d1ffcb171712f87c42eb2b4f",
+        "apps/excavator/config/perception.yml": "b4cee7c52ddfffe3580fd7d322fbe1d3f888344bf644c6ec9531fa5f6f66a53a",
+        "apps/excavator/config/planning.yml": "c3060120c41a230591a94a76a47c755b7695e1e3dd6e9ee0f7760c1c3588f46f",
+        "apps/excavator/config/solvers/grasp.yml": "83c2161d243318c35c94e5e7093bbabaa561c93ac18a72ddb0e575e8762f31d8",
+        "apps/excavator/config/solvers/motion.yml": "904119038f79dbe5bf9889089688417c4541664f84efc0658b721365fcb9aae4",
+        "apps/excavator/config/solvers/posegen.yml": "b4aac447f98d70746101742e4f30ea579e7bb4f69346f4577ad2cda485766752",
+        "apps/excavator/config/solvers/simulation.yml": "1364baa0eb0d76f0afb416bce9f2b4d5cb2f0076868ffa6d277a7b4198e7cacf",
+        "apps/excavator/config/visualization.yml": "5784f36864378519ba59324d075211b196a9ad8e6064fae95adfb5b01a4bdc31",
+        "packages/stacking-common/src/stacking_common/actions/__init__.py": "f23a3f046f4a8ad9039f28a3139174455e6badf870e970148c42f468b74171ae",
+        "packages/stacking-common/src/stacking_common/actions/_scored_floor.py": "d95431ead40c971c9fd060d8eff3460eb7f13bbda3b2fccadfd177feb6598f15",
+        "packages/stacking-common/src/stacking_common/actions/_support_maps.py": "af84d4efb2d1802db6c059a0059ba2f8f9482d429d5b5cbfc9bb1f59d4ad3c82",
+        "packages/stacking-common/src/stacking_common/actions/cem.py": "01c4d933714fa1f947b9351926af9f6357a136324218b3e3d18916f85e3adbf6",
+        "packages/stacking-common/src/stacking_common/actions/config.py": "97788226298b36cc5fa8f2732fea5d1a81a0a0c34470006c26423c1445ee4861",
+        "packages/stacking-common/src/stacking_common/actions/contracts.py": "066447dec70a531af9a03003ba46ec638cc3ac97f89d85f7325955ec3e0a40a0",
+        "packages/stacking-common/src/stacking_common/actions/core_solver.py": "0b39942a882bfd81ade5c2696a0b4ad5378f0769266fbcef2261510228d410a2",
+        "packages/stacking-common/src/stacking_common/actions/cuda_solver.py": "65a7fd0d990e4c44491589c08b0ded4caba8375cd1533eea4c8ad664cecb6c6e",
+        "packages/stacking-common/src/stacking_common/actions/filtering.py": "d2d7cc2bfde28f55af64c582e8a4062200fee66ae028b55a0ad6ffa04b94a8bc",
+        "packages/stacking-common/src/stacking_common/actions/floor.py": "cacc6416e156a3f98e8da020d81e26fc1ad2932ef9e38649cdd95877c9e4e336",
+        "packages/stacking-common/src/stacking_common/actions/generator.py": "c2f7f9727921163669e5cd09ce06b84fd1d6e76a5ea37257277280a3cd594a46",
+        "packages/stacking-common/src/stacking_common/actions/initialization.py": "ff2b9c2f2838464ab9307263ba008df3631e4551d9e0d264e099b1f3da4ba376",
+        "packages/stacking-common/src/stacking_common/actions/orientation.py": "51a4d4012b4b96da31ef69787c0af11253e70f93659602c1f7c39e4e5d88c3a6",
+        "packages/stacking-common/src/stacking_common/actions/planar.py": "ccad336807408104cabe11ae622092426df9b94f8312a670d2039d8be5f6cd61",
+        "packages/stacking-common/src/stacking_common/actions/ply_height.py": "411fae7446d718553361e4b9af89146a200b2cfb0e32317899bb1680ae41fa3a",
+        "packages/stacking-common/src/stacking_common/actions/scored.py": "4a6ec3748708f406626b8f19f01e8f4886aac4dd3158fafd96837e41f3de1c5a",
+        "packages/stacking-common/src/stacking_common/actions/types.py": "ba6da274a63bf0cb9fbe4636fd736a8a15ed13c8919d0206c1cde31c1292955e"
+      },
+      "sampling_max_poses_per_object": 76,
+      "proposal_count": 2048,
+      "unique_proposal_count": 2048,
+      "proposal_sha256": "19df16f676c53e06d903912e861f9d611ed7101af26e11c026d9b5e8b5951a86",
+      "workspace_bytes": 12196085768,
+      "process_vram_after_setup_mib": 11768.0,
+      "runs": [
+        {
+          "repeat": 0,
+          "seconds": 12.11411085492,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 4,
+          "gpu_seconds": 7.299522406072356,
+          "gpu_stage_statuses": {
+            "iteration_limit": 308,
+            "converged": 6243,
+            "geometry_failure": 171,
+            "precision_limit": 1083
+          },
+          "gpu_batches": [
+            {
+              "size": 2048,
+              "seconds": 0.6590460250154138
+            },
+            {
+              "size": 1968,
+              "seconds": 2.1572720820549875
+            },
+            {
+              "size": 1912,
+              "seconds": 2.2351781890029088
+            },
+            {
+              "size": 1877,
+              "seconds": 2.2480261099990457
+            }
+          ],
+          "pose_candidates": 2048,
+          "pose_accepted": 875,
+          "invalid_results": 171,
+          "gpu_failures": {
+            "geometry_failure": 171
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 1877,
+          "proposals_per_second": 169.0590439964671,
+          "usable_per_second": 154.9432742096527,
+          "accepted_per_second": 72.22981616059997,
+          "process_vram_mib": 11774.0,
+          "records_sha256": "7de5a31a736d959189b4c9b489d3c10d547c11d21fcfc56960b6b6edeba58a80"
+        },
+        {
+          "repeat": 1,
+          "seconds": 20.655079229036346,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 4,
+          "gpu_seconds": 7.438193079084158,
+          "gpu_stage_statuses": {
+            "iteration_limit": 308,
+            "converged": 6243,
+            "geometry_failure": 171,
+            "precision_limit": 1083
+          },
+          "gpu_batches": [
+            {
+              "size": 2048,
+              "seconds": 0.6588718730490655
+            },
+            {
+              "size": 1968,
+              "seconds": 2.1554642150877044
+            },
+            {
+              "size": 1912,
+              "seconds": 2.305983241996728
+            },
+            {
+              "size": 1877,
+              "seconds": 2.3178737489506602
+            }
+          ],
+          "pose_candidates": 2048,
+          "pose_accepted": 875,
+          "invalid_results": 171,
+          "gpu_failures": {
+            "geometry_failure": 171
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 1877,
+          "proposals_per_second": 99.15236718729103,
+          "usable_per_second": 90.87353184108656,
+          "accepted_per_second": 42.36246156683577,
+          "process_vram_mib": 11774.0,
+          "call_profile": {
+            "top_cumulative": [
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/generator.py",
+                "line": 176,
+                "function": "_build_jobs",
+                "primitive_calls": 1,
+                "calls": 1,
+                "self_seconds": 0.061564721,
+                "cumulative_seconds": 20.610519833
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/generator.py",
+                "line": 218,
+                "function": "_build_batched_jobs",
+                "primitive_calls": 1,
+                "calls": 1,
+                "self_seconds": 0.002974472,
+                "cumulative_seconds": 20.548953668000003
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/cuda_solver.py",
+                "line": 36,
+                "function": "solve_batch",
+                "primitive_calls": 1,
+                "calls": 1,
+                "self_seconds": 0.016652793000000003,
+                "cumulative_seconds": 15.541739819000002
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/cuda_solver.py",
+                "line": 46,
+                "function": "_solve_chunk",
+                "primitive_calls": 1,
+                "calls": 1,
+                "self_seconds": 0.14855526500000002,
+                "cumulative_seconds": 15.516101154000001
+              },
+              {
+                "file": "/home/inrol-excavator/.pyenv/versions/3.12.3/lib/python3.12/copy.py",
+                "line": 118,
+                "function": "deepcopy",
+                "primitive_calls": 16989,
+                "calls": 4974260,
+                "self_seconds": 3.4059962570000004,
+                "cumulative_seconds": 8.567873855
+              },
+              {
+                "file": "/home/inrol-excavator/.pyenv/versions/3.12.3/lib/python3.12/copy.py",
+                "line": 217,
+                "function": "_deepcopy_dict",
+                "primitive_calls": 16989,
+                "calls": 47312,
+                "self_seconds": 0.231150824,
+                "cumulative_seconds": 8.539470676
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-core/benchmarks/cuda_apps.py",
+                "line": 240,
+                "function": "timed_gpu",
+                "primitive_calls": 4,
+                "calls": 4,
+                "self_seconds": 7.438254633000001,
+                "cumulative_seconds": 7.440779883
+              },
+              {
+                "file": "/home/inrol-excavator/.pyenv/versions/3.12.3/lib/python3.12/copy.py",
+                "line": 191,
+                "function": "_deepcopy_list",
+                "primitive_calls": 582215,
+                "calls": 582215,
+                "self_seconds": 0.7116802600000001,
+                "cumulative_seconds": 6.699496924000001
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/types.py",
+                "line": 128,
+                "function": "_owned",
+                "primitive_calls": 11752,
+                "calls": 11752,
+                "self_seconds": 0.021892429,
+                "cumulative_seconds": 4.884916139
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/types.py",
+                "line": 69,
+                "function": "__post_init__",
+                "primitive_calls": 5204,
+                "calls": 5204,
+                "self_seconds": 0.013256897,
+                "cumulative_seconds": 4.832320447000001
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-core/benchmarks/cuda_apps.py",
+                "line": 252,
+                "function": "record",
+                "primitive_calls": 2048,
+                "calls": 2048,
+                "self_seconds": 0.017540653,
+                "cumulative_seconds": 4.395831541000001
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/generator.py",
+                "line": 269,
+                "function": "_finish_candidate",
+                "primitive_calls": 2048,
+                "calls": 2048,
+                "self_seconds": 0.011256559000000001,
+                "cumulative_seconds": 4.374879728000001
+              },
+              {
+                "file": "/home/inrol-excavator/.pyenv/versions/3.12.3/lib/python3.12/dataclasses.py",
+                "line": 1533,
+                "function": "replace",
+                "primitive_calls": 3156,
+                "calls": 3156,
+                "self_seconds": 0.007717404000000001,
+                "cumulative_seconds": 2.9038288430000003
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/search/types.py",
+                "line": 130,
+                "function": "__post_init__",
+                "primitive_calls": 875,
+                "calls": 875,
+                "self_seconds": 0.001197237,
+                "cumulative_seconds": 2.841809048
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/core_solver.py",
+                "line": 280,
+                "function": "_placement_result",
+                "primitive_calls": 1877,
+                "calls": 1877,
+                "self_seconds": 0.226988779,
+                "cumulative_seconds": 2.717816888
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/core_solver.py",
+                "line": 243,
+                "function": "_problem",
+                "primitive_calls": 7805,
+                "calls": 7805,
+                "self_seconds": 0.37781975300000004,
+                "cumulative_seconds": 2.053727142
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/domain/action.py",
+                "line": 26,
+                "function": "__post_init__",
+                "primitive_calls": 3487,
+                "calls": 3487,
+                "self_seconds": 0.011826558000000001,
+                "cumulative_seconds": 2.009513949
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/domain/action.py",
+                "line": 46,
+                "function": "copy",
+                "primitive_calls": 875,
+                "calls": 875,
+                "self_seconds": 0.012227495000000001,
+                "cumulative_seconds": 1.942785218
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/cuda_solver.py",
+                "line": 110,
+                "function": "_with_diagnostics",
+                "primitive_calls": 2048,
+                "calls": 2048,
+                "self_seconds": 0.004552264,
+                "cumulative_seconds": 1.8475350650000002
+              },
+              {
+                "file": "/home/inrol-excavator/.pyenv/versions/3.12.3/lib/python3.12/copy.py",
+                "line": 231,
+                "function": "_keep_alive",
+                "primitive_calls": 3808294,
+                "calls": 3808294,
+                "self_seconds": 1.092226281,
+                "cumulative_seconds": 1.6315524860000001
+              },
+              {
+                "file": "<string>",
+                "line": 2,
+                "function": "__init__",
+                "primitive_calls": 179515,
+                "calls": 179515,
+                "self_seconds": 0.103498038,
+                "cumulative_seconds": 1.0889469740000002
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/planning/scene.py",
+                "line": 27,
+                "function": "__post_init__",
+                "primitive_calls": 179515,
+                "calls": 179515,
+                "self_seconds": 0.31907806,
+                "cumulative_seconds": 0.985448936
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/search/types.py",
+                "line": 240,
+                "function": "_owned_mapping",
+                "primitive_calls": 875,
+                "calls": 875,
+                "self_seconds": 0.007143855,
+                "cumulative_seconds": 0.897747273
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<method 'get' of 'dict' objects>",
+                "primitive_calls": 9951179,
+                "calls": 9951179,
+                "self_seconds": 0.8456197390000001,
+                "cumulative_seconds": 0.8456197390000001
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<method '__deepcopy__' of 'numpy.ndarray' objects>",
+                "primitive_calls": 3178767,
+                "calls": 3178767,
+                "self_seconds": 0.764841314,
+                "cumulative_seconds": 0.764841314
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/.direnv/python-3.12.3/lib/python3.12/site-packages/numpy/linalg/_linalg.py",
+                "line": 2598,
+                "function": "norm",
+                "primitive_calls": 421526,
+                "calls": 421526,
+                "self_seconds": 0.36648285900000005,
+                "cumulative_seconds": 0.7005120260000001
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/generator.py",
+                "line": 260,
+                "function": "_initialize_candidate",
+                "primitive_calls": 2048,
+                "calls": 2048,
+                "self_seconds": 0.002459784,
+                "cumulative_seconds": 0.6079788110000001
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/ply_height.py",
+                "line": 89,
+                "function": "initialize",
+                "primitive_calls": 2048,
+                "calls": 2048,
+                "self_seconds": 0.10908505,
+                "cumulative_seconds": 0.590406002
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<method 'append' of 'list' objects>",
+                "primitive_calls": 7198756,
+                "calls": 7198756,
+                "self_seconds": 0.5299668940000001,
+                "cumulative_seconds": 0.5299668940000001
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<built-in method builtins.id>",
+                "primitive_calls": 9442217,
+                "calls": 9442217,
+                "self_seconds": 0.49742911700000003,
+                "cumulative_seconds": 0.49742911700000003
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/.direnv/python-3.12.3/lib/python3.12/site-packages/numpy/_core/fromnumeric.py",
+                "line": 2548,
+                "function": "all",
+                "primitive_calls": 301629,
+                "calls": 301629,
+                "self_seconds": 0.105730585,
+                "cumulative_seconds": 0.482144395
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/filtering.py",
+                "line": 26,
+                "function": "evaluate",
+                "primitive_calls": 1737,
+                "calls": 1737,
+                "self_seconds": 0.00514571,
+                "cumulative_seconds": 0.45955500000000005
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<method 'reduce' of 'numpy.ufunc' objects>",
+                "primitive_calls": 391371,
+                "calls": 391371,
+                "self_seconds": 0.40314017100000005,
+                "cumulative_seconds": 0.40314017100000005
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/.direnv/python-3.12.3/lib/python3.12/site-packages/numpy/_core/fromnumeric.py",
+                "line": 86,
+                "function": "_wrapreduction_any_all",
+                "primitive_calls": 318685,
+                "calls": 318685,
+                "self_seconds": 0.179310984,
+                "cumulative_seconds": 0.39839839000000005
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/.direnv/python-3.12.3/lib/python3.12/site-packages/numpy/lib/_function_base_impl.py",
+                "line": 924,
+                "function": "copy",
+                "primitive_calls": 768364,
+                "calls": 768364,
+                "self_seconds": 0.067067819,
+                "cumulative_seconds": 0.376314562
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/floor.py",
+                "line": 38,
+                "function": "active_floor_rejection",
+                "primitive_calls": 1737,
+                "calls": 1737,
+                "self_seconds": 0.0021546770000000002,
+                "cumulative_seconds": 0.350766385
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/floor.py",
+                "line": 99,
+                "function": "_reject_at_layer",
+                "primitive_calls": 1737,
+                "calls": 1737,
+                "self_seconds": 0.015431463000000001,
+                "cumulative_seconds": 0.348611708
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<built-in method numpy.array>",
+                "primitive_calls": 789203,
+                "calls": 789203,
+                "self_seconds": 0.318137516,
+                "cumulative_seconds": 0.318489927
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/planning/scene.py",
+                "line": 62,
+                "function": "build",
+                "primitive_calls": 7805,
+                "calls": 7805,
+                "self_seconds": 0.190025265,
+                "cumulative_seconds": 0.306894011
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<built-in method builtins.getattr>",
+                "primitive_calls": 3298958,
+                "calls": 3298958,
+                "self_seconds": 0.26906338900000004,
+                "cumulative_seconds": 0.26906338900000004
+              }
+            ],
+            "top_self": [
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-core/benchmarks/cuda_apps.py",
+                "line": 240,
+                "function": "timed_gpu",
+                "primitive_calls": 4,
+                "calls": 4,
+                "self_seconds": 7.438254633000001,
+                "cumulative_seconds": 7.440779883
+              },
+              {
+                "file": "/home/inrol-excavator/.pyenv/versions/3.12.3/lib/python3.12/copy.py",
+                "line": 118,
+                "function": "deepcopy",
+                "primitive_calls": 16989,
+                "calls": 4974260,
+                "self_seconds": 3.4059962570000004,
+                "cumulative_seconds": 8.567873855
+              },
+              {
+                "file": "/home/inrol-excavator/.pyenv/versions/3.12.3/lib/python3.12/copy.py",
+                "line": 231,
+                "function": "_keep_alive",
+                "primitive_calls": 3808294,
+                "calls": 3808294,
+                "self_seconds": 1.092226281,
+                "cumulative_seconds": 1.6315524860000001
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<method 'get' of 'dict' objects>",
+                "primitive_calls": 9951179,
+                "calls": 9951179,
+                "self_seconds": 0.8456197390000001,
+                "cumulative_seconds": 0.8456197390000001
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<method '__deepcopy__' of 'numpy.ndarray' objects>",
+                "primitive_calls": 3178767,
+                "calls": 3178767,
+                "self_seconds": 0.764841314,
+                "cumulative_seconds": 0.764841314
+              },
+              {
+                "file": "/home/inrol-excavator/.pyenv/versions/3.12.3/lib/python3.12/copy.py",
+                "line": 191,
+                "function": "_deepcopy_list",
+                "primitive_calls": 582215,
+                "calls": 582215,
+                "self_seconds": 0.7116802600000001,
+                "cumulative_seconds": 6.699496924000001
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<method 'append' of 'list' objects>",
+                "primitive_calls": 7198756,
+                "calls": 7198756,
+                "self_seconds": 0.5299668940000001,
+                "cumulative_seconds": 0.5299668940000001
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<built-in method builtins.id>",
+                "primitive_calls": 9442217,
+                "calls": 9442217,
+                "self_seconds": 0.49742911700000003,
+                "cumulative_seconds": 0.49742911700000003
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<method 'reduce' of 'numpy.ufunc' objects>",
+                "primitive_calls": 391371,
+                "calls": 391371,
+                "self_seconds": 0.40314017100000005,
+                "cumulative_seconds": 0.40314017100000005
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/core_solver.py",
+                "line": 243,
+                "function": "_problem",
+                "primitive_calls": 7805,
+                "calls": 7805,
+                "self_seconds": 0.37781975300000004,
+                "cumulative_seconds": 2.053727142
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/.direnv/python-3.12.3/lib/python3.12/site-packages/numpy/linalg/_linalg.py",
+                "line": 2598,
+                "function": "norm",
+                "primitive_calls": 421526,
+                "calls": 421526,
+                "self_seconds": 0.36648285900000005,
+                "cumulative_seconds": 0.7005120260000001
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/planning/scene.py",
+                "line": 27,
+                "function": "__post_init__",
+                "primitive_calls": 179515,
+                "calls": 179515,
+                "self_seconds": 0.31907806,
+                "cumulative_seconds": 0.985448936
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<built-in method numpy.array>",
+                "primitive_calls": 789203,
+                "calls": 789203,
+                "self_seconds": 0.318137516,
+                "cumulative_seconds": 0.318489927
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<built-in method builtins.getattr>",
+                "primitive_calls": 3298958,
+                "calls": 3298958,
+                "self_seconds": 0.26906338900000004,
+                "cumulative_seconds": 0.26906338900000004
+              },
+              {
+                "file": "/home/inrol-excavator/.pyenv/versions/3.12.3/lib/python3.12/copy.py",
+                "line": 217,
+                "function": "_deepcopy_dict",
+                "primitive_calls": 16989,
+                "calls": 47312,
+                "self_seconds": 0.231150824,
+                "cumulative_seconds": 8.539470676
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/core_solver.py",
+                "line": 280,
+                "function": "_placement_result",
+                "primitive_calls": 1877,
+                "calls": 1877,
+                "self_seconds": 0.226988779,
+                "cumulative_seconds": 2.717816888
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<built-in method builtins.issubclass>",
+                "primitive_calls": 3993016,
+                "calls": 3993016,
+                "self_seconds": 0.22609189500000001,
+                "cumulative_seconds": 0.230789831
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/planning/scene.py",
+                "line": 62,
+                "function": "build",
+                "primitive_calls": 7805,
+                "calls": 7805,
+                "self_seconds": 0.190025265,
+                "cumulative_seconds": 0.306894011
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/.direnv/python-3.12.3/lib/python3.12/site-packages/numpy/_core/fromnumeric.py",
+                "line": 86,
+                "function": "_wrapreduction_any_all",
+                "primitive_calls": 318685,
+                "calls": 318685,
+                "self_seconds": 0.179310984,
+                "cumulative_seconds": 0.39839839000000005
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/cuda_solver.py",
+                "line": 46,
+                "function": "_solve_chunk",
+                "primitive_calls": 1,
+                "calls": 1,
+                "self_seconds": 0.14855526500000002,
+                "cumulative_seconds": 15.516101154000001
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<method 'dot' of 'numpy.ndarray' objects>",
+                "primitive_calls": 378355,
+                "calls": 378355,
+                "self_seconds": 0.133534921,
+                "cumulative_seconds": 0.133534921
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/floor.py",
+                "line": 222,
+                "function": "_volume_columns",
+                "primitive_calls": 5359,
+                "calls": 5359,
+                "self_seconds": 0.13013196400000002,
+                "cumulative_seconds": 0.19621374900000002
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/ply_height.py",
+                "line": 89,
+                "function": "initialize",
+                "primitive_calls": 2048,
+                "calls": 2048,
+                "self_seconds": 0.10908505,
+                "cumulative_seconds": 0.590406002
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/.direnv/python-3.12.3/lib/python3.12/site-packages/numpy/_core/fromnumeric.py",
+                "line": 2548,
+                "function": "all",
+                "primitive_calls": 301629,
+                "calls": 301629,
+                "self_seconds": 0.105730585,
+                "cumulative_seconds": 0.482144395
+              },
+              {
+                "file": "<string>",
+                "line": 2,
+                "function": "__init__",
+                "primitive_calls": 179515,
+                "calls": 179515,
+                "self_seconds": 0.103498038,
+                "cumulative_seconds": 1.0889469740000002
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/.direnv/python-3.12.3/lib/python3.12/site-packages/numpy/lib/_function_base_impl.py",
+                "line": 924,
+                "function": "copy",
+                "primitive_calls": 768364,
+                "calls": 768364,
+                "self_seconds": 0.067067819,
+                "cumulative_seconds": 0.376314562
+              },
+              {
+                "file": "/home/inrol-excavator/.pyenv/versions/3.12.3/lib/python3.12/copy.py",
+                "line": 172,
+                "function": "_deepcopy_atomic",
+                "primitive_calls": 1160418,
+                "calls": 1160418,
+                "self_seconds": 0.06391455700000001,
+                "cumulative_seconds": 0.06391455700000001
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<built-in method numpy.asarray>",
+                "primitive_calls": 689248,
+                "calls": 689248,
+                "self_seconds": 0.06250401,
+                "cumulative_seconds": 0.06250401
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/generator.py",
+                "line": 176,
+                "function": "_build_jobs",
+                "primitive_calls": 1,
+                "calls": 1,
+                "self_seconds": 0.061564721,
+                "cumulative_seconds": 20.610519833
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<method 'ravel' of 'numpy.ndarray' objects>",
+                "primitive_calls": 378356,
+                "calls": 378356,
+                "self_seconds": 0.059690259,
+                "cumulative_seconds": 0.059690259
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/core_solver.py",
+                "line": 317,
+                "function": "_scheduled_config",
+                "primitive_calls": 7805,
+                "calls": 7805,
+                "self_seconds": 0.052610088000000006,
+                "cumulative_seconds": 0.22170356000000002
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<method 'copy' of 'numpy.ndarray' objects>",
+                "primitive_calls": 223368,
+                "calls": 223368,
+                "self_seconds": 0.051544287,
+                "cumulative_seconds": 0.051544287
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<built-in method builtins.setattr>",
+                "primitive_calls": 452690,
+                "calls": 452690,
+                "self_seconds": 0.044803300000000004,
+                "cumulative_seconds": 0.044803300000000004
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/.direnv/python-3.12.3/lib/python3.12/site-packages/numpy/linalg/_linalg.py",
+                "line": 169,
+                "function": "isComplexType",
+                "primitive_calls": 378355,
+                "calls": 378355,
+                "self_seconds": 0.042348877,
+                "cumulative_seconds": 0.061334734
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/core_solver.py",
+                "line": 152,
+                "function": "native_config",
+                "primitive_calls": 7805,
+                "calls": 7805,
+                "self_seconds": 0.041866166,
+                "cumulative_seconds": 0.09818391700000001
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/planning/scene.py",
+                "line": 103,
+                "function": "_native_mobility",
+                "primitive_calls": 179515,
+                "calls": 179515,
+                "self_seconds": 0.041604485000000004,
+                "cumulative_seconds": 0.041604485000000004
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<method 'items' of 'dict' objects>",
+                "primitive_calls": 380233,
+                "calls": 380233,
+                "self_seconds": 0.040215132,
+                "cumulative_seconds": 0.040215132
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/domain/geometry.py",
+                "line": 37,
+                "function": "transform_points",
+                "primitive_calls": 3829,
+                "calls": 3829,
+                "self_seconds": 0.038590033,
+                "cumulative_seconds": 0.089091134
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/domain/_validation.py",
+                "line": 6,
+                "function": "pose_array",
+                "primitive_calls": 17713,
+                "calls": 17713,
+                "self_seconds": 0.037131134,
+                "cumulative_seconds": 0.12311901900000001
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/.direnv/python-3.12.3/lib/python3.12/site-packages/numpy/lib/_function_base_impl.py",
+                "line": 920,
+                "function": "_copy_dispatcher",
+                "primitive_calls": 768364,
+                "calls": 768364,
+                "self_seconds": 0.033836091,
+                "cumulative_seconds": 0.033836091
+              }
+            ]
+          },
+          "profile_path": "/tmp/contact-host-calls.repeat-1.prof",
+          "records_sha256": "7de5a31a736d959189b4c9b489d3c10d547c11d21fcfc56960b6b6edeba58a80"
+        }
+      ],
+      "median_seconds": 20.655079229036346,
+      "median_proposals_per_second": 99.15236718729103,
+      "median_usable_per_second": 90.87353184108656,
+      "median_accepted_per_second": 42.36246156683577,
+      "deterministic_records": true,
+      "exact_reference_match": true,
+      "raw_report": "/tmp/contact-host-calls.json",
+      "raw_sha256": "94cb045fe339f7eb4876f3456e9f9eaf26da3473bb606feba6de83ca8b582d23"
+    }
+  },
+  "runs": {
+    "scene22-512": {
+      "mode": "throughput",
+      "backend": "cuda",
+      "batch": 512,
+      "seed": 0,
+      "seconds_per_search": 20,
+      "core": {
+        "revision": "cca339b793c8791a8e32c78c4fcee9414a94e117",
+        "tracked_diff_sha256": "f3e516ef0762225609fac5f3025c55fbefe29b64b148ce403f820d21c4fd2f4c"
+      },
+      "binary": {
+        "path": "/home/inrol-excavator/workspace/stacking/stacking-core/build-cuda/python/stacking_core/_native.cpython-312-x86_64-linux-gnu.so",
+        "sha256": "8a0a0151df27553c1f81fd5c6668217e6cf230cff0902acbbb81681408daa861",
+        "harness_sha256": "0d1c17d6bead7dd788097a4327c85f1ad90cd6147627f958114b4669ce858a05"
+      },
+      "apps": {
+        "revision": "3359cf6d41c8bd6af74ada5a967eb4ca0811053c",
+        "tracked_diff_sha256": "fc5107ca35be15fa7821866e074e6be8baf36dbdd7286933ba77fb9065dff096"
+      },
+      "object_count": 49,
+      "harness_sha256": "785b8ba3d783e036caaf1a383db3c65d192df7415e6741a9553ade1666cb020f",
+      "scene": "benchmarks/scenes/excavator-recorded22.json",
+      "host_profile": null,
+      "cuda_profile": false,
+      "notes": "Unmodified app geometry/tolerances. CUDA timed runs assert zero CPU pose solves; simulation remains CPU.",
+      "apps_sources_sha256": {
+        "apps/excavator/config/action_generation.yml": "1882497d2d8f98510d0df5b8e8418c4441214215c2be647222f90cda3c718258",
+        "apps/excavator/config/environment.yml": "78fda3822f4f2fea563d8d084b83a4be59b0c54daa358af668e93aa13550d14d",
+        "apps/excavator/config/inventory.yml": "a29b2d875b6d5599dc3949194dbf297465010fd7f27382b6182ffa78d30ea29a",
+        "apps/excavator/config/mcts.yml": "b759df58fcf8d10a1e4d9d1ce853158fdf769fa2d1ffcb171712f87c42eb2b4f",
+        "apps/excavator/config/perception.yml": "b4cee7c52ddfffe3580fd7d322fbe1d3f888344bf644c6ec9531fa5f6f66a53a",
+        "apps/excavator/config/planning.yml": "c3060120c41a230591a94a76a47c755b7695e1e3dd6e9ee0f7760c1c3588f46f",
+        "apps/excavator/config/solvers/grasp.yml": "83c2161d243318c35c94e5e7093bbabaa561c93ac18a72ddb0e575e8762f31d8",
+        "apps/excavator/config/solvers/motion.yml": "904119038f79dbe5bf9889089688417c4541664f84efc0658b721365fcb9aae4",
+        "apps/excavator/config/solvers/posegen.yml": "b4aac447f98d70746101742e4f30ea579e7bb4f69346f4577ad2cda485766752",
+        "apps/excavator/config/solvers/simulation.yml": "1364baa0eb0d76f0afb416bce9f2b4d5cb2f0076868ffa6d277a7b4198e7cacf",
+        "apps/excavator/config/visualization.yml": "5784f36864378519ba59324d075211b196a9ad8e6064fae95adfb5b01a4bdc31",
+        "packages/stacking-common/src/stacking_common/actions/__init__.py": "f23a3f046f4a8ad9039f28a3139174455e6badf870e970148c42f468b74171ae",
+        "packages/stacking-common/src/stacking_common/actions/_scored_floor.py": "d95431ead40c971c9fd060d8eff3460eb7f13bbda3b2fccadfd177feb6598f15",
+        "packages/stacking-common/src/stacking_common/actions/_support_maps.py": "af84d4efb2d1802db6c059a0059ba2f8f9482d429d5b5cbfc9bb1f59d4ad3c82",
+        "packages/stacking-common/src/stacking_common/actions/cem.py": "01c4d933714fa1f947b9351926af9f6357a136324218b3e3d18916f85e3adbf6",
+        "packages/stacking-common/src/stacking_common/actions/config.py": "97788226298b36cc5fa8f2732fea5d1a81a0a0c34470006c26423c1445ee4861",
+        "packages/stacking-common/src/stacking_common/actions/contracts.py": "066447dec70a531af9a03003ba46ec638cc3ac97f89d85f7325955ec3e0a40a0",
+        "packages/stacking-common/src/stacking_common/actions/core_solver.py": "0b39942a882bfd81ade5c2696a0b4ad5378f0769266fbcef2261510228d410a2",
+        "packages/stacking-common/src/stacking_common/actions/cuda_solver.py": "65a7fd0d990e4c44491589c08b0ded4caba8375cd1533eea4c8ad664cecb6c6e",
+        "packages/stacking-common/src/stacking_common/actions/filtering.py": "d2d7cc2bfde28f55af64c582e8a4062200fee66ae028b55a0ad6ffa04b94a8bc",
+        "packages/stacking-common/src/stacking_common/actions/floor.py": "cacc6416e156a3f98e8da020d81e26fc1ad2932ef9e38649cdd95877c9e4e336",
+        "packages/stacking-common/src/stacking_common/actions/generator.py": "c2f7f9727921163669e5cd09ce06b84fd1d6e76a5ea37257277280a3cd594a46",
+        "packages/stacking-common/src/stacking_common/actions/initialization.py": "ff2b9c2f2838464ab9307263ba008df3631e4551d9e0d264e099b1f3da4ba376",
+        "packages/stacking-common/src/stacking_common/actions/orientation.py": "51a4d4012b4b96da31ef69787c0af11253e70f93659602c1f7c39e4e5d88c3a6",
+        "packages/stacking-common/src/stacking_common/actions/planar.py": "ccad336807408104cabe11ae622092426df9b94f8312a670d2039d8be5f6cd61",
+        "packages/stacking-common/src/stacking_common/actions/ply_height.py": "411fae7446d718553361e4b9af89146a200b2cfb0e32317899bb1680ae41fa3a",
+        "packages/stacking-common/src/stacking_common/actions/scored.py": "4a6ec3748708f406626b8f19f01e8f4886aac4dd3158fafd96837e41f3de1c5a",
+        "packages/stacking-common/src/stacking_common/actions/types.py": "ba6da274a63bf0cb9fbe4636fd736a8a15ed13c8919d0206c1cde31c1292955e"
+      },
+      "sampling_max_poses_per_object": 76,
+      "proposal_count": 2048,
+      "unique_proposal_count": 2048,
+      "proposal_sha256": "19df16f676c53e06d903912e861f9d611ed7101af26e11c026d9b5e8b5951a86",
+      "workspace_bytes": 3049021448,
+      "process_vram_after_setup_mib": 3042.0,
+      "runs": [
+        {
+          "repeat": 0,
+          "seconds": 14.23629983200226,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 16,
+          "gpu_seconds": 9.417584003997035,
+          "gpu_stage_statuses": {
+            "iteration_limit": 308,
+            "converged": 6243,
+            "geometry_failure": 171,
+            "precision_limit": 1083
+          },
+          "gpu_batches": [
+            {
+              "size": 512,
+              "seconds": 0.24017292796634138
+            },
+            {
+              "size": 495,
+              "seconds": 0.64912572898902
+            },
+            {
+              "size": 485,
+              "seconds": 0.6775207240134478
+            },
+            {
+              "size": 478,
+              "seconds": 0.7992621179437265
+            },
+            {
+              "size": 512,
+              "seconds": 0.23844637803267688
+            },
+            {
+              "size": 494,
+              "seconds": 0.6352506029652432
+            },
+            {
+              "size": 475,
+              "seconds": 0.6929598900023848
+            },
+            {
+              "size": 467,
+              "seconds": 0.7610520221060142
+            },
+            {
+              "size": 512,
+              "seconds": 0.23730180191341788
+            },
+            {
+              "size": 487,
+              "seconds": 0.6608556059654802
+            },
+            {
+              "size": 472,
+              "seconds": 0.6947922270046547
+            },
+            {
+              "size": 464,
+              "seconds": 0.7509401540737599
+            },
+            {
+              "size": 512,
+              "seconds": 0.24039571301545948
+            },
+            {
+              "size": 492,
+              "seconds": 0.6630972510902211
+            },
+            {
+              "size": 480,
+              "seconds": 0.6967878519790247
+            },
+            {
+              "size": 468,
+              "seconds": 0.7796230069361627
+            }
+          ],
+          "pose_candidates": 2048,
+          "pose_accepted": 875,
+          "invalid_results": 171,
+          "gpu_failures": {
+            "geometry_failure": 171
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 1877,
+          "proposals_per_second": 143.85760514794944,
+          "usable_per_second": 131.84605706186576,
+          "accepted_per_second": 61.46259985569129,
+          "process_vram_mib": 3048.0,
+          "records_sha256": "7de5a31a736d959189b4c9b489d3c10d547c11d21fcfc56960b6b6edeba58a80"
+        },
+        {
+          "repeat": 1,
+          "seconds": 14.406689037918113,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 16,
+          "gpu_seconds": 9.426631141686812,
+          "gpu_stage_statuses": {
+            "iteration_limit": 308,
+            "converged": 6243,
+            "geometry_failure": 171,
+            "precision_limit": 1083
+          },
+          "gpu_batches": [
+            {
+              "size": 512,
+              "seconds": 0.24109467002563179
+            },
+            {
+              "size": 495,
+              "seconds": 0.6473805309506133
+            },
+            {
+              "size": 485,
+              "seconds": 0.6773619679734111
+            },
+            {
+              "size": 478,
+              "seconds": 0.799019829952158
+            },
+            {
+              "size": 512,
+              "seconds": 0.2361204429762438
+            },
+            {
+              "size": 494,
+              "seconds": 0.6397268959553912
+            },
+            {
+              "size": 475,
+              "seconds": 0.6915937059093267
+            },
+            {
+              "size": 467,
+              "seconds": 0.7614281040150672
+            },
+            {
+              "size": 512,
+              "seconds": 0.2368969430681318
+            },
+            {
+              "size": 487,
+              "seconds": 0.6636355150258169
+            },
+            {
+              "size": 472,
+              "seconds": 0.6958390539512038
+            },
+            {
+              "size": 464,
+              "seconds": 0.7520700499881059
+            },
+            {
+              "size": 512,
+              "seconds": 0.2420782829867676
+            },
+            {
+              "size": 492,
+              "seconds": 0.6603725859895349
+            },
+            {
+              "size": 480,
+              "seconds": 0.699831687961705
+            },
+            {
+              "size": 468,
+              "seconds": 0.782180874957703
+            }
+          ],
+          "pose_candidates": 2048,
+          "pose_accepted": 875,
+          "invalid_results": 171,
+          "gpu_failures": {
+            "geometry_failure": 171
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 1877,
+          "proposals_per_second": 142.1561883240282,
+          "usable_per_second": 130.28670189658249,
+          "accepted_per_second": 60.73567616383041,
+          "process_vram_mib": 3048.0,
+          "records_sha256": "7de5a31a736d959189b4c9b489d3c10d547c11d21fcfc56960b6b6edeba58a80"
+        },
+        {
+          "repeat": 2,
+          "seconds": 14.449153773952276,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 16,
+          "gpu_seconds": 9.433584450162016,
+          "gpu_stage_statuses": {
+            "iteration_limit": 308,
+            "converged": 6243,
+            "geometry_failure": 171,
+            "precision_limit": 1083
+          },
+          "gpu_batches": [
+            {
+              "size": 512,
+              "seconds": 0.2422904659761116
+            },
+            {
+              "size": 495,
+              "seconds": 0.6461247130064294
+            },
+            {
+              "size": 485,
+              "seconds": 0.6773087379988283
+            },
+            {
+              "size": 478,
+              "seconds": 0.7988525630207732
+            },
+            {
+              "size": 512,
+              "seconds": 0.23896291002165526
+            },
+            {
+              "size": 494,
+              "seconds": 0.6389473830349743
+            },
+            {
+              "size": 475,
+              "seconds": 0.693655910086818
+            },
+            {
+              "size": 467,
+              "seconds": 0.7640875619836152
+            },
+            {
+              "size": 512,
+              "seconds": 0.23792678699828684
+            },
+            {
+              "size": 487,
+              "seconds": 0.6612121360376477
+            },
+            {
+              "size": 472,
+              "seconds": 0.6954298779601231
+            },
+            {
+              "size": 464,
+              "seconds": 0.7532900139922276
+            },
+            {
+              "size": 512,
+              "seconds": 0.2414933869149536
+            },
+            {
+              "size": 492,
+              "seconds": 0.6635772130684927
+            },
+            {
+              "size": 480,
+              "seconds": 0.6982168579706922
+            },
+            {
+              "size": 468,
+              "seconds": 0.7822079320903867
+            }
+          ],
+          "pose_candidates": 2048,
+          "pose_accepted": 875,
+          "invalid_results": 171,
+          "gpu_failures": {
+            "geometry_failure": 171
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 1877,
+          "proposals_per_second": 141.73840434115684,
+          "usable_per_second": 129.9038012443122,
+          "accepted_per_second": 60.557179589117304,
+          "process_vram_mib": 3048.0,
+          "records_sha256": "7de5a31a736d959189b4c9b489d3c10d547c11d21fcfc56960b6b6edeba58a80"
+        },
+        {
+          "repeat": 3,
+          "seconds": 14.472978202044033,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 16,
+          "gpu_seconds": 9.42246441973839,
+          "gpu_stage_statuses": {
+            "iteration_limit": 308,
+            "converged": 6243,
+            "geometry_failure": 171,
+            "precision_limit": 1083
+          },
+          "gpu_batches": [
+            {
+              "size": 512,
+              "seconds": 0.24116325099021196
+            },
+            {
+              "size": 495,
+              "seconds": 0.646228416939266
+            },
+            {
+              "size": 485,
+              "seconds": 0.6806421279907227
+            },
+            {
+              "size": 478,
+              "seconds": 0.8004253020044416
+            },
+            {
+              "size": 512,
+              "seconds": 0.23815528501290828
+            },
+            {
+              "size": 494,
+              "seconds": 0.636639968957752
+            },
+            {
+              "size": 475,
+              "seconds": 0.69578130193986
+            },
+            {
+              "size": 467,
+              "seconds": 0.7643165659392253
+            },
+            {
+              "size": 512,
+              "seconds": 0.23900789790786803
+            },
+            {
+              "size": 487,
+              "seconds": 0.662023838958703
+            },
+            {
+              "size": 472,
+              "seconds": 0.6964754819637164
+            },
+            {
+              "size": 464,
+              "seconds": 0.7556979489745572
+            },
+            {
+              "size": 512,
+              "seconds": 0.24355938704684377
+            },
+            {
+              "size": 492,
+              "seconds": 0.6627926490036771
+            },
+            {
+              "size": 480,
+              "seconds": 0.6922801410546526
+            },
+            {
+              "size": 468,
+              "seconds": 0.7672748550539836
+            }
+          ],
+          "pose_candidates": 2048,
+          "pose_accepted": 875,
+          "invalid_results": 171,
+          "gpu_failures": {
+            "geometry_failure": 171
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 1877,
+          "proposals_per_second": 141.50508426183902,
+          "usable_per_second": 129.68996248021085,
+          "accepted_per_second": 60.45749449663532,
+          "process_vram_mib": 3048.0,
+          "records_sha256": "7de5a31a736d959189b4c9b489d3c10d547c11d21fcfc56960b6b6edeba58a80"
+        }
+      ],
+      "median_seconds": 14.449153773952276,
+      "median_proposals_per_second": 141.73840434115684,
+      "median_usable_per_second": 129.9038012443122,
+      "median_accepted_per_second": 60.557179589117304,
+      "deterministic_records": true,
+      "exact_reference_match": true,
+      "raw_report": "/tmp/contact-layout-scene22-512.json",
+      "raw_sha256": "ed5c98523c6923787559feb0a49e04dd7d24bbc3ce53feeed6dcc8cdae5e96aa"
+    },
+    "scene22-1024": {
+      "mode": "throughput",
+      "backend": "cuda",
+      "batch": 1024,
+      "seed": 0,
+      "seconds_per_search": 20,
+      "core": {
+        "revision": "cca339b793c8791a8e32c78c4fcee9414a94e117",
+        "tracked_diff_sha256": "f3e516ef0762225609fac5f3025c55fbefe29b64b148ce403f820d21c4fd2f4c"
+      },
+      "binary": {
+        "path": "/home/inrol-excavator/workspace/stacking/stacking-core/build-cuda/python/stacking_core/_native.cpython-312-x86_64-linux-gnu.so",
+        "sha256": "8a0a0151df27553c1f81fd5c6668217e6cf230cff0902acbbb81681408daa861",
+        "harness_sha256": "0d1c17d6bead7dd788097a4327c85f1ad90cd6147627f958114b4669ce858a05"
+      },
+      "apps": {
+        "revision": "3359cf6d41c8bd6af74ada5a967eb4ca0811053c",
+        "tracked_diff_sha256": "fc5107ca35be15fa7821866e074e6be8baf36dbdd7286933ba77fb9065dff096"
+      },
+      "object_count": 49,
+      "harness_sha256": "785b8ba3d783e036caaf1a383db3c65d192df7415e6741a9553ade1666cb020f",
+      "scene": "benchmarks/scenes/excavator-recorded22.json",
+      "host_profile": null,
+      "cuda_profile": false,
+      "notes": "Unmodified app geometry/tolerances. CUDA timed runs assert zero CPU pose solves; simulation remains CPU.",
+      "apps_sources_sha256": {
+        "apps/excavator/config/action_generation.yml": "1882497d2d8f98510d0df5b8e8418c4441214215c2be647222f90cda3c718258",
+        "apps/excavator/config/environment.yml": "78fda3822f4f2fea563d8d084b83a4be59b0c54daa358af668e93aa13550d14d",
+        "apps/excavator/config/inventory.yml": "a29b2d875b6d5599dc3949194dbf297465010fd7f27382b6182ffa78d30ea29a",
+        "apps/excavator/config/mcts.yml": "b759df58fcf8d10a1e4d9d1ce853158fdf769fa2d1ffcb171712f87c42eb2b4f",
+        "apps/excavator/config/perception.yml": "b4cee7c52ddfffe3580fd7d322fbe1d3f888344bf644c6ec9531fa5f6f66a53a",
+        "apps/excavator/config/planning.yml": "c3060120c41a230591a94a76a47c755b7695e1e3dd6e9ee0f7760c1c3588f46f",
+        "apps/excavator/config/solvers/grasp.yml": "83c2161d243318c35c94e5e7093bbabaa561c93ac18a72ddb0e575e8762f31d8",
+        "apps/excavator/config/solvers/motion.yml": "904119038f79dbe5bf9889089688417c4541664f84efc0658b721365fcb9aae4",
+        "apps/excavator/config/solvers/posegen.yml": "b4aac447f98d70746101742e4f30ea579e7bb4f69346f4577ad2cda485766752",
+        "apps/excavator/config/solvers/simulation.yml": "1364baa0eb0d76f0afb416bce9f2b4d5cb2f0076868ffa6d277a7b4198e7cacf",
+        "apps/excavator/config/visualization.yml": "5784f36864378519ba59324d075211b196a9ad8e6064fae95adfb5b01a4bdc31",
+        "packages/stacking-common/src/stacking_common/actions/__init__.py": "f23a3f046f4a8ad9039f28a3139174455e6badf870e970148c42f468b74171ae",
+        "packages/stacking-common/src/stacking_common/actions/_scored_floor.py": "d95431ead40c971c9fd060d8eff3460eb7f13bbda3b2fccadfd177feb6598f15",
+        "packages/stacking-common/src/stacking_common/actions/_support_maps.py": "af84d4efb2d1802db6c059a0059ba2f8f9482d429d5b5cbfc9bb1f59d4ad3c82",
+        "packages/stacking-common/src/stacking_common/actions/cem.py": "01c4d933714fa1f947b9351926af9f6357a136324218b3e3d18916f85e3adbf6",
+        "packages/stacking-common/src/stacking_common/actions/config.py": "97788226298b36cc5fa8f2732fea5d1a81a0a0c34470006c26423c1445ee4861",
+        "packages/stacking-common/src/stacking_common/actions/contracts.py": "066447dec70a531af9a03003ba46ec638cc3ac97f89d85f7325955ec3e0a40a0",
+        "packages/stacking-common/src/stacking_common/actions/core_solver.py": "0b39942a882bfd81ade5c2696a0b4ad5378f0769266fbcef2261510228d410a2",
+        "packages/stacking-common/src/stacking_common/actions/cuda_solver.py": "65a7fd0d990e4c44491589c08b0ded4caba8375cd1533eea4c8ad664cecb6c6e",
+        "packages/stacking-common/src/stacking_common/actions/filtering.py": "d2d7cc2bfde28f55af64c582e8a4062200fee66ae028b55a0ad6ffa04b94a8bc",
+        "packages/stacking-common/src/stacking_common/actions/floor.py": "cacc6416e156a3f98e8da020d81e26fc1ad2932ef9e38649cdd95877c9e4e336",
+        "packages/stacking-common/src/stacking_common/actions/generator.py": "c2f7f9727921163669e5cd09ce06b84fd1d6e76a5ea37257277280a3cd594a46",
+        "packages/stacking-common/src/stacking_common/actions/initialization.py": "ff2b9c2f2838464ab9307263ba008df3631e4551d9e0d264e099b1f3da4ba376",
+        "packages/stacking-common/src/stacking_common/actions/orientation.py": "51a4d4012b4b96da31ef69787c0af11253e70f93659602c1f7c39e4e5d88c3a6",
+        "packages/stacking-common/src/stacking_common/actions/planar.py": "ccad336807408104cabe11ae622092426df9b94f8312a670d2039d8be5f6cd61",
+        "packages/stacking-common/src/stacking_common/actions/ply_height.py": "411fae7446d718553361e4b9af89146a200b2cfb0e32317899bb1680ae41fa3a",
+        "packages/stacking-common/src/stacking_common/actions/scored.py": "4a6ec3748708f406626b8f19f01e8f4886aac4dd3158fafd96837e41f3de1c5a",
+        "packages/stacking-common/src/stacking_common/actions/types.py": "ba6da274a63bf0cb9fbe4636fd736a8a15ed13c8919d0206c1cde31c1292955e"
+      },
+      "sampling_max_poses_per_object": 76,
+      "proposal_count": 2048,
+      "unique_proposal_count": 2048,
+      "proposal_sha256": "19df16f676c53e06d903912e861f9d611ed7101af26e11c026d9b5e8b5951a86",
+      "workspace_bytes": 6098042888,
+      "process_vram_after_setup_mib": 5950.0,
+      "runs": [
+        {
+          "repeat": 0,
+          "seconds": 11.72318773099687,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 8,
+          "gpu_seconds": 6.914967502234504,
+          "gpu_stage_statuses": {
+            "iteration_limit": 308,
+            "converged": 6243,
+            "geometry_failure": 171,
+            "precision_limit": 1083
+          },
+          "gpu_batches": [
+            {
+              "size": 1024,
+              "seconds": 0.377866696100682
+            },
+            {
+              "size": 989,
+              "seconds": 0.9563517050119117
+            },
+            {
+              "size": 960,
+              "seconds": 1.008409011992626
+            },
+            {
+              "size": 945,
+              "seconds": 1.1050948230549693
+            },
+            {
+              "size": 1024,
+              "seconds": 0.38147224206477404
+            },
+            {
+              "size": 979,
+              "seconds": 0.9864139809506014
+            },
+            {
+              "size": 952,
+              "seconds": 1.0143919710535556
+            },
+            {
+              "size": 932,
+              "seconds": 1.0849670720053837
+            }
+          ],
+          "pose_candidates": 2048,
+          "pose_accepted": 875,
+          "invalid_results": 171,
+          "gpu_failures": {
+            "geometry_failure": 171
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 1877,
+          "proposals_per_second": 174.69651147741627,
+          "usable_per_second": 160.11003517729995,
+          "accepted_per_second": 74.63840212047813,
+          "process_vram_mib": 5956.0,
+          "records_sha256": "7de5a31a736d959189b4c9b489d3c10d547c11d21fcfc56960b6b6edeba58a80"
+        },
+        {
+          "repeat": 1,
+          "seconds": 11.876859897980466,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 8,
+          "gpu_seconds": 6.920544196967967,
+          "gpu_stage_statuses": {
+            "iteration_limit": 308,
+            "converged": 6243,
+            "geometry_failure": 171,
+            "precision_limit": 1083
+          },
+          "gpu_batches": [
+            {
+              "size": 1024,
+              "seconds": 0.37913747504353523
+            },
+            {
+              "size": 989,
+              "seconds": 0.9581647319719195
+            },
+            {
+              "size": 960,
+              "seconds": 1.0115285241045058
+            },
+            {
+              "size": 945,
+              "seconds": 1.1022053039632738
+            },
+            {
+              "size": 1024,
+              "seconds": 0.38139069196768105
+            },
+            {
+              "size": 979,
+              "seconds": 0.9891735959099606
+            },
+            {
+              "size": 952,
+              "seconds": 1.01153847691603
+            },
+            {
+              "size": 932,
+              "seconds": 1.0874053970910609
+            }
+          ],
+          "pose_candidates": 2048,
+          "pose_accepted": 875,
+          "invalid_results": 171,
+          "gpu_failures": {
+            "geometry_failure": 171
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 1877,
+          "proposals_per_second": 172.43615042964686,
+          "usable_per_second": 158.03840544748397,
+          "accepted_per_second": 73.672671692354,
+          "process_vram_mib": 5956.0,
+          "records_sha256": "7de5a31a736d959189b4c9b489d3c10d547c11d21fcfc56960b6b6edeba58a80"
+        },
+        {
+          "repeat": 2,
+          "seconds": 11.947634572978131,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 8,
+          "gpu_seconds": 6.922963620047085,
+          "gpu_stage_statuses": {
+            "iteration_limit": 308,
+            "converged": 6243,
+            "geometry_failure": 171,
+            "precision_limit": 1083
+          },
+          "gpu_batches": [
+            {
+              "size": 1024,
+              "seconds": 0.38043928297702223
+            },
+            {
+              "size": 989,
+              "seconds": 0.9560406559612602
+            },
+            {
+              "size": 960,
+              "seconds": 1.0109444500412792
+            },
+            {
+              "size": 945,
+              "seconds": 1.1031869929283857
+            },
+            {
+              "size": 1024,
+              "seconds": 0.38173839810770005
+            },
+            {
+              "size": 979,
+              "seconds": 0.9872755950782448
+            },
+            {
+              "size": 952,
+              "seconds": 1.0132271009497344
+            },
+            {
+              "size": 932,
+              "seconds": 1.0901111440034583
+            }
+          ],
+          "pose_candidates": 2048,
+          "pose_accepted": 875,
+          "invalid_results": 171,
+          "gpu_failures": {
+            "geometry_failure": 171
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 1877,
+          "proposals_per_second": 171.4146835920095,
+          "usable_per_second": 157.1022271006845,
+          "accepted_per_second": 73.23625397607827,
+          "process_vram_mib": 5956.0,
+          "records_sha256": "7de5a31a736d959189b4c9b489d3c10d547c11d21fcfc56960b6b6edeba58a80"
+        },
+        {
+          "repeat": 3,
+          "seconds": 11.970288438955322,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 8,
+          "gpu_seconds": 6.9191470528021455,
+          "gpu_stage_statuses": {
+            "iteration_limit": 308,
+            "converged": 6243,
+            "geometry_failure": 171,
+            "precision_limit": 1083
+          },
+          "gpu_batches": [
+            {
+              "size": 1024,
+              "seconds": 0.3802158059552312
+            },
+            {
+              "size": 989,
+              "seconds": 0.9582926470320672
+            },
+            {
+              "size": 960,
+              "seconds": 1.0073439829284325
+            },
+            {
+              "size": 945,
+              "seconds": 1.1052487919805571
+            },
+            {
+              "size": 1024,
+              "seconds": 0.3833065149374306
+            },
+            {
+              "size": 979,
+              "seconds": 0.9853067799704149
+            },
+            {
+              "size": 952,
+              "seconds": 1.0143158190185204
+            },
+            {
+              "size": 932,
+              "seconds": 1.0851167109794915
+            }
+          ],
+          "pose_candidates": 2048,
+          "pose_accepted": 875,
+          "invalid_results": 171,
+          "gpu_failures": {
+            "geometry_failure": 171
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 1877,
+          "proposals_per_second": 171.0902799413858,
+          "usable_per_second": 156.8049098876861,
+          "accepted_per_second": 73.09765378355107,
+          "process_vram_mib": 5956.0,
+          "records_sha256": "7de5a31a736d959189b4c9b489d3c10d547c11d21fcfc56960b6b6edeba58a80"
+        }
+      ],
+      "median_seconds": 11.947634572978131,
+      "median_proposals_per_second": 171.4146835920095,
+      "median_usable_per_second": 157.1022271006845,
+      "median_accepted_per_second": 73.23625397607827,
+      "deterministic_records": true,
+      "exact_reference_match": true,
+      "raw_report": "/tmp/contact-layout-scene22-1024.json",
+      "raw_sha256": "57037df538f4be4a6ac88fdde1666bd1406659e0b147359ac5ae064304417a51"
+    },
+    "scene22-2048": {
+      "mode": "throughput",
+      "backend": "cuda",
+      "batch": 2048,
+      "seed": 0,
+      "seconds_per_search": 20,
+      "core": {
+        "revision": "cca339b793c8791a8e32c78c4fcee9414a94e117",
+        "tracked_diff_sha256": "9f45967278ee9a3182e6493bbe3336a82cea95e4a06d007513957cd290d25894"
+      },
+      "binary": {
+        "path": "/home/inrol-excavator/workspace/stacking/stacking-core/build-cuda/python/stacking_core/_native.cpython-312-x86_64-linux-gnu.so",
+        "sha256": "8a0a0151df27553c1f81fd5c6668217e6cf230cff0902acbbb81681408daa861",
+        "harness_sha256": "0d1c17d6bead7dd788097a4327c85f1ad90cd6147627f958114b4669ce858a05"
+      },
+      "apps": {
+        "revision": "3359cf6d41c8bd6af74ada5a967eb4ca0811053c",
+        "tracked_diff_sha256": "fc5107ca35be15fa7821866e074e6be8baf36dbdd7286933ba77fb9065dff096"
+      },
+      "object_count": 49,
+      "harness_sha256": "785b8ba3d783e036caaf1a383db3c65d192df7415e6741a9553ade1666cb020f",
+      "scene": "benchmarks/scenes/excavator-recorded22.json",
+      "host_profile": null,
+      "cuda_profile": false,
+      "notes": "Unmodified app geometry/tolerances. CUDA timed runs assert zero CPU pose solves; simulation remains CPU.",
+      "apps_sources_sha256": {
+        "apps/excavator/config/action_generation.yml": "1882497d2d8f98510d0df5b8e8418c4441214215c2be647222f90cda3c718258",
+        "apps/excavator/config/environment.yml": "78fda3822f4f2fea563d8d084b83a4be59b0c54daa358af668e93aa13550d14d",
+        "apps/excavator/config/inventory.yml": "a29b2d875b6d5599dc3949194dbf297465010fd7f27382b6182ffa78d30ea29a",
+        "apps/excavator/config/mcts.yml": "b759df58fcf8d10a1e4d9d1ce853158fdf769fa2d1ffcb171712f87c42eb2b4f",
+        "apps/excavator/config/perception.yml": "b4cee7c52ddfffe3580fd7d322fbe1d3f888344bf644c6ec9531fa5f6f66a53a",
+        "apps/excavator/config/planning.yml": "c3060120c41a230591a94a76a47c755b7695e1e3dd6e9ee0f7760c1c3588f46f",
+        "apps/excavator/config/solvers/grasp.yml": "83c2161d243318c35c94e5e7093bbabaa561c93ac18a72ddb0e575e8762f31d8",
+        "apps/excavator/config/solvers/motion.yml": "904119038f79dbe5bf9889089688417c4541664f84efc0658b721365fcb9aae4",
+        "apps/excavator/config/solvers/posegen.yml": "b4aac447f98d70746101742e4f30ea579e7bb4f69346f4577ad2cda485766752",
+        "apps/excavator/config/solvers/simulation.yml": "1364baa0eb0d76f0afb416bce9f2b4d5cb2f0076868ffa6d277a7b4198e7cacf",
+        "apps/excavator/config/visualization.yml": "5784f36864378519ba59324d075211b196a9ad8e6064fae95adfb5b01a4bdc31",
+        "packages/stacking-common/src/stacking_common/actions/__init__.py": "f23a3f046f4a8ad9039f28a3139174455e6badf870e970148c42f468b74171ae",
+        "packages/stacking-common/src/stacking_common/actions/_scored_floor.py": "d95431ead40c971c9fd060d8eff3460eb7f13bbda3b2fccadfd177feb6598f15",
+        "packages/stacking-common/src/stacking_common/actions/_support_maps.py": "af84d4efb2d1802db6c059a0059ba2f8f9482d429d5b5cbfc9bb1f59d4ad3c82",
+        "packages/stacking-common/src/stacking_common/actions/cem.py": "01c4d933714fa1f947b9351926af9f6357a136324218b3e3d18916f85e3adbf6",
+        "packages/stacking-common/src/stacking_common/actions/config.py": "97788226298b36cc5fa8f2732fea5d1a81a0a0c34470006c26423c1445ee4861",
+        "packages/stacking-common/src/stacking_common/actions/contracts.py": "066447dec70a531af9a03003ba46ec638cc3ac97f89d85f7325955ec3e0a40a0",
+        "packages/stacking-common/src/stacking_common/actions/core_solver.py": "0b39942a882bfd81ade5c2696a0b4ad5378f0769266fbcef2261510228d410a2",
+        "packages/stacking-common/src/stacking_common/actions/cuda_solver.py": "65a7fd0d990e4c44491589c08b0ded4caba8375cd1533eea4c8ad664cecb6c6e",
+        "packages/stacking-common/src/stacking_common/actions/filtering.py": "d2d7cc2bfde28f55af64c582e8a4062200fee66ae028b55a0ad6ffa04b94a8bc",
+        "packages/stacking-common/src/stacking_common/actions/floor.py": "cacc6416e156a3f98e8da020d81e26fc1ad2932ef9e38649cdd95877c9e4e336",
+        "packages/stacking-common/src/stacking_common/actions/generator.py": "c2f7f9727921163669e5cd09ce06b84fd1d6e76a5ea37257277280a3cd594a46",
+        "packages/stacking-common/src/stacking_common/actions/initialization.py": "ff2b9c2f2838464ab9307263ba008df3631e4551d9e0d264e099b1f3da4ba376",
+        "packages/stacking-common/src/stacking_common/actions/orientation.py": "51a4d4012b4b96da31ef69787c0af11253e70f93659602c1f7c39e4e5d88c3a6",
+        "packages/stacking-common/src/stacking_common/actions/planar.py": "ccad336807408104cabe11ae622092426df9b94f8312a670d2039d8be5f6cd61",
+        "packages/stacking-common/src/stacking_common/actions/ply_height.py": "411fae7446d718553361e4b9af89146a200b2cfb0e32317899bb1680ae41fa3a",
+        "packages/stacking-common/src/stacking_common/actions/scored.py": "4a6ec3748708f406626b8f19f01e8f4886aac4dd3158fafd96837e41f3de1c5a",
+        "packages/stacking-common/src/stacking_common/actions/types.py": "ba6da274a63bf0cb9fbe4636fd736a8a15ed13c8919d0206c1cde31c1292955e"
+      },
+      "sampling_max_poses_per_object": 76,
+      "proposal_count": 2048,
+      "unique_proposal_count": 2048,
+      "proposal_sha256": "19df16f676c53e06d903912e861f9d611ed7101af26e11c026d9b5e8b5951a86",
+      "workspace_bytes": 12196085768,
+      "process_vram_after_setup_mib": 11768.0,
+      "runs": [
+        {
+          "repeat": 0,
+          "seconds": 10.784381759935059,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 4,
+          "gpu_seconds": 5.967087127035484,
+          "gpu_stage_statuses": {
+            "iteration_limit": 308,
+            "converged": 6243,
+            "geometry_failure": 171,
+            "precision_limit": 1083
+          },
+          "gpu_batches": [
+            {
+              "size": 2048,
+              "seconds": 0.6621594469761476
+            },
+            {
+              "size": 1968,
+              "seconds": 1.7231193920597434
+            },
+            {
+              "size": 1912,
+              "seconds": 1.7578129329485819
+            },
+            {
+              "size": 1877,
+              "seconds": 1.8239953550510108
+            }
+          ],
+          "pose_candidates": 2048,
+          "pose_accepted": 875,
+          "invalid_results": 171,
+          "gpu_failures": {
+            "geometry_failure": 171
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 1877,
+          "proposals_per_second": 189.9042565062471,
+          "usable_per_second": 174.04799290147744,
+          "accepted_per_second": 81.1358517787921,
+          "process_vram_mib": 11774.0,
+          "records_sha256": "7de5a31a736d959189b4c9b489d3c10d547c11d21fcfc56960b6b6edeba58a80"
+        },
+        {
+          "repeat": 1,
+          "seconds": 11.013362749945372,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 4,
+          "gpu_seconds": 6.017861436819658,
+          "gpu_stage_statuses": {
+            "iteration_limit": 308,
+            "converged": 6243,
+            "geometry_failure": 171,
+            "precision_limit": 1083
+          },
+          "gpu_batches": [
+            {
+              "size": 2048,
+              "seconds": 0.674566627945751
+            },
+            {
+              "size": 1968,
+              "seconds": 1.733887673006393
+            },
+            {
+              "size": 1912,
+              "seconds": 1.7896121148951352
+            },
+            {
+              "size": 1877,
+              "seconds": 1.8197950209723786
+            }
+          ],
+          "pose_candidates": 2048,
+          "pose_accepted": 875,
+          "invalid_results": 171,
+          "gpu_failures": {
+            "geometry_failure": 171
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 1877,
+          "proposals_per_second": 185.95591977665117,
+          "usable_per_second": 170.42932686561244,
+          "accepted_per_second": 79.44894033426259,
+          "process_vram_mib": 11774.0,
+          "records_sha256": "7de5a31a736d959189b4c9b489d3c10d547c11d21fcfc56960b6b6edeba58a80"
+        },
+        {
+          "repeat": 2,
+          "seconds": 11.014823689940386,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 4,
+          "gpu_seconds": 5.97417146502994,
+          "gpu_stage_statuses": {
+            "iteration_limit": 308,
+            "converged": 6243,
+            "geometry_failure": 171,
+            "precision_limit": 1083
+          },
+          "gpu_batches": [
+            {
+              "size": 2048,
+              "seconds": 0.671103707049042
+            },
+            {
+              "size": 1968,
+              "seconds": 1.7122849059524015
+            },
+            {
+              "size": 1912,
+              "seconds": 1.7768683810718358
+            },
+            {
+              "size": 1877,
+              "seconds": 1.8139144709566608
+            }
+          ],
+          "pose_candidates": 2048,
+          "pose_accepted": 875,
+          "invalid_results": 171,
+          "gpu_failures": {
+            "geometry_failure": 171
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 1877,
+          "proposals_per_second": 185.93125570138693,
+          "usable_per_second": 170.4067221442887,
+          "accepted_per_second": 79.43840270444997,
+          "process_vram_mib": 11774.0,
+          "records_sha256": "7de5a31a736d959189b4c9b489d3c10d547c11d21fcfc56960b6b6edeba58a80"
+        },
+        {
+          "repeat": 3,
+          "seconds": 11.095087792025879,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 4,
+          "gpu_seconds": 5.988020102959126,
+          "gpu_stage_statuses": {
+            "iteration_limit": 308,
+            "converged": 6243,
+            "geometry_failure": 171,
+            "precision_limit": 1083
+          },
+          "gpu_batches": [
+            {
+              "size": 2048,
+              "seconds": 0.6796086629619822
+            },
+            {
+              "size": 1968,
+              "seconds": 1.7159038140671328
+            },
+            {
+              "size": 1912,
+              "seconds": 1.7760496609844267
+            },
+            {
+              "size": 1877,
+              "seconds": 1.8164579649455845
+            }
+          ],
+          "pose_candidates": 2048,
+          "pose_accepted": 875,
+          "invalid_results": 171,
+          "gpu_failures": {
+            "geometry_failure": 171
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 1877,
+          "proposals_per_second": 184.58619151007645,
+          "usable_per_second": 169.17396555879563,
+          "accepted_per_second": 78.86372928286957,
+          "process_vram_mib": 11774.0,
+          "records_sha256": "7de5a31a736d959189b4c9b489d3c10d547c11d21fcfc56960b6b6edeba58a80"
+        }
+      ],
+      "median_seconds": 11.014823689940386,
+      "median_proposals_per_second": 185.93125570138693,
+      "median_usable_per_second": 170.4067221442887,
+      "median_accepted_per_second": 79.43840270444997,
+      "deterministic_records": true,
+      "exact_reference_match": true,
+      "raw_report": "/tmp/contact-layout-scene22-2048.json",
+      "raw_sha256": "6109937e456d609952d48aafe3c688bb0c96c58d472906e05d4c0c1ca1b61bae"
+    },
+    "empty-512": {
+      "mode": "throughput",
+      "backend": "cuda",
+      "batch": 512,
+      "seed": 0,
+      "seconds_per_search": 20,
+      "core": {
+        "revision": "cca339b793c8791a8e32c78c4fcee9414a94e117",
+        "tracked_diff_sha256": "f3e516ef0762225609fac5f3025c55fbefe29b64b148ce403f820d21c4fd2f4c"
+      },
+      "binary": {
+        "path": "/home/inrol-excavator/workspace/stacking/stacking-core/build-cuda/python/stacking_core/_native.cpython-312-x86_64-linux-gnu.so",
+        "sha256": "8a0a0151df27553c1f81fd5c6668217e6cf230cff0902acbbb81681408daa861",
+        "harness_sha256": "0d1c17d6bead7dd788097a4327c85f1ad90cd6147627f958114b4669ce858a05"
+      },
+      "apps": {
+        "revision": "3359cf6d41c8bd6af74ada5a967eb4ca0811053c",
+        "tracked_diff_sha256": "fc5107ca35be15fa7821866e074e6be8baf36dbdd7286933ba77fb9065dff096"
+      },
+      "object_count": 49,
+      "harness_sha256": "785b8ba3d783e036caaf1a383db3c65d192df7415e6741a9553ade1666cb020f",
+      "scene": "empty",
+      "host_profile": null,
+      "cuda_profile": false,
+      "notes": "Unmodified app geometry/tolerances. CUDA timed runs assert zero CPU pose solves; simulation remains CPU.",
+      "apps_sources_sha256": {
+        "apps/excavator/config/action_generation.yml": "1882497d2d8f98510d0df5b8e8418c4441214215c2be647222f90cda3c718258",
+        "apps/excavator/config/environment.yml": "78fda3822f4f2fea563d8d084b83a4be59b0c54daa358af668e93aa13550d14d",
+        "apps/excavator/config/inventory.yml": "a29b2d875b6d5599dc3949194dbf297465010fd7f27382b6182ffa78d30ea29a",
+        "apps/excavator/config/mcts.yml": "b759df58fcf8d10a1e4d9d1ce853158fdf769fa2d1ffcb171712f87c42eb2b4f",
+        "apps/excavator/config/perception.yml": "b4cee7c52ddfffe3580fd7d322fbe1d3f888344bf644c6ec9531fa5f6f66a53a",
+        "apps/excavator/config/planning.yml": "c3060120c41a230591a94a76a47c755b7695e1e3dd6e9ee0f7760c1c3588f46f",
+        "apps/excavator/config/solvers/grasp.yml": "83c2161d243318c35c94e5e7093bbabaa561c93ac18a72ddb0e575e8762f31d8",
+        "apps/excavator/config/solvers/motion.yml": "904119038f79dbe5bf9889089688417c4541664f84efc0658b721365fcb9aae4",
+        "apps/excavator/config/solvers/posegen.yml": "b4aac447f98d70746101742e4f30ea579e7bb4f69346f4577ad2cda485766752",
+        "apps/excavator/config/solvers/simulation.yml": "1364baa0eb0d76f0afb416bce9f2b4d5cb2f0076868ffa6d277a7b4198e7cacf",
+        "apps/excavator/config/visualization.yml": "5784f36864378519ba59324d075211b196a9ad8e6064fae95adfb5b01a4bdc31",
+        "packages/stacking-common/src/stacking_common/actions/__init__.py": "f23a3f046f4a8ad9039f28a3139174455e6badf870e970148c42f468b74171ae",
+        "packages/stacking-common/src/stacking_common/actions/_scored_floor.py": "d95431ead40c971c9fd060d8eff3460eb7f13bbda3b2fccadfd177feb6598f15",
+        "packages/stacking-common/src/stacking_common/actions/_support_maps.py": "af84d4efb2d1802db6c059a0059ba2f8f9482d429d5b5cbfc9bb1f59d4ad3c82",
+        "packages/stacking-common/src/stacking_common/actions/cem.py": "01c4d933714fa1f947b9351926af9f6357a136324218b3e3d18916f85e3adbf6",
+        "packages/stacking-common/src/stacking_common/actions/config.py": "97788226298b36cc5fa8f2732fea5d1a81a0a0c34470006c26423c1445ee4861",
+        "packages/stacking-common/src/stacking_common/actions/contracts.py": "066447dec70a531af9a03003ba46ec638cc3ac97f89d85f7325955ec3e0a40a0",
+        "packages/stacking-common/src/stacking_common/actions/core_solver.py": "0b39942a882bfd81ade5c2696a0b4ad5378f0769266fbcef2261510228d410a2",
+        "packages/stacking-common/src/stacking_common/actions/cuda_solver.py": "65a7fd0d990e4c44491589c08b0ded4caba8375cd1533eea4c8ad664cecb6c6e",
+        "packages/stacking-common/src/stacking_common/actions/filtering.py": "d2d7cc2bfde28f55af64c582e8a4062200fee66ae028b55a0ad6ffa04b94a8bc",
+        "packages/stacking-common/src/stacking_common/actions/floor.py": "cacc6416e156a3f98e8da020d81e26fc1ad2932ef9e38649cdd95877c9e4e336",
+        "packages/stacking-common/src/stacking_common/actions/generator.py": "c2f7f9727921163669e5cd09ce06b84fd1d6e76a5ea37257277280a3cd594a46",
+        "packages/stacking-common/src/stacking_common/actions/initialization.py": "ff2b9c2f2838464ab9307263ba008df3631e4551d9e0d264e099b1f3da4ba376",
+        "packages/stacking-common/src/stacking_common/actions/orientation.py": "51a4d4012b4b96da31ef69787c0af11253e70f93659602c1f7c39e4e5d88c3a6",
+        "packages/stacking-common/src/stacking_common/actions/planar.py": "ccad336807408104cabe11ae622092426df9b94f8312a670d2039d8be5f6cd61",
+        "packages/stacking-common/src/stacking_common/actions/ply_height.py": "411fae7446d718553361e4b9af89146a200b2cfb0e32317899bb1680ae41fa3a",
+        "packages/stacking-common/src/stacking_common/actions/scored.py": "4a6ec3748708f406626b8f19f01e8f4886aac4dd3158fafd96837e41f3de1c5a",
+        "packages/stacking-common/src/stacking_common/actions/types.py": "ba6da274a63bf0cb9fbe4636fd736a8a15ed13c8919d0206c1cde31c1292955e"
+      },
+      "sampling_max_poses_per_object": 42,
+      "proposal_count": 2048,
+      "unique_proposal_count": 2048,
+      "proposal_sha256": "df9e296020ba72be9e8f133c6abc9039e4a7b53c2cb3bdee30b48435ac3acb63",
+      "workspace_bytes": 3049021448,
+      "process_vram_after_setup_mib": 3042.0,
+      "runs": [
+        {
+          "repeat": 0,
+          "seconds": 2.709581632982008,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 16,
+          "gpu_seconds": 1.5963314869441092,
+          "gpu_stage_statuses": {
+            "converged": 5748,
+            "geometry_failure": 34,
+            "iteration_limit": 1468,
+            "precision_limit": 848
+          },
+          "gpu_batches": [
+            {
+              "size": 512,
+              "seconds": 0.03547666303347796
+            },
+            {
+              "size": 507,
+              "seconds": 0.09971793496515602
+            },
+            {
+              "size": 507,
+              "seconds": 0.11233797390013933
+            },
+            {
+              "size": 506,
+              "seconds": 0.13070927502121776
+            },
+            {
+              "size": 512,
+              "seconds": 0.03806154790800065
+            },
+            {
+              "size": 505,
+              "seconds": 0.09930458897724748
+            },
+            {
+              "size": 505,
+              "seconds": 0.12882454600185156
+            },
+            {
+              "size": 504,
+              "seconds": 0.14586223207879812
+            },
+            {
+              "size": 512,
+              "seconds": 0.0411166149424389
+            },
+            {
+              "size": 506,
+              "seconds": 0.09693221398629248
+            },
+            {
+              "size": 504,
+              "seconds": 0.10701762302778661
+            },
+            {
+              "size": 504,
+              "seconds": 0.1501664350507781
+            },
+            {
+              "size": 512,
+              "seconds": 0.037444028072059155
+            },
+            {
+              "size": 502,
+              "seconds": 0.10629044799134135
+            },
+            {
+              "size": 500,
+              "seconds": 0.11925685801543295
+            },
+            {
+              "size": 500,
+              "seconds": 0.14781250397209078
+            }
+          ],
+          "pose_candidates": 2048,
+          "pose_accepted": 2014,
+          "invalid_results": 34,
+          "gpu_failures": {
+            "geometry_failure": 34
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 2014,
+          "proposals_per_second": 755.8362424187568,
+          "usable_per_second": 743.2881798004767,
+          "accepted_per_second": 743.2881798004767,
+          "process_vram_mib": 3048.0,
+          "records_sha256": "d3812f27d4c36256ce88b8280ffa82d150efde05ee767004a8262d6b65eaec6e"
+        },
+        {
+          "repeat": 1,
+          "seconds": 2.6944850119762123,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 16,
+          "gpu_seconds": 1.5973985901800916,
+          "gpu_stage_statuses": {
+            "converged": 5748,
+            "geometry_failure": 34,
+            "iteration_limit": 1468,
+            "precision_limit": 848
+          },
+          "gpu_batches": [
+            {
+              "size": 512,
+              "seconds": 0.03436800104100257
+            },
+            {
+              "size": 507,
+              "seconds": 0.1009506800910458
+            },
+            {
+              "size": 507,
+              "seconds": 0.11340139200910926
+            },
+            {
+              "size": 506,
+              "seconds": 0.12988797295838594
+            },
+            {
+              "size": 512,
+              "seconds": 0.0393264030572027
+            },
+            {
+              "size": 505,
+              "seconds": 0.09842110995668918
+            },
+            {
+              "size": 505,
+              "seconds": 0.13016408192925155
+            },
+            {
+              "size": 504,
+              "seconds": 0.14613566698972136
+            },
+            {
+              "size": 512,
+              "seconds": 0.040351637988351285
+            },
+            {
+              "size": 506,
+              "seconds": 0.09787220892030746
+            },
+            {
+              "size": 504,
+              "seconds": 0.10879207705147564
+            },
+            {
+              "size": 504,
+              "seconds": 0.14619528804905713
+            },
+            {
+              "size": 512,
+              "seconds": 0.0374349009944126
+            },
+            {
+              "size": 502,
+              "seconds": 0.10601784696336836
+            },
+            {
+              "size": 500,
+              "seconds": 0.11989080009516329
+            },
+            {
+              "size": 500,
+              "seconds": 0.14818852208554745
+            }
+          ],
+          "pose_candidates": 2048,
+          "pose_accepted": 2014,
+          "invalid_results": 34,
+          "gpu_failures": {
+            "geometry_failure": 34
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 2014,
+          "proposals_per_second": 760.0710306040776,
+          "usable_per_second": 747.4526638850646,
+          "accepted_per_second": 747.4526638850646,
+          "process_vram_mib": 3048.0,
+          "records_sha256": "d3812f27d4c36256ce88b8280ffa82d150efde05ee767004a8262d6b65eaec6e"
+        },
+        {
+          "repeat": 2,
+          "seconds": 2.7195405749371275,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 16,
+          "gpu_seconds": 1.597465300001204,
+          "gpu_stage_statuses": {
+            "converged": 5748,
+            "geometry_failure": 34,
+            "iteration_limit": 1468,
+            "precision_limit": 848
+          },
+          "gpu_batches": [
+            {
+              "size": 512,
+              "seconds": 0.03460368397645652
+            },
+            {
+              "size": 507,
+              "seconds": 0.10006533900741488
+            },
+            {
+              "size": 507,
+              "seconds": 0.11272472201380879
+            },
+            {
+              "size": 506,
+              "seconds": 0.13216822606045753
+            },
+            {
+              "size": 512,
+              "seconds": 0.03827991895377636
+            },
+            {
+              "size": 505,
+              "seconds": 0.0983217740431428
+            },
+            {
+              "size": 505,
+              "seconds": 0.12848291604314
+            },
+            {
+              "size": 504,
+              "seconds": 0.14543343905825168
+            },
+            {
+              "size": 512,
+              "seconds": 0.04150644794572145
+            },
+            {
+              "size": 506,
+              "seconds": 0.09842816402669996
+            },
+            {
+              "size": 504,
+              "seconds": 0.10822093498427421
+            },
+            {
+              "size": 504,
+              "seconds": 0.14802384399808943
+            },
+            {
+              "size": 512,
+              "seconds": 0.03755438595544547
+            },
+            {
+              "size": 502,
+              "seconds": 0.10548884398303926
+            },
+            {
+              "size": 500,
+              "seconds": 0.11982452601660043
+            },
+            {
+              "size": 500,
+              "seconds": 0.14833813393488526
+            }
+          ],
+          "pose_candidates": 2048,
+          "pose_accepted": 2014,
+          "invalid_results": 34,
+          "gpu_failures": {
+            "geometry_failure": 34
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 2014,
+          "proposals_per_second": 753.0683744431161,
+          "usable_per_second": 740.5662627580253,
+          "accepted_per_second": 740.5662627580253,
+          "process_vram_mib": 3048.0,
+          "records_sha256": "d3812f27d4c36256ce88b8280ffa82d150efde05ee767004a8262d6b65eaec6e"
+        },
+        {
+          "repeat": 3,
+          "seconds": 2.7290465160040185,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 16,
+          "gpu_seconds": 1.5966121249366552,
+          "gpu_stage_statuses": {
+            "converged": 5748,
+            "geometry_failure": 34,
+            "iteration_limit": 1468,
+            "precision_limit": 848
+          },
+          "gpu_batches": [
+            {
+              "size": 512,
+              "seconds": 0.03469350410159677
+            },
+            {
+              "size": 507,
+              "seconds": 0.10019202705007046
+            },
+            {
+              "size": 507,
+              "seconds": 0.1128880800679326
+            },
+            {
+              "size": 506,
+              "seconds": 0.1309506909456104
+            },
+            {
+              "size": 512,
+              "seconds": 0.03809031192213297
+            },
+            {
+              "size": 505,
+              "seconds": 0.09914724493864924
+            },
+            {
+              "size": 505,
+              "seconds": 0.12820200994610786
+            },
+            {
+              "size": 504,
+              "seconds": 0.1453328300267458
+            },
+            {
+              "size": 512,
+              "seconds": 0.04099234193563461
+            },
+            {
+              "size": 506,
+              "seconds": 0.0981835750862956
+            },
+            {
+              "size": 504,
+              "seconds": 0.10839017294347286
+            },
+            {
+              "size": 504,
+              "seconds": 0.15013688197359443
+            },
+            {
+              "size": 512,
+              "seconds": 0.03745035990141332
+            },
+            {
+              "size": 502,
+              "seconds": 0.10608231904916465
+            },
+            {
+              "size": 500,
+              "seconds": 0.11853419407270849
+            },
+            {
+              "size": 500,
+              "seconds": 0.14734558097552508
+            }
+          ],
+          "pose_candidates": 2048,
+          "pose_accepted": 2014,
+          "invalid_results": 34,
+          "gpu_failures": {
+            "geometry_failure": 34
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 2014,
+          "proposals_per_second": 750.4452518452362,
+          "usable_per_second": 737.9866880938993,
+          "accepted_per_second": 737.9866880938993,
+          "process_vram_mib": 3048.0,
+          "records_sha256": "d3812f27d4c36256ce88b8280ffa82d150efde05ee767004a8262d6b65eaec6e"
+        }
+      ],
+      "median_seconds": 2.7195405749371275,
+      "median_proposals_per_second": 753.0683744431161,
+      "median_usable_per_second": 740.5662627580253,
+      "median_accepted_per_second": 740.5662627580253,
+      "deterministic_records": true,
+      "exact_reference_match": true,
+      "raw_report": "/tmp/contact-layout-empty-512.json",
+      "raw_sha256": "d7716344ca36eb639b1ecf47d40ab93d6ce7f0385f5fcad917b1c5729c12fd53"
+    },
+    "empty-1024": {
+      "mode": "throughput",
+      "backend": "cuda",
+      "batch": 1024,
+      "seed": 0,
+      "seconds_per_search": 20,
+      "core": {
+        "revision": "cca339b793c8791a8e32c78c4fcee9414a94e117",
+        "tracked_diff_sha256": "f3e516ef0762225609fac5f3025c55fbefe29b64b148ce403f820d21c4fd2f4c"
+      },
+      "binary": {
+        "path": "/home/inrol-excavator/workspace/stacking/stacking-core/build-cuda/python/stacking_core/_native.cpython-312-x86_64-linux-gnu.so",
+        "sha256": "8a0a0151df27553c1f81fd5c6668217e6cf230cff0902acbbb81681408daa861",
+        "harness_sha256": "0d1c17d6bead7dd788097a4327c85f1ad90cd6147627f958114b4669ce858a05"
+      },
+      "apps": {
+        "revision": "3359cf6d41c8bd6af74ada5a967eb4ca0811053c",
+        "tracked_diff_sha256": "fc5107ca35be15fa7821866e074e6be8baf36dbdd7286933ba77fb9065dff096"
+      },
+      "object_count": 49,
+      "harness_sha256": "785b8ba3d783e036caaf1a383db3c65d192df7415e6741a9553ade1666cb020f",
+      "scene": "empty",
+      "host_profile": null,
+      "cuda_profile": false,
+      "notes": "Unmodified app geometry/tolerances. CUDA timed runs assert zero CPU pose solves; simulation remains CPU.",
+      "apps_sources_sha256": {
+        "apps/excavator/config/action_generation.yml": "1882497d2d8f98510d0df5b8e8418c4441214215c2be647222f90cda3c718258",
+        "apps/excavator/config/environment.yml": "78fda3822f4f2fea563d8d084b83a4be59b0c54daa358af668e93aa13550d14d",
+        "apps/excavator/config/inventory.yml": "a29b2d875b6d5599dc3949194dbf297465010fd7f27382b6182ffa78d30ea29a",
+        "apps/excavator/config/mcts.yml": "b759df58fcf8d10a1e4d9d1ce853158fdf769fa2d1ffcb171712f87c42eb2b4f",
+        "apps/excavator/config/perception.yml": "b4cee7c52ddfffe3580fd7d322fbe1d3f888344bf644c6ec9531fa5f6f66a53a",
+        "apps/excavator/config/planning.yml": "c3060120c41a230591a94a76a47c755b7695e1e3dd6e9ee0f7760c1c3588f46f",
+        "apps/excavator/config/solvers/grasp.yml": "83c2161d243318c35c94e5e7093bbabaa561c93ac18a72ddb0e575e8762f31d8",
+        "apps/excavator/config/solvers/motion.yml": "904119038f79dbe5bf9889089688417c4541664f84efc0658b721365fcb9aae4",
+        "apps/excavator/config/solvers/posegen.yml": "b4aac447f98d70746101742e4f30ea579e7bb4f69346f4577ad2cda485766752",
+        "apps/excavator/config/solvers/simulation.yml": "1364baa0eb0d76f0afb416bce9f2b4d5cb2f0076868ffa6d277a7b4198e7cacf",
+        "apps/excavator/config/visualization.yml": "5784f36864378519ba59324d075211b196a9ad8e6064fae95adfb5b01a4bdc31",
+        "packages/stacking-common/src/stacking_common/actions/__init__.py": "f23a3f046f4a8ad9039f28a3139174455e6badf870e970148c42f468b74171ae",
+        "packages/stacking-common/src/stacking_common/actions/_scored_floor.py": "d95431ead40c971c9fd060d8eff3460eb7f13bbda3b2fccadfd177feb6598f15",
+        "packages/stacking-common/src/stacking_common/actions/_support_maps.py": "af84d4efb2d1802db6c059a0059ba2f8f9482d429d5b5cbfc9bb1f59d4ad3c82",
+        "packages/stacking-common/src/stacking_common/actions/cem.py": "01c4d933714fa1f947b9351926af9f6357a136324218b3e3d18916f85e3adbf6",
+        "packages/stacking-common/src/stacking_common/actions/config.py": "97788226298b36cc5fa8f2732fea5d1a81a0a0c34470006c26423c1445ee4861",
+        "packages/stacking-common/src/stacking_common/actions/contracts.py": "066447dec70a531af9a03003ba46ec638cc3ac97f89d85f7325955ec3e0a40a0",
+        "packages/stacking-common/src/stacking_common/actions/core_solver.py": "0b39942a882bfd81ade5c2696a0b4ad5378f0769266fbcef2261510228d410a2",
+        "packages/stacking-common/src/stacking_common/actions/cuda_solver.py": "65a7fd0d990e4c44491589c08b0ded4caba8375cd1533eea4c8ad664cecb6c6e",
+        "packages/stacking-common/src/stacking_common/actions/filtering.py": "d2d7cc2bfde28f55af64c582e8a4062200fee66ae028b55a0ad6ffa04b94a8bc",
+        "packages/stacking-common/src/stacking_common/actions/floor.py": "cacc6416e156a3f98e8da020d81e26fc1ad2932ef9e38649cdd95877c9e4e336",
+        "packages/stacking-common/src/stacking_common/actions/generator.py": "c2f7f9727921163669e5cd09ce06b84fd1d6e76a5ea37257277280a3cd594a46",
+        "packages/stacking-common/src/stacking_common/actions/initialization.py": "ff2b9c2f2838464ab9307263ba008df3631e4551d9e0d264e099b1f3da4ba376",
+        "packages/stacking-common/src/stacking_common/actions/orientation.py": "51a4d4012b4b96da31ef69787c0af11253e70f93659602c1f7c39e4e5d88c3a6",
+        "packages/stacking-common/src/stacking_common/actions/planar.py": "ccad336807408104cabe11ae622092426df9b94f8312a670d2039d8be5f6cd61",
+        "packages/stacking-common/src/stacking_common/actions/ply_height.py": "411fae7446d718553361e4b9af89146a200b2cfb0e32317899bb1680ae41fa3a",
+        "packages/stacking-common/src/stacking_common/actions/scored.py": "4a6ec3748708f406626b8f19f01e8f4886aac4dd3158fafd96837e41f3de1c5a",
+        "packages/stacking-common/src/stacking_common/actions/types.py": "ba6da274a63bf0cb9fbe4636fd736a8a15ed13c8919d0206c1cde31c1292955e"
+      },
+      "sampling_max_poses_per_object": 42,
+      "proposal_count": 2048,
+      "unique_proposal_count": 2048,
+      "proposal_sha256": "df9e296020ba72be9e8f133c6abc9039e4a7b53c2cb3bdee30b48435ac3acb63",
+      "workspace_bytes": 6098042888,
+      "process_vram_after_setup_mib": 5950.0,
+      "runs": [
+        {
+          "repeat": 0,
+          "seconds": 2.2943693989655003,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 8,
+          "gpu_seconds": 1.1813612359110266,
+          "gpu_stage_statuses": {
+            "converged": 5748,
+            "geometry_failure": 34,
+            "iteration_limit": 1468,
+            "precision_limit": 848
+          },
+          "gpu_batches": [
+            {
+              "size": 1024,
+              "seconds": 0.05861834401730448
+            },
+            {
+              "size": 1012,
+              "seconds": 0.14131173095665872
+            },
+            {
+              "size": 1012,
+              "seconds": 0.18127794889733195
+            },
+            {
+              "size": 1010,
+              "seconds": 0.20359629206359386
+            },
+            {
+              "size": 1024,
+              "seconds": 0.060658977017737925
+            },
+            {
+              "size": 1008,
+              "seconds": 0.14616878400556743
+            },
+            {
+              "size": 1004,
+              "seconds": 0.17209546396043152
+            },
+            {
+              "size": 1004,
+              "seconds": 0.2176336949924007
+            }
+          ],
+          "pose_candidates": 2048,
+          "pose_accepted": 2014,
+          "invalid_results": 34,
+          "gpu_failures": {
+            "geometry_failure": 34
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 2014,
+          "proposals_per_second": 892.6199943755418,
+          "usable_per_second": 877.8011077501666,
+          "accepted_per_second": 877.8011077501666,
+          "process_vram_mib": 5956.0,
+          "records_sha256": "d3812f27d4c36256ce88b8280ffa82d150efde05ee767004a8262d6b65eaec6e"
+        },
+        {
+          "repeat": 1,
+          "seconds": 2.2741420050151646,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 8,
+          "gpu_seconds": 1.178728488041088,
+          "gpu_stage_statuses": {
+            "converged": 5748,
+            "geometry_failure": 34,
+            "iteration_limit": 1468,
+            "precision_limit": 848
+          },
+          "gpu_batches": [
+            {
+              "size": 1024,
+              "seconds": 0.05681014899164438
+            },
+            {
+              "size": 1012,
+              "seconds": 0.14082180196419358
+            },
+            {
+              "size": 1012,
+              "seconds": 0.1824421250494197
+            },
+            {
+              "size": 1010,
+              "seconds": 0.2035744119202718
+            },
+            {
+              "size": 1024,
+              "seconds": 0.05981564405374229
+            },
+            {
+              "size": 1008,
+              "seconds": 0.14460508793126792
+            },
+            {
+              "size": 1004,
+              "seconds": 0.17164784506894648
+            },
+            {
+              "size": 1004,
+              "seconds": 0.21901142306160182
+            }
+          ],
+          "pose_candidates": 2048,
+          "pose_accepted": 2014,
+          "invalid_results": 34,
+          "gpu_failures": {
+            "geometry_failure": 34
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 2014,
+          "proposals_per_second": 900.5594177863767,
+          "usable_per_second": 885.6087243270325,
+          "accepted_per_second": 885.6087243270325,
+          "process_vram_mib": 5956.0,
+          "records_sha256": "d3812f27d4c36256ce88b8280ffa82d150efde05ee767004a8262d6b65eaec6e"
+        },
+        {
+          "repeat": 2,
+          "seconds": 2.300573257030919,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 8,
+          "gpu_seconds": 1.1769797940505669,
+          "gpu_stage_statuses": {
+            "converged": 5748,
+            "geometry_failure": 34,
+            "iteration_limit": 1468,
+            "precision_limit": 848
+          },
+          "gpu_batches": [
+            {
+              "size": 1024,
+              "seconds": 0.05766450392547995
+            },
+            {
+              "size": 1012,
+              "seconds": 0.14097974100150168
+            },
+            {
+              "size": 1012,
+              "seconds": 0.18107273511122912
+            },
+            {
+              "size": 1010,
+              "seconds": 0.20214893692173064
+            },
+            {
+              "size": 1024,
+              "seconds": 0.059150004060938954
+            },
+            {
+              "size": 1008,
+              "seconds": 0.14515498094260693
+            },
+            {
+              "size": 1004,
+              "seconds": 0.17250508605502546
+            },
+            {
+              "size": 1004,
+              "seconds": 0.21830380603205413
+            }
+          ],
+          "pose_candidates": 2048,
+          "pose_accepted": 2014,
+          "invalid_results": 34,
+          "gpu_failures": {
+            "geometry_failure": 34
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 2014,
+          "proposals_per_second": 890.2129039972907,
+          "usable_per_second": 875.4339788332732,
+          "accepted_per_second": 875.4339788332732,
+          "process_vram_mib": 5956.0,
+          "records_sha256": "d3812f27d4c36256ce88b8280ffa82d150efde05ee767004a8262d6b65eaec6e"
+        },
+        {
+          "repeat": 3,
+          "seconds": 2.3077060870127752,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 8,
+          "gpu_seconds": 1.1784235921222717,
+          "gpu_stage_statuses": {
+            "converged": 5748,
+            "geometry_failure": 34,
+            "iteration_limit": 1468,
+            "precision_limit": 848
+          },
+          "gpu_batches": [
+            {
+              "size": 1024,
+              "seconds": 0.05670259799808264
+            },
+            {
+              "size": 1012,
+              "seconds": 0.1407887829700485
+            },
+            {
+              "size": 1012,
+              "seconds": 0.18272529006935656
+            },
+            {
+              "size": 1010,
+              "seconds": 0.2037794990465045
+            },
+            {
+              "size": 1024,
+              "seconds": 0.06013629701919854
+            },
+            {
+              "size": 1008,
+              "seconds": 0.1448158259736374
+            },
+            {
+              "size": 1004,
+              "seconds": 0.17261005309410393
+            },
+            {
+              "size": 1004,
+              "seconds": 0.2168652459513396
+            }
+          ],
+          "pose_candidates": 2048,
+          "pose_accepted": 2014,
+          "invalid_results": 34,
+          "gpu_failures": {
+            "geometry_failure": 34
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 2014,
+          "proposals_per_second": 887.4613676003457,
+          "usable_per_second": 872.7281222397932,
+          "accepted_per_second": 872.7281222397932,
+          "process_vram_mib": 5956.0,
+          "records_sha256": "d3812f27d4c36256ce88b8280ffa82d150efde05ee767004a8262d6b65eaec6e"
+        }
+      ],
+      "median_seconds": 2.300573257030919,
+      "median_proposals_per_second": 890.2129039972907,
+      "median_usable_per_second": 875.4339788332732,
+      "median_accepted_per_second": 875.4339788332732,
+      "deterministic_records": true,
+      "exact_reference_match": true,
+      "raw_report": "/tmp/contact-layout-empty-1024.json",
+      "raw_sha256": "479e3b7ea35cb559d8814009f83ad6f06b355900006b3261e1621e71ba68510d"
+    },
+    "empty-2048": {
+      "mode": "throughput",
+      "backend": "cuda",
+      "batch": 2048,
+      "seed": 0,
+      "seconds_per_search": 20,
+      "core": {
+        "revision": "cca339b793c8791a8e32c78c4fcee9414a94e117",
+        "tracked_diff_sha256": "f3e516ef0762225609fac5f3025c55fbefe29b64b148ce403f820d21c4fd2f4c"
+      },
+      "binary": {
+        "path": "/home/inrol-excavator/workspace/stacking/stacking-core/build-cuda/python/stacking_core/_native.cpython-312-x86_64-linux-gnu.so",
+        "sha256": "8a0a0151df27553c1f81fd5c6668217e6cf230cff0902acbbb81681408daa861",
+        "harness_sha256": "0d1c17d6bead7dd788097a4327c85f1ad90cd6147627f958114b4669ce858a05"
+      },
+      "apps": {
+        "revision": "3359cf6d41c8bd6af74ada5a967eb4ca0811053c",
+        "tracked_diff_sha256": "fc5107ca35be15fa7821866e074e6be8baf36dbdd7286933ba77fb9065dff096"
+      },
+      "object_count": 49,
+      "harness_sha256": "785b8ba3d783e036caaf1a383db3c65d192df7415e6741a9553ade1666cb020f",
+      "scene": "empty",
+      "host_profile": null,
+      "cuda_profile": false,
+      "notes": "Unmodified app geometry/tolerances. CUDA timed runs assert zero CPU pose solves; simulation remains CPU.",
+      "apps_sources_sha256": {
+        "apps/excavator/config/action_generation.yml": "1882497d2d8f98510d0df5b8e8418c4441214215c2be647222f90cda3c718258",
+        "apps/excavator/config/environment.yml": "78fda3822f4f2fea563d8d084b83a4be59b0c54daa358af668e93aa13550d14d",
+        "apps/excavator/config/inventory.yml": "a29b2d875b6d5599dc3949194dbf297465010fd7f27382b6182ffa78d30ea29a",
+        "apps/excavator/config/mcts.yml": "b759df58fcf8d10a1e4d9d1ce853158fdf769fa2d1ffcb171712f87c42eb2b4f",
+        "apps/excavator/config/perception.yml": "b4cee7c52ddfffe3580fd7d322fbe1d3f888344bf644c6ec9531fa5f6f66a53a",
+        "apps/excavator/config/planning.yml": "c3060120c41a230591a94a76a47c755b7695e1e3dd6e9ee0f7760c1c3588f46f",
+        "apps/excavator/config/solvers/grasp.yml": "83c2161d243318c35c94e5e7093bbabaa561c93ac18a72ddb0e575e8762f31d8",
+        "apps/excavator/config/solvers/motion.yml": "904119038f79dbe5bf9889089688417c4541664f84efc0658b721365fcb9aae4",
+        "apps/excavator/config/solvers/posegen.yml": "b4aac447f98d70746101742e4f30ea579e7bb4f69346f4577ad2cda485766752",
+        "apps/excavator/config/solvers/simulation.yml": "1364baa0eb0d76f0afb416bce9f2b4d5cb2f0076868ffa6d277a7b4198e7cacf",
+        "apps/excavator/config/visualization.yml": "5784f36864378519ba59324d075211b196a9ad8e6064fae95adfb5b01a4bdc31",
+        "packages/stacking-common/src/stacking_common/actions/__init__.py": "f23a3f046f4a8ad9039f28a3139174455e6badf870e970148c42f468b74171ae",
+        "packages/stacking-common/src/stacking_common/actions/_scored_floor.py": "d95431ead40c971c9fd060d8eff3460eb7f13bbda3b2fccadfd177feb6598f15",
+        "packages/stacking-common/src/stacking_common/actions/_support_maps.py": "af84d4efb2d1802db6c059a0059ba2f8f9482d429d5b5cbfc9bb1f59d4ad3c82",
+        "packages/stacking-common/src/stacking_common/actions/cem.py": "01c4d933714fa1f947b9351926af9f6357a136324218b3e3d18916f85e3adbf6",
+        "packages/stacking-common/src/stacking_common/actions/config.py": "97788226298b36cc5fa8f2732fea5d1a81a0a0c34470006c26423c1445ee4861",
+        "packages/stacking-common/src/stacking_common/actions/contracts.py": "066447dec70a531af9a03003ba46ec638cc3ac97f89d85f7325955ec3e0a40a0",
+        "packages/stacking-common/src/stacking_common/actions/core_solver.py": "0b39942a882bfd81ade5c2696a0b4ad5378f0769266fbcef2261510228d410a2",
+        "packages/stacking-common/src/stacking_common/actions/cuda_solver.py": "65a7fd0d990e4c44491589c08b0ded4caba8375cd1533eea4c8ad664cecb6c6e",
+        "packages/stacking-common/src/stacking_common/actions/filtering.py": "d2d7cc2bfde28f55af64c582e8a4062200fee66ae028b55a0ad6ffa04b94a8bc",
+        "packages/stacking-common/src/stacking_common/actions/floor.py": "cacc6416e156a3f98e8da020d81e26fc1ad2932ef9e38649cdd95877c9e4e336",
+        "packages/stacking-common/src/stacking_common/actions/generator.py": "c2f7f9727921163669e5cd09ce06b84fd1d6e76a5ea37257277280a3cd594a46",
+        "packages/stacking-common/src/stacking_common/actions/initialization.py": "ff2b9c2f2838464ab9307263ba008df3631e4551d9e0d264e099b1f3da4ba376",
+        "packages/stacking-common/src/stacking_common/actions/orientation.py": "51a4d4012b4b96da31ef69787c0af11253e70f93659602c1f7c39e4e5d88c3a6",
+        "packages/stacking-common/src/stacking_common/actions/planar.py": "ccad336807408104cabe11ae622092426df9b94f8312a670d2039d8be5f6cd61",
+        "packages/stacking-common/src/stacking_common/actions/ply_height.py": "411fae7446d718553361e4b9af89146a200b2cfb0e32317899bb1680ae41fa3a",
+        "packages/stacking-common/src/stacking_common/actions/scored.py": "4a6ec3748708f406626b8f19f01e8f4886aac4dd3158fafd96837e41f3de1c5a",
+        "packages/stacking-common/src/stacking_common/actions/types.py": "ba6da274a63bf0cb9fbe4636fd736a8a15ed13c8919d0206c1cde31c1292955e"
+      },
+      "sampling_max_poses_per_object": 42,
+      "proposal_count": 2048,
+      "unique_proposal_count": 2048,
+      "proposal_sha256": "df9e296020ba72be9e8f133c6abc9039e4a7b53c2cb3bdee30b48435ac3acb63",
+      "workspace_bytes": 12196085768,
+      "process_vram_after_setup_mib": 11768.0,
+      "runs": [
+        {
+          "repeat": 0,
+          "seconds": 2.0943534730467945,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 4,
+          "gpu_seconds": 0.9834298329660669,
+          "gpu_stage_statuses": {
+            "converged": 5748,
+            "geometry_failure": 34,
+            "iteration_limit": 1468,
+            "precision_limit": 848
+          },
+          "gpu_batches": [
+            {
+              "size": 2048,
+              "seconds": 0.1099972790107131
+            },
+            {
+              "size": 2020,
+              "seconds": 0.22946433094330132
+            },
+            {
+              "size": 2016,
+              "seconds": 0.29461211105808616
+            },
+            {
+              "size": 2014,
+              "seconds": 0.3493561119539663
+            }
+          ],
+          "pose_candidates": 2048,
+          "pose_accepted": 2014,
+          "invalid_results": 34,
+          "gpu_failures": {
+            "geometry_failure": 34
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 2014,
+          "proposals_per_second": 977.8674069858126,
+          "usable_per_second": 961.6332801120247,
+          "accepted_per_second": 961.6332801120247,
+          "process_vram_mib": 11774.0,
+          "records_sha256": "d3812f27d4c36256ce88b8280ffa82d150efde05ee767004a8262d6b65eaec6e"
+        },
+        {
+          "repeat": 1,
+          "seconds": 2.0779751950176433,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 4,
+          "gpu_seconds": 0.986084702773951,
+          "gpu_stage_statuses": {
+            "converged": 5748,
+            "geometry_failure": 34,
+            "iteration_limit": 1468,
+            "precision_limit": 848
+          },
+          "gpu_batches": [
+            {
+              "size": 2048,
+              "seconds": 0.10941600799560547
+            },
+            {
+              "size": 2020,
+              "seconds": 0.23217462189495564
+            },
+            {
+              "size": 2016,
+              "seconds": 0.2952367649413645
+            },
+            {
+              "size": 2014,
+              "seconds": 0.34925730794202536
+            }
+          ],
+          "pose_candidates": 2048,
+          "pose_accepted": 2014,
+          "invalid_results": 34,
+          "gpu_failures": {
+            "geometry_failure": 34
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 2014,
+          "proposals_per_second": 985.574806143252,
+          "usable_per_second": 969.2127244006394,
+          "accepted_per_second": 969.2127244006394,
+          "process_vram_mib": 11774.0,
+          "records_sha256": "d3812f27d4c36256ce88b8280ffa82d150efde05ee767004a8262d6b65eaec6e"
+        },
+        {
+          "repeat": 2,
+          "seconds": 2.1099140390288085,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 4,
+          "gpu_seconds": 0.9868061949964613,
+          "gpu_stage_statuses": {
+            "converged": 5748,
+            "geometry_failure": 34,
+            "iteration_limit": 1468,
+            "precision_limit": 848
+          },
+          "gpu_batches": [
+            {
+              "size": 2048,
+              "seconds": 0.11023468605708331
+            },
+            {
+              "size": 2020,
+              "seconds": 0.23238552000839263
+            },
+            {
+              "size": 2016,
+              "seconds": 0.2962834229692817
+            },
+            {
+              "size": 2014,
+              "seconds": 0.34790256596170366
+            }
+          ],
+          "pose_candidates": 2048,
+          "pose_accepted": 2014,
+          "invalid_results": 34,
+          "gpu_failures": {
+            "geometry_failure": 34
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 2014,
+          "proposals_per_second": 970.6556580583219,
+          "usable_per_second": 954.5412574850881,
+          "accepted_per_second": 954.5412574850881,
+          "process_vram_mib": 11774.0,
+          "records_sha256": "d3812f27d4c36256ce88b8280ffa82d150efde05ee767004a8262d6b65eaec6e"
+        },
+        {
+          "repeat": 3,
+          "seconds": 2.1184324679197744,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 4,
+          "gpu_seconds": 0.9866148910950869,
+          "gpu_stage_statuses": {
+            "converged": 5748,
+            "geometry_failure": 34,
+            "iteration_limit": 1468,
+            "precision_limit": 848
+          },
+          "gpu_batches": [
+            {
+              "size": 2048,
+              "seconds": 0.11062146199401468
+            },
+            {
+              "size": 2020,
+              "seconds": 0.23134551802650094
+            },
+            {
+              "size": 2016,
+              "seconds": 0.2946245389757678
+            },
+            {
+              "size": 2014,
+              "seconds": 0.3500233720988035
+            }
+          ],
+          "pose_candidates": 2048,
+          "pose_accepted": 2014,
+          "invalid_results": 34,
+          "gpu_failures": {
+            "geometry_failure": 34
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 2014,
+          "proposals_per_second": 966.7525545485354,
+          "usable_per_second": 950.7029515921631,
+          "accepted_per_second": 950.7029515921631,
+          "process_vram_mib": 11774.0,
+          "records_sha256": "d3812f27d4c36256ce88b8280ffa82d150efde05ee767004a8262d6b65eaec6e"
+        }
+      ],
+      "median_seconds": 2.1099140390288085,
+      "median_proposals_per_second": 970.6556580583219,
+      "median_usable_per_second": 954.5412574850881,
+      "median_accepted_per_second": 954.5412574850881,
+      "deterministic_records": true,
+      "exact_reference_match": true,
+      "raw_report": "/tmp/contact-layout-empty-2048.json",
+      "raw_sha256": "c7b9f2752d30b32f67e1fecf48d0611a7ed5eb3f48ed6e8a01886f49202eec30"
+    }
+  },
+  "comparisons": {
+    "scene22-512": {
+      "baseline_report": "/tmp/force-sequential-scene22-512.json",
+      "before_seconds": 16.263940364937298,
+      "after_seconds": 14.449153773952276,
+      "latency_reduction_percent": 11.15834508897634
+    },
+    "scene22-1024": {
+      "baseline_report": "/tmp/force-sequential-scene22-1024.json",
+      "before_seconds": 13.596215312951244,
+      "after_seconds": 11.947634572978131,
+      "latency_reduction_percent": 12.125291502281055
+    },
+    "scene22-2048": {
+      "baseline_report": "/tmp/contact-host-baseline.json",
+      "before_seconds": 12.356547072995454,
+      "after_seconds": 11.014823689940386,
+      "latency_reduction_percent": 10.858400612476359
+    },
+    "empty-512": {
+      "baseline_report": "/tmp/force-sequential-empty-512.json",
+      "before_seconds": 2.7544337139697745,
+      "after_seconds": 2.7195405749371275,
+      "latency_reduction_percent": 1.2667990104709426
+    },
+    "empty-1024": {
+      "baseline_report": "/tmp/force-sequential-empty-1024.json",
+      "before_seconds": 2.3629647250054404,
+      "after_seconds": 2.300573257030919,
+      "latency_reduction_percent": 2.640389309001534
+    },
+    "empty-2048": {
+      "baseline_report": "/tmp/force-sequential-empty-2048.json",
+      "before_seconds": 2.1259951590327546,
+      "after_seconds": 2.1099140390288085,
+      "latency_reduction_percent": 0.7564043565961076
+    }
+  },
+  "resource_usage": "\nFatbin ptx code:\n================\narch = sm_120\ncode version = [9,0]\nhost = linux\ncompile_size = 64bit\ncompressed\nptxasOptions = \n\nFatbin elf code:\n================\narch = sm_120\ncode version = [1,8]\nhost = linux\ncompile_size = 64bit\n\nResource usage:\n Common:\n  GLOBAL:0\n Function _ZN13stacking_core11cuda_detail40_GLOBAL__N__b2978e25_8_force_cu_b847d2906reduceILb0EEEvNS0_12force_view_tE:\n  REG:40 STACK:0 SHARED:0 LOCAL:0 CONSTANT[0]:992 TEXTURE:0 SURFACE:0 SAMPLER:0\n Function _ZN13stacking_core11cuda_detail40_GLOBAL__N__b2978e25_8_force_cu_b847d2907projectILb0EEEvNS0_12force_view_tE:\n  REG:38 STACK:0 SHARED:0 LOCAL:0 CONSTANT[0]:992 TEXTURE:0 SURFACE:0 SAMPLER:0\n Function _ZN13stacking_core11cuda_detail40_GLOBAL__N__b2978e25_8_force_cu_b847d2906bodiesILb0EEEvNS0_12force_view_tE:\n  REG:40 STACK:0 SHARED:1792 LOCAL:0 CONSTANT[0]:992 TEXTURE:0 SURFACE:0 SAMPLER:0\n Function _ZN13stacking_core11cuda_detail40_GLOBAL__N__b2978e25_8_force_cu_b847d2907prepareILb0EEEvNS0_12force_view_tE:\n  REG:33 STACK:0 SHARED:0 LOCAL:0 CONSTANT[0]:992 TEXTURE:0 SURFACE:0 SAMPLER:0\n Function _ZN13stacking_core11cuda_detail40_GLOBAL__N__b2978e25_8_force_cu_b847d2906reduceILb1EEEvNS0_12force_view_tE:\n  REG:40 STACK:0 SHARED:0 LOCAL:0 CONSTANT[0]:992 TEXTURE:0 SURFACE:0 SAMPLER:0\n Function _ZN13stacking_core11cuda_detail40_GLOBAL__N__b2978e25_8_force_cu_b847d2907projectILb1EEEvNS0_12force_view_tE:\n  REG:38 STACK:0 SHARED:0 LOCAL:0 CONSTANT[0]:992 TEXTURE:0 SURFACE:0 SAMPLER:0\n Function _ZN13stacking_core11cuda_detail40_GLOBAL__N__b2978e25_8_force_cu_b847d2906bodiesILb1EEEvNS0_12force_view_tE:\n  REG:40 STACK:0 SHARED:1792 LOCAL:0 CONSTANT[0]:992 TEXTURE:0 SURFACE:0 SAMPLER:0\n Function _ZN13stacking_core11cuda_detail40_GLOBAL__N__b2978e25_8_force_cu_b847d2907prepareILb1EEEvNS0_12force_view_tE:\n  REG:33 STACK:0 SHARED:0 LOCAL:0 CONSTANT[0]:992 TEXTURE:0 SURFACE:0 SAMPLER:0\n Function _ZN13stacking_core11cuda_detail40_GLOBAL__N__b2978e25_8_force_cu_b847d29011finish_jobsENS0_12force_view_tE:\n  REG:40 STACK:0 SHARED:0 LOCAL:0 CONSTANT[0]:992 TEXTURE:0 SURFACE:0 SAMPLER:0\n Function _ZN13stacking_core11cuda_detail40_GLOBAL__N__b2978e25_8_force_cu_b847d29015finish_contactsENS0_12force_view_tE:\n  REG:40 STACK:0 SHARED:0 LOCAL:0 CONSTANT[0]:992 TEXTURE:0 SURFACE:0 SAMPLER:0\n Function _ZN13stacking_core11cuda_detail40_GLOBAL__N__b2978e25_8_force_cu_b847d29013finish_bodiesENS0_12force_view_tE:\n  REG:40 STACK:0 SHARED:0 LOCAL:0 CONSTANT[0]:992 TEXTURE:0 SURFACE:0 SAMPLER:0\n Function _ZN13stacking_core11cuda_detail40_GLOBAL__N__b2978e25_8_force_cu_b847d2904tailENS0_12force_view_tEi:\n  REG:40 STACK:0 SHARED:2560 LOCAL:0 CONSTANT[0]:996 TEXTURE:0 SURFACE:0 SAMPLER:0\n",
+  "host_phase_medians": {
+    "initialization": {
+      "calls": 2048,
+      "exclusive_seconds": 0.444292001076974
+    },
+    "scene_construction": {
+      "calls": 7805,
+      "exclusive_seconds": 0.17091690911911428
+    },
+    "problem_construction": {
+      "calls": 7805,
+      "exclusive_seconds": 0.9325561367440969
+    },
+    "scheduled_config": {
+      "calls": 7805,
+      "exclusive_seconds": 0.09533700824249536
+    },
+    "native_solve": {
+      "calls": 4,
+      "exclusive_seconds": 7.313312686979771
+    },
+    "result_diagnostics": {
+      "calls": 2048,
+      "exclusive_seconds": 0.4435372782172635
+    },
+    "result_conversion": {
+      "calls": 1877,
+      "exclusive_seconds": 1.0904740041587502
+    },
+    "continuation": {
+      "calls": 1,
+      "exclusive_seconds": 0.4129829624434933
+    },
+    "filter_0_PosegenFeasibilityFilter": {
+      "calls": 1877,
+      "exclusive_seconds": 0.01079999573994428
+    },
+    "filter_1_ActiveFloorFilter": {
+      "calls": 1737,
+      "exclusive_seconds": 0.29214329656679183
+    },
+    "candidate_output": {
+      "calls": 2048,
+      "exclusive_seconds": 1.0387875622836873
+    },
+    "filter_2_TargetXYOverlapFilter": {
+      "calls": 886,
+      "exclusive_seconds": 0.03558748320210725
+    }
+  },
+  "host_profile_caution": "cProfile run takes 20.66 seconds versus a 12.36-second unprofiled baseline; use recursive call counts and paths to identify copying, not profiled cumulative times as savings. Nested cumulative times overlap.",
+  "call_profile_artifact": {
+    "path": "/tmp/contact-host-calls.repeat-1.prof",
+    "sha256": "003b35f9dfe46fcf3456f1d53199ef045fe94c74b6aa130393534194641c6381"
+  },
+  "native_trace": {
+    "method": "One untraced warmup and one traced repeat at dense capacity2048; Nsight Systems CUDA Graph node tracing. Device timings are diagnostic, not unprofiled medians.",
+    "report": {
+      "mode": "throughput",
+      "backend": "cuda",
+      "batch": 2048,
+      "seed": 0,
+      "seconds_per_search": 20,
+      "core": {
+        "revision": "cca339b793c8791a8e32c78c4fcee9414a94e117",
+        "tracked_diff_sha256": "f3e516ef0762225609fac5f3025c55fbefe29b64b148ce403f820d21c4fd2f4c"
+      },
+      "binary": {
+        "path": "/home/inrol-excavator/workspace/stacking/stacking-core/build-cuda/python/stacking_core/_native.cpython-312-x86_64-linux-gnu.so",
+        "sha256": "8a0a0151df27553c1f81fd5c6668217e6cf230cff0902acbbb81681408daa861",
+        "harness_sha256": "0d1c17d6bead7dd788097a4327c85f1ad90cd6147627f958114b4669ce858a05"
+      },
+      "apps": {
+        "revision": "3359cf6d41c8bd6af74ada5a967eb4ca0811053c",
+        "tracked_diff_sha256": "fc5107ca35be15fa7821866e074e6be8baf36dbdd7286933ba77fb9065dff096"
+      },
+      "object_count": 49,
+      "harness_sha256": "785b8ba3d783e036caaf1a383db3c65d192df7415e6741a9553ade1666cb020f",
+      "scene": "benchmarks/scenes/excavator-recorded22.json",
+      "host_profile": null,
+      "cuda_profile": true,
+      "notes": "Unmodified app geometry/tolerances. CUDA timed runs assert zero CPU pose solves; simulation remains CPU.",
+      "apps_sources_sha256": {
+        "apps/excavator/config/action_generation.yml": "1882497d2d8f98510d0df5b8e8418c4441214215c2be647222f90cda3c718258",
+        "apps/excavator/config/environment.yml": "78fda3822f4f2fea563d8d084b83a4be59b0c54daa358af668e93aa13550d14d",
+        "apps/excavator/config/inventory.yml": "a29b2d875b6d5599dc3949194dbf297465010fd7f27382b6182ffa78d30ea29a",
+        "apps/excavator/config/mcts.yml": "b759df58fcf8d10a1e4d9d1ce853158fdf769fa2d1ffcb171712f87c42eb2b4f",
+        "apps/excavator/config/perception.yml": "b4cee7c52ddfffe3580fd7d322fbe1d3f888344bf644c6ec9531fa5f6f66a53a",
+        "apps/excavator/config/planning.yml": "c3060120c41a230591a94a76a47c755b7695e1e3dd6e9ee0f7760c1c3588f46f",
+        "apps/excavator/config/solvers/grasp.yml": "83c2161d243318c35c94e5e7093bbabaa561c93ac18a72ddb0e575e8762f31d8",
+        "apps/excavator/config/solvers/motion.yml": "904119038f79dbe5bf9889089688417c4541664f84efc0658b721365fcb9aae4",
+        "apps/excavator/config/solvers/posegen.yml": "b4aac447f98d70746101742e4f30ea579e7bb4f69346f4577ad2cda485766752",
+        "apps/excavator/config/solvers/simulation.yml": "1364baa0eb0d76f0afb416bce9f2b4d5cb2f0076868ffa6d277a7b4198e7cacf",
+        "apps/excavator/config/visualization.yml": "5784f36864378519ba59324d075211b196a9ad8e6064fae95adfb5b01a4bdc31",
+        "packages/stacking-common/src/stacking_common/actions/__init__.py": "f23a3f046f4a8ad9039f28a3139174455e6badf870e970148c42f468b74171ae",
+        "packages/stacking-common/src/stacking_common/actions/_scored_floor.py": "d95431ead40c971c9fd060d8eff3460eb7f13bbda3b2fccadfd177feb6598f15",
+        "packages/stacking-common/src/stacking_common/actions/_support_maps.py": "af84d4efb2d1802db6c059a0059ba2f8f9482d429d5b5cbfc9bb1f59d4ad3c82",
+        "packages/stacking-common/src/stacking_common/actions/cem.py": "01c4d933714fa1f947b9351926af9f6357a136324218b3e3d18916f85e3adbf6",
+        "packages/stacking-common/src/stacking_common/actions/config.py": "97788226298b36cc5fa8f2732fea5d1a81a0a0c34470006c26423c1445ee4861",
+        "packages/stacking-common/src/stacking_common/actions/contracts.py": "066447dec70a531af9a03003ba46ec638cc3ac97f89d85f7325955ec3e0a40a0",
+        "packages/stacking-common/src/stacking_common/actions/core_solver.py": "0b39942a882bfd81ade5c2696a0b4ad5378f0769266fbcef2261510228d410a2",
+        "packages/stacking-common/src/stacking_common/actions/cuda_solver.py": "65a7fd0d990e4c44491589c08b0ded4caba8375cd1533eea4c8ad664cecb6c6e",
+        "packages/stacking-common/src/stacking_common/actions/filtering.py": "d2d7cc2bfde28f55af64c582e8a4062200fee66ae028b55a0ad6ffa04b94a8bc",
+        "packages/stacking-common/src/stacking_common/actions/floor.py": "cacc6416e156a3f98e8da020d81e26fc1ad2932ef9e38649cdd95877c9e4e336",
+        "packages/stacking-common/src/stacking_common/actions/generator.py": "c2f7f9727921163669e5cd09ce06b84fd1d6e76a5ea37257277280a3cd594a46",
+        "packages/stacking-common/src/stacking_common/actions/initialization.py": "ff2b9c2f2838464ab9307263ba008df3631e4551d9e0d264e099b1f3da4ba376",
+        "packages/stacking-common/src/stacking_common/actions/orientation.py": "51a4d4012b4b96da31ef69787c0af11253e70f93659602c1f7c39e4e5d88c3a6",
+        "packages/stacking-common/src/stacking_common/actions/planar.py": "ccad336807408104cabe11ae622092426df9b94f8312a670d2039d8be5f6cd61",
+        "packages/stacking-common/src/stacking_common/actions/ply_height.py": "411fae7446d718553361e4b9af89146a200b2cfb0e32317899bb1680ae41fa3a",
+        "packages/stacking-common/src/stacking_common/actions/scored.py": "4a6ec3748708f406626b8f19f01e8f4886aac4dd3158fafd96837e41f3de1c5a",
+        "packages/stacking-common/src/stacking_common/actions/types.py": "ba6da274a63bf0cb9fbe4636fd736a8a15ed13c8919d0206c1cde31c1292955e"
+      },
+      "sampling_max_poses_per_object": 76,
+      "proposal_count": 2048,
+      "unique_proposal_count": 2048,
+      "proposal_sha256": "19df16f676c53e06d903912e861f9d611ed7101af26e11c026d9b5e8b5951a86",
+      "workspace_bytes": 12196085768,
+      "process_vram_after_setup_mib": 11782.0,
+      "runs": [
+        {
+          "repeat": 0,
+          "seconds": 10.743729996029288,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 4,
+          "gpu_seconds": 5.937464854097925,
+          "gpu_stage_statuses": {
+            "iteration_limit": 308,
+            "converged": 6243,
+            "geometry_failure": 171,
+            "precision_limit": 1083
+          },
+          "gpu_batches": [
+            {
+              "size": 2048,
+              "seconds": 0.6654180500190705
+            },
+            {
+              "size": 1968,
+              "seconds": 1.7046949180075899
+            },
+            {
+              "size": 1912,
+              "seconds": 1.7535841240314767
+            },
+            {
+              "size": 1877,
+              "seconds": 1.813767762039788
+            }
+          ],
+          "pose_candidates": 2048,
+          "pose_accepted": 875,
+          "invalid_results": 171,
+          "gpu_failures": {
+            "geometry_failure": 171
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 1877,
+          "proposals_per_second": 190.62280983949785,
+          "usable_per_second": 174.70654983825074,
+          "accepted_per_second": 81.44285088357452,
+          "process_vram_mib": 11786.0,
+          "records_sha256": "7de5a31a736d959189b4c9b489d3c10d547c11d21fcfc56960b6b6edeba58a80"
+        },
+        {
+          "repeat": 1,
+          "seconds": 10.96699552796781,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 4,
+          "gpu_seconds": 6.005936315865256,
+          "gpu_stage_statuses": {
+            "iteration_limit": 308,
+            "converged": 6243,
+            "geometry_failure": 171,
+            "precision_limit": 1083
+          },
+          "gpu_batches": [
+            {
+              "size": 2048,
+              "seconds": 0.6755433939397335
+            },
+            {
+              "size": 1968,
+              "seconds": 1.724779924028553
+            },
+            {
+              "size": 1912,
+              "seconds": 1.7750088169705123
+            },
+            {
+              "size": 1877,
+              "seconds": 1.830604180926457
+            }
+          ],
+          "pose_candidates": 2048,
+          "pose_accepted": 875,
+          "invalid_results": 171,
+          "gpu_failures": {
+            "geometry_failure": 171
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 1877,
+          "proposals_per_second": 186.74212046291365,
+          "usable_per_second": 171.14988286566842,
+          "accepted_per_second": 79.78484150637179,
+          "process_vram_mib": 11786.0,
+          "records_sha256": "7de5a31a736d959189b4c9b489d3c10d547c11d21fcfc56960b6b6edeba58a80"
+        }
+      ],
+      "median_seconds": 10.96699552796781,
+      "median_proposals_per_second": 186.74212046291365,
+      "median_usable_per_second": 171.14988286566842,
+      "median_accepted_per_second": 79.78484150637179,
+      "deterministic_records": true,
+      "exact_reference_match": true,
+      "raw_report": "/tmp/contact-layout-native-2048.json",
+      "raw_sha256": "05e25a7fdaba17b2e2143e88010a0a056339dea7f6d0200cc4bd9bb575a08d2b"
+    },
+    "kernels": [
+      {
+        "name": "void stacking_core::cuda_detail::<unnamed>::bodies<(bool)0>(stacking_core::cuda_detail::force_view_t)",
+        "instances": 6048,
+        "seconds": 0.9067886390000001,
+        "launched_blocks": 92945664,
+        "registers_per_thread": 40,
+        "local_bytes_per_thread": 0
+      },
+      {
+        "name": "void stacking_core::cuda_detail::<unnamed>::queued_queries<(int)1>(stacking_core::cuda_detail::scene_data_t, const stacking_core::cuda_query_t *, stacking_core::cuda_query_result_t *, stacking_core::cuda_detail::query_queue_t, stacking_core::cuda_direction_config_t, const stacking_core::cuda_direction_config_t *)",
+        "instances": 229,
+        "seconds": 0.850157155,
+        "launched_blocks": 1779920,
+        "registers_per_thread": 143,
+        "local_bytes_per_thread": 0
+      },
+      {
+        "name": "stacking_core::cuda_detail::<unnamed>::tail(stacking_core::cuda_detail::force_view_t, int)",
+        "instances": 2005,
+        "seconds": 0.731254395,
+        "launched_blocks": 40460,
+        "registers_per_thread": 40,
+        "local_bytes_per_thread": 0
+      },
+      {
+        "name": "void stacking_core::cuda_detail::<unnamed>::bodies<(bool)1>(stacking_core::cuda_detail::force_view_t)",
+        "instances": 24608,
+        "seconds": 0.610150598,
+        "launched_blocks": 78675968,
+        "registers_per_thread": 40,
+        "local_bytes_per_thread": 0
+      },
+      {
+        "name": "stacking_core::cuda_detail::<unnamed>::graph(stacking_core::cuda_detail::pose_view_t)",
+        "instances": 229,
+        "seconds": 0.537649998,
+        "launched_blocks": 444980,
+        "registers_per_thread": 56,
+        "local_bytes_per_thread": 0
+      },
+      {
+        "name": "void stacking_core::cuda_detail::<unnamed>::project<(bool)0>(stacking_core::cuda_detail::force_view_t)",
+        "instances": 6048,
+        "seconds": 0.41730211700000003,
+        "launched_blocks": 46472832,
+        "registers_per_thread": 38,
+        "local_bytes_per_thread": 0
+      },
+      {
+        "name": "void stacking_core::cuda_detail::<unnamed>::project<(bool)1>(stacking_core::cuda_detail::force_view_t)",
+        "instances": 24608,
+        "seconds": 0.31787996100000004,
+        "launched_blocks": 39337984,
+        "registers_per_thread": 38,
+        "local_bytes_per_thread": 0
+      },
+      {
+        "name": "void stacking_core::cuda_detail::<unnamed>::queued_queries<(int)2>(stacking_core::cuda_detail::scene_data_t, const stacking_core::cuda_query_t *, stacking_core::cuda_query_result_t *, stacking_core::cuda_detail::query_queue_t, stacking_core::cuda_direction_config_t, const stacking_core::cuda_direction_config_t *)",
+        "instances": 229,
+        "seconds": 0.31439714100000005,
+        "launched_blocks": 444980,
+        "registers_per_thread": 148,
+        "local_bytes_per_thread": 0
+      },
+      {
+        "name": "void stacking_core::cuda_detail::<unnamed>::prepare<(bool)0>(stacking_core::cuda_detail::force_view_t)",
+        "instances": 6048,
+        "seconds": 0.260828343,
+        "launched_blocks": 46472832,
+        "registers_per_thread": 33,
+        "local_bytes_per_thread": 0
+      },
+      {
+        "name": "stacking_core::cuda_detail::<unnamed>::queries(stacking_core::cuda_detail::pose_view_t)",
+        "instances": 229,
+        "seconds": 0.177502985,
+        "launched_blocks": 13970,
+        "registers_per_thread": 70,
+        "local_bytes_per_thread": 0
+      },
+      {
+        "name": "void stacking_core::cuda_detail::<unnamed>::prepare<(bool)1>(stacking_core::cuda_detail::force_view_t)",
+        "instances": 24608,
+        "seconds": 0.176737737,
+        "launched_blocks": 39337984,
+        "registers_per_thread": 33,
+        "local_bytes_per_thread": 0
+      },
+      {
+        "name": "stacking_core::cuda_detail::<unnamed>::contacts(stacking_core::cuda_detail::pose_view_t)",
+        "instances": 229,
+        "seconds": 0.083206501,
+        "launched_blocks": 56957440,
+        "registers_per_thread": 48,
+        "local_bytes_per_thread": 0
+      },
+      {
+        "name": "void stacking_core::cuda_detail::<unnamed>::reduce<(bool)1>(stacking_core::cuda_detail::force_view_t)",
+        "instances": 24608,
+        "seconds": 0.056061230000000004,
+        "launched_blocks": 9834496,
+        "registers_per_thread": 40,
+        "local_bytes_per_thread": 0
+      },
+      {
+        "name": "stacking_core::cuda_detail::<unnamed>::objective(stacking_core::cuda_detail::pose_view_t)",
+        "instances": 229,
+        "seconds": 0.050260427,
+        "launched_blocks": 444980,
+        "registers_per_thread": 40,
+        "local_bytes_per_thread": 0
+      },
+      {
+        "name": "void stacking_core::cuda_detail::<unnamed>::reduce<(bool)0>(stacking_core::cuda_detail::force_view_t)",
+        "instances": 6048,
+        "seconds": 0.042691878,
+        "launched_blocks": 11618208,
+        "registers_per_thread": 40,
+        "local_bytes_per_thread": 0
+      },
+      {
+        "name": "stacking_core::cuda_detail::<unnamed>::progress(stacking_core::cuda_detail::pose_view_t, unsigned int *)",
+        "instances": 3413,
+        "seconds": 0.033118682,
+        "launched_blocks": 3413,
+        "registers_per_thread": 24,
+        "local_bytes_per_thread": 0
+      },
+      {
+        "name": "void stacking_core::cuda_detail::<unnamed>::queued_queries<(int)0>(stacking_core::cuda_detail::scene_data_t, const stacking_core::cuda_query_t *, stacking_core::cuda_query_result_t *, stacking_core::cuda_detail::query_queue_t, stacking_core::cuda_direction_config_t, const stacking_core::cuda_direction_config_t *)",
+        "instances": 229,
+        "seconds": 0.031330116000000005,
+        "launched_blocks": 444980,
+        "registers_per_thread": 99,
+        "local_bytes_per_thread": 0
+      },
+      {
+        "name": "stacking_core::cuda_detail::<unnamed>::finish_bodies(stacking_core::cuda_detail::force_view_t)",
+        "instances": 229,
+        "seconds": 0.024028671,
+        "launched_blocks": 3559840,
+        "registers_per_thread": 40,
+        "local_bytes_per_thread": 0
+      },
+      {
+        "name": "stacking_core::cuda_detail::<unnamed>::accept(stacking_core::cuda_detail::pose_view_t)",
+        "instances": 229,
+        "seconds": 0.011044931000000001,
+        "launched_blocks": 444980,
+        "registers_per_thread": 48,
+        "local_bytes_per_thread": 0
+      },
+      {
+        "name": "stacking_core::cuda_detail::<unnamed>::finish_contacts(stacking_core::cuda_detail::force_view_t)",
+        "instances": 229,
+        "seconds": 0.008644419,
+        "launched_blocks": 1779920,
+        "registers_per_thread": 40,
+        "local_bytes_per_thread": 0
+      },
+      {
+        "name": "stacking_core::cuda_detail::<unnamed>::step(stacking_core::cuda_detail::pose_view_t)",
+        "instances": 229,
+        "seconds": 0.001455661,
+        "launched_blocks": 444980,
+        "registers_per_thread": 35,
+        "local_bytes_per_thread": 0
+      },
+      {
+        "name": "stacking_core::cuda_detail::<unnamed>::finish_jobs(stacking_core::cuda_detail::force_view_t)",
+        "instances": 229,
+        "seconds": 0.0009014470000000001,
+        "launched_blocks": 444980,
+        "registers_per_thread": 40,
+        "local_bytes_per_thread": 0
+      },
+      {
+        "name": "stacking_core::cuda_detail::<unnamed>::reset_counts(stacking_core::cuda_job_t *, unsigned long)",
+        "instances": 4,
+        "seconds": 3.552e-06,
+        "launched_blocks": 64,
+        "registers_per_thread": 16,
+        "local_bytes_per_thread": 0
+      }
+    ],
+    "trace_sha256": "a1e3a5edc1105088b4eb3c520260aa2950edb45b0ddc217b5a8a17ec78242cfe",
+    "baseline_report": "benchmarks/results/cuda-posegen-force-layout-tail.json"
+  },
+  "validation": {
+    "ctest": "All three selected targets pass: cuda-force, cuda-posegen and cuda-posegen-bindings.",
+    "regressions": "Seven non-aligned scene slots cross contact and incidence tiles with partial final tiles, compared exactly against singles and reordered reuse. Existing 269-contact fused/separate bitwise comparisons, 64/65-scene boundaries, CPU references, warm starts, beta changes, invalid inputs and overflow tests pass.",
+    "sanitizers": {
+      "posegen/memcheck": {
+        "path": "/tmp/contact-layout-memcheck.log",
+        "sha256": "c28767105aae5ae7cb9fe7958eefff8954de7b8d645872c399f7a90272562e16",
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      "posegen/racecheck": {
+        "path": "/tmp/contact-layout-racecheck.log",
+        "sha256": "fecae40e9151a249cf0c7d38f2d9167ea146c1f723db1824b29e9cab013b104e",
+        "summary": "========= RACECHECK SUMMARY: 0 hazards displayed (0 errors, 0 warnings)"
+      },
+      "posegen/initcheck": {
+        "path": "/tmp/contact-layout-initcheck.log",
+        "sha256": "c28767105aae5ae7cb9fe7958eefff8954de7b8d645872c399f7a90272562e16",
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      "posegen/synccheck": {
+        "path": "/tmp/contact-layout-synccheck.log",
+        "sha256": "c28767105aae5ae7cb9fe7958eefff8954de7b8d645872c399f7a90272562e16",
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      "force/memcheck": {
+        "path": "/tmp/contact-layout-force-memcheck.log",
+        "sha256": "00306b72303fe880af9745820efd0096fa26f2a3e99933cd6540b6bd907b9e39",
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      "force/racecheck": {
+        "path": "/tmp/contact-layout-force-racecheck.log",
+        "sha256": "43d3c0f719b56c4d6b229f7f5811a3f1fa137d78b87bb4f3009589a2a8cd9c47",
+        "summary": "========= RACECHECK SUMMARY: 0 hazards displayed (0 errors, 0 warnings)"
+      },
+      "force/initcheck": {
+        "path": "/tmp/contact-layout-force-initcheck.log",
+        "sha256": "00306b72303fe880af9745820efd0096fa26f2a3e99933cd6540b6bd907b9e39",
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      "force/synccheck": {
+        "path": "/tmp/contact-layout-force-synccheck.log",
+        "sha256": "00306b72303fe880af9745820efd0096fa26f2a3e99933cd6540b6bd907b9e39",
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      }
+    }
+  }
+}

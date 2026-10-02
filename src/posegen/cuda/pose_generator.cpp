@@ -4,11 +4,86 @@
 #include "posegen.cuh"
 #include <algorithm>
 #include <mutex>
+#include <map>
 #include <numeric>
 #include <stacking_core/posegen/cuda_pose_generator.hpp>
 namespace stacking_core {
 using namespace cuda_detail;
 namespace {
+// Replay the same 32-sweep group used between progress checks. All numerical
+// state and stopping criteria remain in device buffers. Power-of-two grids
+// bound padding while allowing graph reuse as the active scene count shrinks.
+// Queued sweeps read the current count/indices from stable device addresses.
+class ForceGraph {
+  std::map<std::size_t, cudaGraphExec_t> graphs_;
+  cudaGraphExec_t direct_ = nullptr;
+  std::size_t direct_batch_ = 0;
+
+public:
+  ~ForceGraph() {
+    if (direct_)
+      cudaGraphExecDestroy(direct_);
+    for (auto const &[slots, exec] : graphs_)
+      if (exec)
+        cudaGraphExecDestroy(exec);
+  }
+  void launch(force_view_t view, cudaStream_t stream, unsigned count) {
+    std::size_t slots = 1;
+    while (slots < count)
+      slots *= 2;
+    // CUDA grid.y is limited to 65535, including a rounded final bucket.
+    slots = std::min<std::size_t>(slots, 65535);
+    if (slots <= force_tail_limit) {
+      force_tail(view, stream, slots, 32);
+      check(cudaGetLastError(), "launch force tail");
+      return;
+    }
+    bool compact = slots < view.batch;
+    if (!compact) {
+      // Indirection only pays when it actually removes scheduled blocks.
+      slots = view.batch;
+      view.active_jobs = nullptr;
+      view.active_count = nullptr;
+      if (direct_batch_ != slots) {
+        if (direct_)
+          cudaGraphExecDestroy(direct_);
+        direct_ = nullptr;
+        direct_batch_ = slots;
+      }
+    }
+    auto &exec = compact ? graphs_[slots] : direct_;
+    if (!exec) {
+      cudaGraph_t graph = nullptr;
+      cudaGraphExec_t next = nullptr;
+      check(cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal),
+            "capture force sweeps");
+      try {
+        for (int i = 0; i < 32; ++i) {
+          force_sweep(view, stream, slots);
+          check(cudaGetLastError(), "capture force sweep");
+        }
+      } catch (...) {
+        cudaStreamEndCapture(stream, &graph);
+        if (graph)
+          cudaGraphDestroy(graph);
+        throw;
+      }
+      auto ended = cudaStreamEndCapture(stream, &graph);
+      if (ended != cudaSuccess) {
+        if (graph)
+          cudaGraphDestroy(graph);
+        check(ended, "end force capture");
+      }
+      auto instantiated = cudaGraphInstantiate(&next, graph, 0);
+      cudaGraphDestroy(graph);
+      if (instantiated != cudaSuccess && next)
+        cudaGraphExecDestroy(next);
+      check(instantiated, "instantiate force graph");
+      exec = next;
+    }
+    check(cudaGraphLaunch(exec, stream), "launch force graph");
+  }
+};
 pose_config_t pack_config(posegen_config_t const &c) {
   pose_config_t p;
   auto const &o = c.objective;
@@ -72,12 +147,12 @@ public:
     Buffer<pose_body_t> bodies;
     Buffer<cuda_query_t> queries;
     Buffer<cuda_query_result_t> features;
-    Buffer<unsigned> query_indices, query_counts, flags;
+    Buffer<unsigned> query_indices, query_counts, flags, active_force;
     Buffer<cuda_direction_config_t> hausdorff;
     Buffer<force_job_t> force_jobs;
     Buffer<force_body_t> force_bodies;
-    Buffer<force_contact_t> force_contacts;
-    Buffer<force_incidence_t> incidences;
+    Buffer<force_contact_block_t> force_contacts;
+    Buffer<force_incidence_block_t> incidences;
     Buffer<pose_contact_t> contacts;
     Buffer<pose_warm_t> warm;
     Buffer<int> warm_lookup;
@@ -86,20 +161,21 @@ public:
     Buffer<float> accepted_wrenches;
     Buffer<int> accepted_counts;
     std::size_t query_capacity;
+    ForceGraph sweeps;
     explicit Storage(cuda_capacity_t c)
         : jobs(c.batch), bodies(checked_product(c.batch, c.bodies)),
           queries(checked_product(c.batch,
                                   c.geometries + 2 * c.pairs + c.bodies + 5)),
           features(queries.count()), query_indices(queries.count()),
-          query_counts(checked_product(c.batch, 3)), flags(1),
+          query_counts(checked_product(c.batch, 3)), flags(2), active_force(c.batch),
           hausdorff(c.batch), force_jobs(c.batch),
           force_bodies(checked_product(c.batch, c.bodies)),
-          force_contacts(checked_product(c.batch, c.contacts)),
-          incidences(checked_product(c.batch, c.incidences)),
-          contacts(force_contacts.count()), warm(force_contacts.count()),
-          warm_lookup(checked_product(force_contacts.count(), 2)),
-          contributions(force_contacts.count()),
-          accepted_contacts(force_contacts.count()),
+          force_contacts(force_blocks(checked_product(c.batch, c.contacts))),
+          incidences(force_blocks(checked_product(c.batch, c.incidences))),
+          contacts(checked_product(c.batch, c.contacts)), warm(contacts.count()),
+          warm_lookup(checked_product(contacts.count(), 2)),
+          contributions(contacts.count()),
+          accepted_contacts(contacts.count()),
           accepted_wrenches(checked_product(bodies.count(), 6)),
           accepted_counts(c.batch),
           query_capacity(c.geometries + 2 * c.pairs + c.bodies + 5) {
@@ -113,6 +189,7 @@ public:
       zero(query_indices);
       zero(query_counts);
       zero(flags);
+      zero(active_force);
       zero(hausdorff);
       zero(force_jobs);
       zero(force_bodies);
@@ -129,7 +206,7 @@ public:
     std::size_t bytes() const {
       return jobs.bytes() + bodies.bytes() + queries.bytes() +
              features.bytes() + query_indices.bytes() + query_counts.bytes() +
-             flags.bytes() + hausdorff.bytes() + force_jobs.bytes() +
+             flags.bytes() + active_force.bytes() + hausdorff.bytes() + force_jobs.bytes() +
              force_bodies.bytes() + force_contacts.bytes() +
              incidences.bytes() + contacts.bytes() + warm.bytes() +
              warm_lookup.bytes() + contributions.bytes() +
@@ -278,8 +355,9 @@ CudaPoseGenerator::solve(std::span<posegen_batch_item_t const> items) {
                       s.query_capacity, cap.geometries + 5,
                       cap.geometries + 5 + cap.pairs},
                      {s.force_jobs.get(), s.force_bodies.get(),
-                      s.force_contacts.get(), s.incidences.get(), items.size(),
-                      cap.bodies, cap.contacts, cap.incidences},
+                      {s.force_contacts.get()}, {s.incidences.get()}, items.size(),
+                      cap.bodies, cap.contacts, cap.incidences,
+                      s.active_force.get(), s.flags.get() + 1},
                      s.contacts.get(),
                      s.warm.get(),
                      s.warm_lookup.get(),
@@ -292,7 +370,7 @@ CudaPoseGenerator::solve(std::span<posegen_batch_item_t const> items) {
     auto progress = [&] {
       pose_progress(view, s.flags.get(), stream);
       check(cudaGetLastError(), "posegen progress");
-      return s.flags.download(stream)[0];
+      return s.flags.download(stream);
     };
     cuda_direction_config_t narrow;
     narrow.max_iters = 1000;
@@ -307,19 +385,26 @@ CudaPoseGenerator::solve(std::span<posegen_batch_item_t const> items) {
                             view.queue, narrow, s.hausdorff.get(), stream);
       pose_graph(view, stream);
       check(cudaGetLastError(), "posegen graph");
-      unsigned flags = progress();
-      for (int iter = 0; (flags & 2) && iter < force_limit; ++iter) {
-        force_sweep(view.force, stream);
-        check(cudaGetLastError(), "posegen force sweep");
-        if ((iter + 1) % 32 == 0)
+      auto flags = progress();
+      for (int iter = 0; (flags[0] & 2) && iter < force_limit;) {
+        if (force_limit - iter >= 32) {
+          s.sweeps.launch(view.force, stream, flags[1]);
+          iter += 32;
           flags = progress();
+        } else {
+          // Preserve short/non-multiple iteration limits exactly.
+          for (; iter < force_limit; ++iter) {
+            force_sweep(view.force, stream, flags[1]);
+            check(cudaGetLastError(), "posegen force sweep");
+          }
+        }
       }
       force_finish(view.force, stream);
       pose_objective(view, stream);
       pose_accept(view, stream);
       pose_step(view, stream);
       check(cudaGetLastError(), "posegen objective/step");
-      if (!(progress() & 1))
+      if (!(progress()[0] & 1))
         break;
     }
     jobs = s.jobs.download(stream, items.size());

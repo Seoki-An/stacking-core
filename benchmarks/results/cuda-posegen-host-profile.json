@@ -1,0 +1,3330 @@
+{
+  "device": "RTX 5060 Ti 16 GB",
+  "cuda": "13.0.88",
+  "capacity": 512,
+  "proposal_count": 512,
+  "scope": "Host profiling only; no production algorithm, tolerance, acceptance or cache changes.",
+  "methods": {
+    "phases": "Nested perf_counter wall timers; one warmup + three measured repetitions. Exclusive time subtracts child phases.",
+    "calls": "Separate cProfile rerun after warmup, one measured repetition, no phase wrappers. Use for call counts and call paths, not baseline timing.",
+    "baseline": "Previously saved identical 512-proposal runs; every profiled record matches the baseline exactly.",
+    "native": "Synchronous native solve wall time includes native host work, transfers and GPU waits; this profile does not separate those.",
+    "boundary": "Only _build_jobs is timed/profiled; excludes setup, proposal sampling, JSON/statistics export and VRAM queries. Candidate record creation remains inside."
+  },
+  "runs": {
+    "empty-phases": {
+      "mode": "throughput",
+      "backend": "cuda",
+      "batch": 512,
+      "seed": 0,
+      "seconds_per_search": 20,
+      "core": {
+        "revision": "cca339b793c8791a8e32c78c4fcee9414a94e117",
+        "tracked_diff_sha256": "fc132110af0a93a4a10e1f7f2c864e89660ef30fa12355a113f7f4f9638ee079"
+      },
+      "binary": {
+        "path": "/home/inrol-excavator/workspace/stacking/stacking-core/build-cuda/python/stacking_core/_native.cpython-312-x86_64-linux-gnu.so",
+        "sha256": "535160e4688302de7943e301389dc557aef0943912f64a7189dd1cd7aa62cdba",
+        "harness_sha256": "0d1c17d6bead7dd788097a4327c85f1ad90cd6147627f958114b4669ce858a05"
+      },
+      "apps": {
+        "revision": "3359cf6d41c8bd6af74ada5a967eb4ca0811053c",
+        "tracked_diff_sha256": "39194c09b31c7ebe0deefbe4ac776c98791b7a9c20b30003d49ec87b3b007204"
+      },
+      "object_count": 49,
+      "harness_sha256": "432669d89e951169a2915abae66cb8ce0a96e8877a53e37dc8857146092a474c",
+      "scene": "empty",
+      "host_profile": "phases",
+      "notes": "Unmodified app geometry/tolerances. CUDA timed runs assert zero CPU pose solves; simulation remains CPU.",
+      "apps_sources_sha256": {
+        "apps/excavator/config/action_generation.yml": "1882497d2d8f98510d0df5b8e8418c4441214215c2be647222f90cda3c718258",
+        "apps/excavator/config/environment.yml": "78fda3822f4f2fea563d8d084b83a4be59b0c54daa358af668e93aa13550d14d",
+        "apps/excavator/config/inventory.yml": "a29b2d875b6d5599dc3949194dbf297465010fd7f27382b6182ffa78d30ea29a",
+        "apps/excavator/config/mcts.yml": "b759df58fcf8d10a1e4d9d1ce853158fdf769fa2d1ffcb171712f87c42eb2b4f",
+        "apps/excavator/config/perception.yml": "b4cee7c52ddfffe3580fd7d322fbe1d3f888344bf644c6ec9531fa5f6f66a53a",
+        "apps/excavator/config/planning.yml": "c3060120c41a230591a94a76a47c755b7695e1e3dd6e9ee0f7760c1c3588f46f",
+        "apps/excavator/config/solvers/grasp.yml": "83c2161d243318c35c94e5e7093bbabaa561c93ac18a72ddb0e575e8762f31d8",
+        "apps/excavator/config/solvers/motion.yml": "904119038f79dbe5bf9889089688417c4541664f84efc0658b721365fcb9aae4",
+        "apps/excavator/config/solvers/posegen.yml": "b4aac447f98d70746101742e4f30ea579e7bb4f69346f4577ad2cda485766752",
+        "apps/excavator/config/solvers/simulation.yml": "1364baa0eb0d76f0afb416bce9f2b4d5cb2f0076868ffa6d277a7b4198e7cacf",
+        "apps/excavator/config/visualization.yml": "5784f36864378519ba59324d075211b196a9ad8e6064fae95adfb5b01a4bdc31",
+        "packages/stacking-common/src/stacking_common/actions/__init__.py": "f23a3f046f4a8ad9039f28a3139174455e6badf870e970148c42f468b74171ae",
+        "packages/stacking-common/src/stacking_common/actions/_scored_floor.py": "d95431ead40c971c9fd060d8eff3460eb7f13bbda3b2fccadfd177feb6598f15",
+        "packages/stacking-common/src/stacking_common/actions/_support_maps.py": "af84d4efb2d1802db6c059a0059ba2f8f9482d429d5b5cbfc9bb1f59d4ad3c82",
+        "packages/stacking-common/src/stacking_common/actions/cem.py": "01c4d933714fa1f947b9351926af9f6357a136324218b3e3d18916f85e3adbf6",
+        "packages/stacking-common/src/stacking_common/actions/config.py": "97788226298b36cc5fa8f2732fea5d1a81a0a0c34470006c26423c1445ee4861",
+        "packages/stacking-common/src/stacking_common/actions/contracts.py": "8ff3cd8d8efc4a9badcc6ee47ab65df4caf36c5ce725423e8ccd580a5bd0e427",
+        "packages/stacking-common/src/stacking_common/actions/core_solver.py": "0b39942a882bfd81ade5c2696a0b4ad5378f0769266fbcef2261510228d410a2",
+        "packages/stacking-common/src/stacking_common/actions/cuda_solver.py": "65a7fd0d990e4c44491589c08b0ded4caba8375cd1533eea4c8ad664cecb6c6e",
+        "packages/stacking-common/src/stacking_common/actions/filtering.py": "7b660f469d983469d01ee6854c57fb5a2ef09f3a9173e16862b2a015059e72c8",
+        "packages/stacking-common/src/stacking_common/actions/floor.py": "06c777e5b4f669daaa81c8a8a32bc83fdd080bd59f9a553266f183d9b4d9885d",
+        "packages/stacking-common/src/stacking_common/actions/generator.py": "01af474a5e2a92522cb227f98f749f4cfa47d50e5c064d77a405cf14a185366a",
+        "packages/stacking-common/src/stacking_common/actions/initialization.py": "ff2b9c2f2838464ab9307263ba008df3631e4551d9e0d264e099b1f3da4ba376",
+        "packages/stacking-common/src/stacking_common/actions/orientation.py": "51a4d4012b4b96da31ef69787c0af11253e70f93659602c1f7c39e4e5d88c3a6",
+        "packages/stacking-common/src/stacking_common/actions/planar.py": "ccad336807408104cabe11ae622092426df9b94f8312a670d2039d8be5f6cd61",
+        "packages/stacking-common/src/stacking_common/actions/ply_height.py": "b21a571ace640dd1e65fba8092de92a72856dd378369167246be85fa23dd2a7b",
+        "packages/stacking-common/src/stacking_common/actions/scored.py": "4a6ec3748708f406626b8f19f01e8f4886aac4dd3158fafd96837e41f3de1c5a",
+        "packages/stacking-common/src/stacking_common/actions/types.py": "ba6da274a63bf0cb9fbe4636fd736a8a15ed13c8919d0206c1cde31c1292955e"
+      },
+      "proposal_count": 512,
+      "proposal_sha256": "4b08dc0c07616e1e105b4bb6abd319eaf42bc3b9cfa668a7bf44f6119b0006f0",
+      "workspace_bytes": 3049019396,
+      "process_vram_after_setup_mib": 3042.0,
+      "median_seconds": 0.8738237170036882,
+      "median_proposals_per_second": 585.9305372891806,
+      "median_usable_per_second": 577.9197682246802,
+      "median_accepted_per_second": 577.9197682246802,
+      "deterministic_records": true,
+      "exact_reference_match": true,
+      "raw_report_sha256": "7268249fd3426e053b8fca1916aa10b55c8361cb58769c915f69ed7f76507977",
+      "runs": [
+        {
+          "repeat": 0,
+          "seconds": 0.877967772888951,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 4,
+          "gpu_seconds": 0.5458891860907897,
+          "gpu_stage_statuses": {
+            "converged": 1465,
+            "geometry_failure": 7,
+            "iteration_limit": 342,
+            "precision_limit": 215
+          },
+          "gpu_batches": [
+            {
+              "size": 512,
+              "seconds": 0.040730056003667414
+            },
+            {
+              "size": 506,
+              "seconds": 0.13239412906114012
+            },
+            {
+              "size": 506,
+              "seconds": 0.17713498801458627
+            },
+            {
+              "size": 505,
+              "seconds": 0.19563001301139593
+            }
+          ],
+          "pose_candidates": 512,
+          "pose_accepted": 505,
+          "invalid_results": 7,
+          "gpu_failures": {
+            "geometry_failure": 7
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 505,
+          "proposals_per_second": 583.1649131212016,
+          "usable_per_second": 575.1919553246227,
+          "accepted_per_second": 575.1919553246227,
+          "process_vram_mib": 3048.0,
+          "host_timing": {
+            "phases": {
+              "initialization": {
+                "calls": 512,
+                "inclusive_seconds": 0.06112736579962075,
+                "exclusive_seconds": 0.06112736579962075
+              },
+              "scene_construction": {
+                "calls": 2029,
+                "inclusive_seconds": 0.0038480220828205347,
+                "exclusive_seconds": 0.0038480220828205347
+              },
+              "problem_construction": {
+                "calls": 2029,
+                "inclusive_seconds": 0.014662378467619419,
+                "exclusive_seconds": 0.010814356384798884
+              },
+              "scheduled_config": {
+                "calls": 2029,
+                "inclusive_seconds": 0.023756420356221497,
+                "exclusive_seconds": 0.023756420356221497
+              },
+              "native_solve": {
+                "calls": 4,
+                "inclusive_seconds": 0.5462060499703512,
+                "exclusive_seconds": 0.5462060499703512
+              },
+              "result_diagnostics": {
+                "calls": 512,
+                "inclusive_seconds": 0.008877006475813687,
+                "exclusive_seconds": 0.008877006475813687
+              },
+              "result_conversion": {
+                "calls": 505,
+                "inclusive_seconds": 0.012501112651079893,
+                "exclusive_seconds": 0.012501112651079893
+              },
+              "continuation": {
+                "calls": 1,
+                "inclusive_seconds": 0.6234358670189977,
+                "exclusive_seconds": 0.017432899097912014
+              },
+              "filter_0_PosegenFeasibilityFilter": {
+                "calls": 505,
+                "inclusive_seconds": 0.0027029679622501135,
+                "exclusive_seconds": 0.0027029679622501135
+              },
+              "filter_1_ActiveFloorFilter": {
+                "calls": 505,
+                "inclusive_seconds": 0.12153317919000983,
+                "exclusive_seconds": 0.12153317919000983
+              },
+              "filter_2_TargetXYOverlapFilter": {
+                "calls": 505,
+                "inclusive_seconds": 0.01732604333665222,
+                "exclusive_seconds": 0.01732604333665222
+              },
+              "candidate_output": {
+                "calls": 512,
+                "inclusive_seconds": 0.19186069490388036,
+                "exclusive_seconds": 0.05029850441496819
+              }
+            },
+            "unattributed_seconds": 0.001543845166452229
+          },
+          "records_sha256": "5386489b33c74697e03947dd4d4a5c580b24a7a738f9d6ec86a1146c24372c6c"
+        },
+        {
+          "repeat": 1,
+          "seconds": 0.8738237170036882,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 4,
+          "gpu_seconds": 0.5454889968968928,
+          "gpu_stage_statuses": {
+            "converged": 1465,
+            "geometry_failure": 7,
+            "iteration_limit": 342,
+            "precision_limit": 215
+          },
+          "gpu_batches": [
+            {
+              "size": 512,
+              "seconds": 0.0393848909297958
+            },
+            {
+              "size": 506,
+              "seconds": 0.13358071399852633
+            },
+            {
+              "size": 506,
+              "seconds": 0.17764017696026713
+            },
+            {
+              "size": 505,
+              "seconds": 0.19488321500830352
+            }
+          ],
+          "pose_candidates": 512,
+          "pose_accepted": 505,
+          "invalid_results": 7,
+          "gpu_failures": {
+            "geometry_failure": 7
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 505,
+          "proposals_per_second": 585.9305372891806,
+          "usable_per_second": 577.9197682246802,
+          "accepted_per_second": 577.9197682246802,
+          "process_vram_mib": 3048.0,
+          "host_timing": {
+            "phases": {
+              "initialization": {
+                "calls": 512,
+                "inclusive_seconds": 0.05825110827572644,
+                "exclusive_seconds": 0.05825110827572644
+              },
+              "scene_construction": {
+                "calls": 2029,
+                "inclusive_seconds": 0.0038708787178620696,
+                "exclusive_seconds": 0.0038708787178620696
+              },
+              "problem_construction": {
+                "calls": 2029,
+                "inclusive_seconds": 0.014620963833294809,
+                "exclusive_seconds": 0.01075008511543274
+              },
+              "scheduled_config": {
+                "calls": 2029,
+                "inclusive_seconds": 0.02384291577618569,
+                "exclusive_seconds": 0.02384291577618569
+              },
+              "native_solve": {
+                "calls": 4,
+                "inclusive_seconds": 0.5457760950084776,
+                "exclusive_seconds": 0.5457760950084776
+              },
+              "result_diagnostics": {
+                "calls": 512,
+                "inclusive_seconds": 0.008432349655777216,
+                "exclusive_seconds": 0.008432349655777216
+              },
+              "result_conversion": {
+                "calls": 505,
+                "inclusive_seconds": 0.011257715756073594,
+                "exclusive_seconds": 0.011257715756073594
+              },
+              "continuation": {
+                "calls": 1,
+                "inclusive_seconds": 0.6215417669154704,
+                "exclusive_seconds": 0.017611726885661483
+              },
+              "filter_0_PosegenFeasibilityFilter": {
+                "calls": 505,
+                "inclusive_seconds": 0.0026892791502177715,
+                "exclusive_seconds": 0.0026892791502177715
+              },
+              "filter_1_ActiveFloorFilter": {
+                "calls": 505,
+                "inclusive_seconds": 0.12124925351236016,
+                "exclusive_seconds": 0.12124925351236016
+              },
+              "filter_2_TargetXYOverlapFilter": {
+                "calls": 505,
+                "inclusive_seconds": 0.017378235701471567,
+                "exclusive_seconds": 0.017378235701471567
+              },
+              "candidate_output": {
+                "calls": 512,
+                "inclusive_seconds": 0.19165728450752795,
+                "exclusive_seconds": 0.05034051614347845
+              }
+            },
+            "unattributed_seconds": 0.0023735573049634695
+          },
+          "records_sha256": "5386489b33c74697e03947dd4d4a5c580b24a7a738f9d6ec86a1146c24372c6c"
+        },
+        {
+          "repeat": 2,
+          "seconds": 0.8781665109563619,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 4,
+          "gpu_seconds": 0.5456356219947338,
+          "gpu_stage_statuses": {
+            "converged": 1465,
+            "geometry_failure": 7,
+            "iteration_limit": 342,
+            "precision_limit": 215
+          },
+          "gpu_batches": [
+            {
+              "size": 512,
+              "seconds": 0.040506403893232346
+            },
+            {
+              "size": 506,
+              "seconds": 0.13328306702896953
+            },
+            {
+              "size": 506,
+              "seconds": 0.17694041109643877
+            },
+            {
+              "size": 505,
+              "seconds": 0.19490573997609317
+            }
+          ],
+          "pose_candidates": 512,
+          "pose_accepted": 505,
+          "invalid_results": 7,
+          "gpu_failures": {
+            "geometry_failure": 7
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 505,
+          "proposals_per_second": 583.0329369340326,
+          "usable_per_second": 575.0617834993876,
+          "accepted_per_second": 575.0617834993876,
+          "process_vram_mib": 3048.0,
+          "host_timing": {
+            "phases": {
+              "initialization": {
+                "calls": 512,
+                "inclusive_seconds": 0.0587677420116961,
+                "exclusive_seconds": 0.0587677420116961
+              },
+              "scene_construction": {
+                "calls": 2029,
+                "inclusive_seconds": 0.0038993668276816607,
+                "exclusive_seconds": 0.0038993668276816607
+              },
+              "problem_construction": {
+                "calls": 2029,
+                "inclusive_seconds": 0.014736135257408023,
+                "exclusive_seconds": 0.010836768429726362
+              },
+              "scheduled_config": {
+                "calls": 2029,
+                "inclusive_seconds": 0.023887434508651495,
+                "exclusive_seconds": 0.023887434508651495
+              },
+              "native_solve": {
+                "calls": 4,
+                "inclusive_seconds": 0.545900168013759,
+                "exclusive_seconds": 0.545900168013759
+              },
+              "result_diagnostics": {
+                "calls": 512,
+                "inclusive_seconds": 0.008577795349992812,
+                "exclusive_seconds": 0.008577795349992812
+              },
+              "result_conversion": {
+                "calls": 505,
+                "inclusive_seconds": 0.012333224760368466,
+                "exclusive_seconds": 0.012333224760368466
+              },
+              "continuation": {
+                "calls": 1,
+                "inclusive_seconds": 0.623182159033604,
+                "exclusive_seconds": 0.017747401143424213
+              },
+              "filter_0_PosegenFeasibilityFilter": {
+                "calls": 505,
+                "inclusive_seconds": 0.0027011000784114003,
+                "exclusive_seconds": 0.0027011000784114003
+              },
+              "filter_1_ActiveFloorFilter": {
+                "calls": 505,
+                "inclusive_seconds": 0.12267224199604243,
+                "exclusive_seconds": 0.12267224199604243
+              },
+              "filter_2_TargetXYOverlapFilter": {
+                "calls": 505,
+                "inclusive_seconds": 0.017703244229778647,
+                "exclusive_seconds": 0.017703244229778647
+              },
+              "candidate_output": {
+                "calls": 512,
+                "inclusive_seconds": 0.19375387637410313,
+                "exclusive_seconds": 0.05067729006987065
+              }
+            },
+            "unattributed_seconds": 0.0024627335369586945
+          },
+          "records_sha256": "5386489b33c74697e03947dd4d4a5c580b24a7a738f9d6ec86a1146c24372c6c"
+        },
+        {
+          "repeat": 3,
+          "seconds": 0.8720690020127222,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 4,
+          "gpu_seconds": 0.5450411540223286,
+          "gpu_stage_statuses": {
+            "converged": 1465,
+            "geometry_failure": 7,
+            "iteration_limit": 342,
+            "precision_limit": 215
+          },
+          "gpu_batches": [
+            {
+              "size": 512,
+              "seconds": 0.03955392201896757
+            },
+            {
+              "size": 506,
+              "seconds": 0.13351697102189064
+            },
+            {
+              "size": 506,
+              "seconds": 0.17753553099464625
+            },
+            {
+              "size": 505,
+              "seconds": 0.1944347299868241
+            }
+          ],
+          "pose_candidates": 512,
+          "pose_accepted": 505,
+          "invalid_results": 7,
+          "gpu_failures": {
+            "geometry_failure": 7
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 505,
+          "proposals_per_second": 587.1095048881587,
+          "usable_per_second": 579.0826171260159,
+          "accepted_per_second": 579.0826171260159,
+          "process_vram_mib": 3048.0,
+          "host_timing": {
+            "phases": {
+              "initialization": {
+                "calls": 512,
+                "inclusive_seconds": 0.05791395413689315,
+                "exclusive_seconds": 0.05791395413689315
+              },
+              "scene_construction": {
+                "calls": 2029,
+                "inclusive_seconds": 0.0038788269739598036,
+                "exclusive_seconds": 0.0038788269739598036
+              },
+              "problem_construction": {
+                "calls": 2029,
+                "inclusive_seconds": 0.0146214768756181,
+                "exclusive_seconds": 0.010742649901658297
+              },
+              "scheduled_config": {
+                "calls": 2029,
+                "inclusive_seconds": 0.02367026940919459,
+                "exclusive_seconds": 0.02367026940919459
+              },
+              "native_solve": {
+                "calls": 4,
+                "inclusive_seconds": 0.5453500050352886,
+                "exclusive_seconds": 0.5453500050352886
+              },
+              "result_diagnostics": {
+                "calls": 512,
+                "inclusive_seconds": 0.009334744536317885,
+                "exclusive_seconds": 0.009334744536317885
+              },
+              "result_conversion": {
+                "calls": 505,
+                "inclusive_seconds": 0.011305570951662958,
+                "exclusive_seconds": 0.011305570951662958
+              },
+              "continuation": {
+                "calls": 1,
+                "inclusive_seconds": 0.621990877087228,
+                "exclusive_seconds": 0.017708810279145837
+              },
+              "filter_0_PosegenFeasibilityFilter": {
+                "calls": 505,
+                "inclusive_seconds": 0.0026536808582022786,
+                "exclusive_seconds": 0.0026536808582022786
+              },
+              "filter_1_ActiveFloorFilter": {
+                "calls": 505,
+                "inclusive_seconds": 0.12010758917313069,
+                "exclusive_seconds": 0.12010758917313069
+              },
+              "filter_2_TargetXYOverlapFilter": {
+                "calls": 505,
+                "inclusive_seconds": 0.01711353682912886,
+                "exclusive_seconds": 0.01711353682912886
+              },
+              "candidate_output": {
+                "calls": 512,
+                "inclusive_seconds": 0.18977598892524838,
+                "exclusive_seconds": 0.04990118206478655
+              }
+            },
+            "unattributed_seconds": 0.0023881818633526564
+          },
+          "records_sha256": "5386489b33c74697e03947dd4d4a5c580b24a7a738f9d6ec86a1146c24372c6c"
+        }
+      ]
+    },
+    "empty-calls": {
+      "mode": "throughput",
+      "backend": "cuda",
+      "batch": 512,
+      "seed": 0,
+      "seconds_per_search": 20,
+      "core": {
+        "revision": "cca339b793c8791a8e32c78c4fcee9414a94e117",
+        "tracked_diff_sha256": "fc132110af0a93a4a10e1f7f2c864e89660ef30fa12355a113f7f4f9638ee079"
+      },
+      "binary": {
+        "path": "/home/inrol-excavator/workspace/stacking/stacking-core/build-cuda/python/stacking_core/_native.cpython-312-x86_64-linux-gnu.so",
+        "sha256": "535160e4688302de7943e301389dc557aef0943912f64a7189dd1cd7aa62cdba",
+        "harness_sha256": "0d1c17d6bead7dd788097a4327c85f1ad90cd6147627f958114b4669ce858a05"
+      },
+      "apps": {
+        "revision": "3359cf6d41c8bd6af74ada5a967eb4ca0811053c",
+        "tracked_diff_sha256": "39194c09b31c7ebe0deefbe4ac776c98791b7a9c20b30003d49ec87b3b007204"
+      },
+      "object_count": 49,
+      "harness_sha256": "432669d89e951169a2915abae66cb8ce0a96e8877a53e37dc8857146092a474c",
+      "scene": "empty",
+      "host_profile": "calls",
+      "notes": "Unmodified app geometry/tolerances. CUDA timed runs assert zero CPU pose solves; simulation remains CPU.",
+      "apps_sources_sha256": {
+        "apps/excavator/config/action_generation.yml": "1882497d2d8f98510d0df5b8e8418c4441214215c2be647222f90cda3c718258",
+        "apps/excavator/config/environment.yml": "78fda3822f4f2fea563d8d084b83a4be59b0c54daa358af668e93aa13550d14d",
+        "apps/excavator/config/inventory.yml": "a29b2d875b6d5599dc3949194dbf297465010fd7f27382b6182ffa78d30ea29a",
+        "apps/excavator/config/mcts.yml": "b759df58fcf8d10a1e4d9d1ce853158fdf769fa2d1ffcb171712f87c42eb2b4f",
+        "apps/excavator/config/perception.yml": "b4cee7c52ddfffe3580fd7d322fbe1d3f888344bf644c6ec9531fa5f6f66a53a",
+        "apps/excavator/config/planning.yml": "c3060120c41a230591a94a76a47c755b7695e1e3dd6e9ee0f7760c1c3588f46f",
+        "apps/excavator/config/solvers/grasp.yml": "83c2161d243318c35c94e5e7093bbabaa561c93ac18a72ddb0e575e8762f31d8",
+        "apps/excavator/config/solvers/motion.yml": "904119038f79dbe5bf9889089688417c4541664f84efc0658b721365fcb9aae4",
+        "apps/excavator/config/solvers/posegen.yml": "b4aac447f98d70746101742e4f30ea579e7bb4f69346f4577ad2cda485766752",
+        "apps/excavator/config/solvers/simulation.yml": "1364baa0eb0d76f0afb416bce9f2b4d5cb2f0076868ffa6d277a7b4198e7cacf",
+        "apps/excavator/config/visualization.yml": "5784f36864378519ba59324d075211b196a9ad8e6064fae95adfb5b01a4bdc31",
+        "packages/stacking-common/src/stacking_common/actions/__init__.py": "f23a3f046f4a8ad9039f28a3139174455e6badf870e970148c42f468b74171ae",
+        "packages/stacking-common/src/stacking_common/actions/_scored_floor.py": "d95431ead40c971c9fd060d8eff3460eb7f13bbda3b2fccadfd177feb6598f15",
+        "packages/stacking-common/src/stacking_common/actions/_support_maps.py": "af84d4efb2d1802db6c059a0059ba2f8f9482d429d5b5cbfc9bb1f59d4ad3c82",
+        "packages/stacking-common/src/stacking_common/actions/cem.py": "01c4d933714fa1f947b9351926af9f6357a136324218b3e3d18916f85e3adbf6",
+        "packages/stacking-common/src/stacking_common/actions/config.py": "97788226298b36cc5fa8f2732fea5d1a81a0a0c34470006c26423c1445ee4861",
+        "packages/stacking-common/src/stacking_common/actions/contracts.py": "8ff3cd8d8efc4a9badcc6ee47ab65df4caf36c5ce725423e8ccd580a5bd0e427",
+        "packages/stacking-common/src/stacking_common/actions/core_solver.py": "0b39942a882bfd81ade5c2696a0b4ad5378f0769266fbcef2261510228d410a2",
+        "packages/stacking-common/src/stacking_common/actions/cuda_solver.py": "65a7fd0d990e4c44491589c08b0ded4caba8375cd1533eea4c8ad664cecb6c6e",
+        "packages/stacking-common/src/stacking_common/actions/filtering.py": "7b660f469d983469d01ee6854c57fb5a2ef09f3a9173e16862b2a015059e72c8",
+        "packages/stacking-common/src/stacking_common/actions/floor.py": "06c777e5b4f669daaa81c8a8a32bc83fdd080bd59f9a553266f183d9b4d9885d",
+        "packages/stacking-common/src/stacking_common/actions/generator.py": "01af474a5e2a92522cb227f98f749f4cfa47d50e5c064d77a405cf14a185366a",
+        "packages/stacking-common/src/stacking_common/actions/initialization.py": "ff2b9c2f2838464ab9307263ba008df3631e4551d9e0d264e099b1f3da4ba376",
+        "packages/stacking-common/src/stacking_common/actions/orientation.py": "51a4d4012b4b96da31ef69787c0af11253e70f93659602c1f7c39e4e5d88c3a6",
+        "packages/stacking-common/src/stacking_common/actions/planar.py": "ccad336807408104cabe11ae622092426df9b94f8312a670d2039d8be5f6cd61",
+        "packages/stacking-common/src/stacking_common/actions/ply_height.py": "b21a571ace640dd1e65fba8092de92a72856dd378369167246be85fa23dd2a7b",
+        "packages/stacking-common/src/stacking_common/actions/scored.py": "4a6ec3748708f406626b8f19f01e8f4886aac4dd3158fafd96837e41f3de1c5a",
+        "packages/stacking-common/src/stacking_common/actions/types.py": "ba6da274a63bf0cb9fbe4636fd736a8a15ed13c8919d0206c1cde31c1292955e"
+      },
+      "proposal_count": 512,
+      "proposal_sha256": "4b08dc0c07616e1e105b4bb6abd319eaf42bc3b9cfa668a7bf44f6119b0006f0",
+      "workspace_bytes": 3049019396,
+      "process_vram_after_setup_mib": 3042.0,
+      "median_seconds": 1.2754582969937474,
+      "median_proposals_per_second": 401.4243360263389,
+      "median_usable_per_second": 395.9361126822288,
+      "median_accepted_per_second": 395.9361126822288,
+      "deterministic_records": true,
+      "exact_reference_match": true,
+      "raw_report_sha256": "b6123f59199dd4bdd8a644e90fdcda297adf555853cd4edae4d6506fd07f2ffc",
+      "runs": [
+        {
+          "repeat": 0,
+          "seconds": 0.8824398590950295,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 4,
+          "gpu_seconds": 0.5608783370116726,
+          "gpu_stage_statuses": {
+            "converged": 1465,
+            "geometry_failure": 7,
+            "iteration_limit": 342,
+            "precision_limit": 215
+          },
+          "gpu_batches": [
+            {
+              "size": 512,
+              "seconds": 0.03978223097510636
+            },
+            {
+              "size": 506,
+              "seconds": 0.13845105795189738
+            },
+            {
+              "size": 506,
+              "seconds": 0.18444640503730625
+            },
+            {
+              "size": 505,
+              "seconds": 0.19819864304736257
+            }
+          ],
+          "pose_candidates": 512,
+          "pose_accepted": 505,
+          "invalid_results": 7,
+          "gpu_failures": {
+            "geometry_failure": 7
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 505,
+          "proposals_per_second": 580.2095119831424,
+          "usable_per_second": 572.2769600614978,
+          "accepted_per_second": 572.2769600614978,
+          "process_vram_mib": 3048.0,
+          "records_sha256": "5386489b33c74697e03947dd4d4a5c580b24a7a738f9d6ec86a1146c24372c6c"
+        },
+        {
+          "repeat": 1,
+          "seconds": 1.2754582969937474,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 4,
+          "gpu_seconds": 0.5566851390758529,
+          "gpu_stage_statuses": {
+            "converged": 1465,
+            "geometry_failure": 7,
+            "iteration_limit": 342,
+            "precision_limit": 215
+          },
+          "gpu_batches": [
+            {
+              "size": 512,
+              "seconds": 0.040184417041018605
+            },
+            {
+              "size": 506,
+              "seconds": 0.13666983705479652
+            },
+            {
+              "size": 506,
+              "seconds": 0.18097595497965813
+            },
+            {
+              "size": 505,
+              "seconds": 0.19885493000037968
+            }
+          ],
+          "pose_candidates": 512,
+          "pose_accepted": 505,
+          "invalid_results": 7,
+          "gpu_failures": {
+            "geometry_failure": 7
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 505,
+          "proposals_per_second": 401.4243360263389,
+          "usable_per_second": 395.9361126822288,
+          "accepted_per_second": 395.9361126822288,
+          "process_vram_mib": 3048.0,
+          "call_profile": {
+            "top_cumulative": [
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/generator.py",
+                "line": 161,
+                "function": "_build_jobs",
+                "primitive_calls": 1,
+                "calls": 1,
+                "self_seconds": 0.000635757,
+                "cumulative_seconds": 1.2740968240000001
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/generator.py",
+                "line": 203,
+                "function": "_build_batched_jobs",
+                "primitive_calls": 1,
+                "calls": 1,
+                "self_seconds": 0.000567174,
+                "cumulative_seconds": 1.2734596150000002
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/cuda_solver.py",
+                "line": 36,
+                "function": "solve_batch",
+                "primitive_calls": 1,
+                "calls": 1,
+                "self_seconds": 0.00037186,
+                "cumulative_seconds": 0.752236416
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/cuda_solver.py",
+                "line": 46,
+                "function": "_solve_chunk",
+                "primitive_calls": 1,
+                "calls": 1,
+                "self_seconds": 0.010957496,
+                "cumulative_seconds": 0.7497181110000001
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-core/benchmarks/cuda_apps.py",
+                "line": 213,
+                "function": "timed_gpu",
+                "primitive_calls": 4,
+                "calls": 4,
+                "self_seconds": 0.5567142540000001,
+                "cumulative_seconds": 0.5574582760000001
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-core/benchmarks/cuda_apps.py",
+                "line": 225,
+                "function": "record",
+                "primitive_calls": 512,
+                "calls": 512,
+                "self_seconds": 0.0015552180000000001,
+                "cumulative_seconds": 0.449862074
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/generator.py",
+                "line": 250,
+                "function": "_finish_candidate",
+                "primitive_calls": 512,
+                "calls": 512,
+                "self_seconds": 0.003262814,
+                "cumulative_seconds": 0.447577121
+              },
+              {
+                "file": "/home/inrol-excavator/.pyenv/versions/3.12.3/lib/python3.12/copy.py",
+                "line": 118,
+                "function": "deepcopy",
+                "primitive_calls": 5944,
+                "calls": 300240,
+                "self_seconds": 0.136455722,
+                "cumulative_seconds": 0.273606523
+              },
+              {
+                "file": "/home/inrol-excavator/.pyenv/versions/3.12.3/lib/python3.12/copy.py",
+                "line": 217,
+                "function": "_deepcopy_dict",
+                "primitive_calls": 5944,
+                "calls": 16138,
+                "self_seconds": 0.036988147,
+                "cumulative_seconds": 0.26430578600000004
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/filtering.py",
+                "line": 23,
+                "function": "evaluate",
+                "primitive_calls": 505,
+                "calls": 505,
+                "self_seconds": 0.001422868,
+                "cumulative_seconds": 0.187939024
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/floor.py",
+                "line": 38,
+                "function": "active_floor_rejection",
+                "primitive_calls": 505,
+                "calls": 505,
+                "self_seconds": 0.0007586,
+                "cumulative_seconds": 0.161876132
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/search/types.py",
+                "line": 130,
+                "function": "__post_init__",
+                "primitive_calls": 505,
+                "calls": 505,
+                "self_seconds": 0.0005241320000000001,
+                "cumulative_seconds": 0.152147246
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/domain/action.py",
+                "line": 26,
+                "function": "__post_init__",
+                "primitive_calls": 1515,
+                "calls": 1515,
+                "self_seconds": 0.002612961,
+                "cumulative_seconds": 0.12621021600000001
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/floor.py",
+                "line": 96,
+                "function": "_reject_at_layer",
+                "primitive_calls": 505,
+                "calls": 505,
+                "self_seconds": 0.00455874,
+                "cumulative_seconds": 0.12200375000000001
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/domain/action.py",
+                "line": 46,
+                "function": "copy",
+                "primitive_calls": 505,
+                "calls": 505,
+                "self_seconds": 0.0012782960000000002,
+                "cumulative_seconds": 0.104695824
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/types.py",
+                "line": 128,
+                "function": "_owned",
+                "primitive_calls": 3419,
+                "calls": 3419,
+                "self_seconds": 0.002599166,
+                "cumulative_seconds": 0.093972737
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/types.py",
+                "line": 69,
+                "function": "__post_init__",
+                "primitive_calls": 1392,
+                "calls": 1392,
+                "self_seconds": 0.0029405200000000003,
+                "cumulative_seconds": 0.078760827
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/generator.py",
+                "line": 242,
+                "function": "_initialize_candidate",
+                "primitive_calls": 512,
+                "calls": 512,
+                "self_seconds": 0.000314304,
+                "cumulative_seconds": 0.070694106
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/ply_height.py",
+                "line": 80,
+                "function": "initialize",
+                "primitive_calls": 512,
+                "calls": 512,
+                "self_seconds": 0.0010250020000000001,
+                "cumulative_seconds": 0.06783276
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/floor.py",
+                "line": 188,
+                "function": "_mask",
+                "primitive_calls": 505,
+                "calls": 505,
+                "self_seconds": 0.0014724220000000001,
+                "cumulative_seconds": 0.06670622500000001
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<method 'reduce' of 'numpy.ufunc' objects>",
+                "primitive_calls": 25256,
+                "calls": 25256,
+                "self_seconds": 0.061463102000000006,
+                "cumulative_seconds": 0.061463102000000006
+              },
+              {
+                "file": "/home/inrol-excavator/.pyenv/versions/3.12.3/lib/python3.12/dataclasses.py",
+                "line": 1533,
+                "function": "replace",
+                "primitive_calls": 880,
+                "calls": 880,
+                "self_seconds": 0.001590868,
+                "cumulative_seconds": 0.055506511
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/core_solver.py",
+                "line": 317,
+                "function": "_scheduled_config",
+                "primitive_calls": 2029,
+                "calls": 2029,
+                "self_seconds": 0.012800318000000002,
+                "cumulative_seconds": 0.053294988
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/floor.py",
+                "line": 218,
+                "function": "_volume_columns",
+                "primitive_calls": 1432,
+                "calls": 1432,
+                "self_seconds": 0.034738456,
+                "cumulative_seconds": 0.05275607
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/search/types.py",
+                "line": 240,
+                "function": "_owned_mapping",
+                "primitive_calls": 505,
+                "calls": 505,
+                "self_seconds": 0.000526943,
+                "cumulative_seconds": 0.046882517000000005
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<method 'get' of 'dict' objects>",
+                "primitive_calls": 603005,
+                "calls": 603005,
+                "self_seconds": 0.046076574,
+                "cumulative_seconds": 0.046076574
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/core_solver.py",
+                "line": 280,
+                "function": "_placement_result",
+                "primitive_calls": 505,
+                "calls": 505,
+                "self_seconds": 0.0032106770000000003,
+                "cumulative_seconds": 0.040066364
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/domain/_validation.py",
+                "line": 6,
+                "function": "pose_array",
+                "primitive_calls": 6449,
+                "calls": 6449,
+                "self_seconds": 0.011414180000000001,
+                "cumulative_seconds": 0.039576376
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/floor.py",
+                "line": 57,
+                "function": "context_details",
+                "primitive_calls": 505,
+                "calls": 505,
+                "self_seconds": 0.0019089080000000002,
+                "cumulative_seconds": 0.039113782
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/cuda_solver.py",
+                "line": 110,
+                "function": "_with_diagnostics",
+                "primitive_calls": 512,
+                "calls": 512,
+                "self_seconds": 0.0006634690000000001,
+                "cumulative_seconds": 0.035814627
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/scored.py",
+                "line": 276,
+                "function": "evaluate",
+                "primitive_calls": 505,
+                "calls": 505,
+                "self_seconds": 0.004236963,
+                "cumulative_seconds": 0.033375061000000004
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/floor.py",
+                "line": 340,
+                "function": "_neighbor_mask",
+                "primitive_calls": 1010,
+                "calls": 1010,
+                "self_seconds": 0.009277750000000001,
+                "cumulative_seconds": 0.031723446
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/floor.py",
+                "line": 141,
+                "function": "_entry",
+                "primitive_calls": 505,
+                "calls": 505,
+                "self_seconds": 0.006928322000000001,
+                "cumulative_seconds": 0.030408556000000003
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/floor.py",
+                "line": 173,
+                "function": "_grid",
+                "primitive_calls": 1010,
+                "calls": 1010,
+                "self_seconds": 0.006646206,
+                "cumulative_seconds": 0.026139474000000003
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/core_solver.py",
+                "line": 243,
+                "function": "_problem",
+                "primitive_calls": 2029,
+                "calls": 2029,
+                "self_seconds": 0.004052483,
+                "cumulative_seconds": 0.026134149000000002
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/types.py",
+                "line": 117,
+                "function": "accept",
+                "primitive_calls": 1515,
+                "calls": 1515,
+                "self_seconds": 0.0008034470000000001,
+                "cumulative_seconds": 0.025563017
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/core_solver.py",
+                "line": 152,
+                "function": "native_config",
+                "primitive_calls": 2029,
+                "calls": 2029,
+                "self_seconds": 0.009832274,
+                "cumulative_seconds": 0.023915480000000003
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/types.py",
+                "line": 102,
+                "function": "__post_init__",
+                "primitive_calls": 1515,
+                "calls": 1515,
+                "self_seconds": 0.0013550480000000002,
+                "cumulative_seconds": 0.023650984
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/.direnv/python-3.12.3/lib/python3.12/site-packages/numpy/linalg/_linalg.py",
+                "line": 2598,
+                "function": "norm",
+                "primitive_calls": 11522,
+                "calls": 11522,
+                "self_seconds": 0.012253119000000002,
+                "cumulative_seconds": 0.023412750000000003
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/domain/geometry.py",
+                "line": 37,
+                "function": "transform_points",
+                "primitive_calls": 1017,
+                "calls": 1017,
+                "self_seconds": 0.008895233,
+                "cumulative_seconds": 0.022859596000000003
+              }
+            ],
+            "top_self": [
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-core/benchmarks/cuda_apps.py",
+                "line": 213,
+                "function": "timed_gpu",
+                "primitive_calls": 4,
+                "calls": 4,
+                "self_seconds": 0.5567142540000001,
+                "cumulative_seconds": 0.5574582760000001
+              },
+              {
+                "file": "/home/inrol-excavator/.pyenv/versions/3.12.3/lib/python3.12/copy.py",
+                "line": 118,
+                "function": "deepcopy",
+                "primitive_calls": 5944,
+                "calls": 300240,
+                "self_seconds": 0.136455722,
+                "cumulative_seconds": 0.273606523
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<method 'reduce' of 'numpy.ufunc' objects>",
+                "primitive_calls": 25256,
+                "calls": 25256,
+                "self_seconds": 0.061463102000000006,
+                "cumulative_seconds": 0.061463102000000006
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<method 'get' of 'dict' objects>",
+                "primitive_calls": 603005,
+                "calls": 603005,
+                "self_seconds": 0.046076574,
+                "cumulative_seconds": 0.046076574
+              },
+              {
+                "file": "/home/inrol-excavator/.pyenv/versions/3.12.3/lib/python3.12/copy.py",
+                "line": 217,
+                "function": "_deepcopy_dict",
+                "primitive_calls": 5944,
+                "calls": 16138,
+                "self_seconds": 0.036988147,
+                "cumulative_seconds": 0.26430578600000004
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/floor.py",
+                "line": 218,
+                "function": "_volume_columns",
+                "primitive_calls": 1432,
+                "calls": 1432,
+                "self_seconds": 0.034738456,
+                "cumulative_seconds": 0.05275607
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<built-in method builtins.id>",
+                "primitive_calls": 371599,
+                "calls": 371599,
+                "self_seconds": 0.018283240000000003,
+                "cumulative_seconds": 0.018283240000000003
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/core_solver.py",
+                "line": 317,
+                "function": "_scheduled_config",
+                "primitive_calls": 2029,
+                "calls": 2029,
+                "self_seconds": 0.012800318000000002,
+                "cumulative_seconds": 0.053294988
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/.direnv/python-3.12.3/lib/python3.12/site-packages/numpy/linalg/_linalg.py",
+                "line": 2598,
+                "function": "norm",
+                "primitive_calls": 11522,
+                "calls": 11522,
+                "self_seconds": 0.012253119000000002,
+                "cumulative_seconds": 0.023412750000000003
+              },
+              {
+                "file": "/home/inrol-excavator/.pyenv/versions/3.12.3/lib/python3.12/copy.py",
+                "line": 172,
+                "function": "_deepcopy_atomic",
+                "primitive_calls": 263682,
+                "calls": 263682,
+                "self_seconds": 0.011907625000000002,
+                "cumulative_seconds": 0.011907625000000002
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/domain/_validation.py",
+                "line": 6,
+                "function": "pose_array",
+                "primitive_calls": 6449,
+                "calls": 6449,
+                "self_seconds": 0.011414180000000001,
+                "cumulative_seconds": 0.039576376
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<built-in method builtins.setattr>",
+                "primitive_calls": 117682,
+                "calls": 117682,
+                "self_seconds": 0.011412984000000001,
+                "cumulative_seconds": 0.011412984000000001
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/cuda_solver.py",
+                "line": 46,
+                "function": "_solve_chunk",
+                "primitive_calls": 1,
+                "calls": 1,
+                "self_seconds": 0.010957496,
+                "cumulative_seconds": 0.7497181110000001
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/.direnv/python-3.12.3/lib/python3.12/site-packages/numpy/_core/fromnumeric.py",
+                "line": 86,
+                "function": "_wrapreduction_any_all",
+                "primitive_calls": 15306,
+                "calls": 15306,
+                "self_seconds": 0.010003842,
+                "cumulative_seconds": 0.020914325
+              },
+              {
+                "file": "/home/inrol-excavator/.pyenv/versions/3.12.3/lib/python3.12/copy.py",
+                "line": 231,
+                "function": "_keep_alive",
+                "primitive_calls": 34026,
+                "calls": 34026,
+                "self_seconds": 0.009857497,
+                "cumulative_seconds": 0.014513705000000002
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/core_solver.py",
+                "line": 152,
+                "function": "native_config",
+                "primitive_calls": 2029,
+                "calls": 2029,
+                "self_seconds": 0.009832274,
+                "cumulative_seconds": 0.023915480000000003
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/floor.py",
+                "line": 340,
+                "function": "_neighbor_mask",
+                "primitive_calls": 1010,
+                "calls": 1010,
+                "self_seconds": 0.009277750000000001,
+                "cumulative_seconds": 0.031723446
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/domain/geometry.py",
+                "line": 37,
+                "function": "transform_points",
+                "primitive_calls": 1017,
+                "calls": 1017,
+                "self_seconds": 0.008895233,
+                "cumulative_seconds": 0.022859596000000003
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/floor.py",
+                "line": 141,
+                "function": "_entry",
+                "primitive_calls": 505,
+                "calls": 505,
+                "self_seconds": 0.006928322000000001,
+                "cumulative_seconds": 0.030408556000000003
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/floor.py",
+                "line": 173,
+                "function": "_grid",
+                "primitive_calls": 1010,
+                "calls": 1010,
+                "self_seconds": 0.006646206,
+                "cumulative_seconds": 0.026139474000000003
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/.direnv/python-3.12.3/lib/python3.12/site-packages/numpy/lib/_stride_tricks_impl.py",
+                "line": 373,
+                "function": "_broadcast_to",
+                "primitive_calls": 2020,
+                "calls": 2020,
+                "self_seconds": 0.0066134060000000005,
+                "cumulative_seconds": 0.009189262
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/domain/geometry.py",
+                "line": 8,
+                "function": "quaternion_matrix",
+                "primitive_calls": 1522,
+                "calls": 1522,
+                "self_seconds": 0.006594771,
+                "cumulative_seconds": 0.011443651
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<built-in method numpy.array>",
+                "primitive_calls": 19982,
+                "calls": 19982,
+                "self_seconds": 0.0064092,
+                "cumulative_seconds": 0.0065891840000000005
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<built-in method numpy.asarray>",
+                "primitive_calls": 30130,
+                "calls": 30130,
+                "self_seconds": 0.005557423000000001,
+                "cumulative_seconds": 0.005557423000000001
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/domain/object.py",
+                "line": 66,
+                "function": "mesh_arrays",
+                "primitive_calls": 1010,
+                "calls": 1010,
+                "self_seconds": 0.005457320000000001,
+                "cumulative_seconds": 0.007013717
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<built-in method builtins.sum>",
+                "primitive_calls": 18261,
+                "calls": 18261,
+                "self_seconds": 0.005259482,
+                "cumulative_seconds": 0.007755672000000001
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/.direnv/python-3.12.3/lib/python3.12/site-packages/numpy/lib/_arraypad_impl.py",
+                "line": 546,
+                "function": "pad",
+                "primitive_calls": 1010,
+                "calls": 1010,
+                "self_seconds": 0.005186642,
+                "cumulative_seconds": 0.022157101000000002
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<method 'copy' of 'numpy.ndarray' objects>",
+                "primitive_calls": 18841,
+                "calls": 18841,
+                "self_seconds": 0.005170893,
+                "cumulative_seconds": 0.005170893
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<method 'append' of 'list' objects>",
+                "primitive_calls": 49041,
+                "calls": 49041,
+                "self_seconds": 0.004602743,
+                "cumulative_seconds": 0.004602743
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/floor.py",
+                "line": 96,
+                "function": "_reject_at_layer",
+                "primitive_calls": 505,
+                "calls": 505,
+                "self_seconds": 0.00455874,
+                "cumulative_seconds": 0.12200375000000001
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/.direnv/python-3.12.3/lib/python3.12/site-packages/numpy/_core/fromnumeric.py",
+                "line": 2548,
+                "function": "all",
+                "primitive_calls": 10505,
+                "calls": 10505,
+                "self_seconds": 0.004483386000000001,
+                "cumulative_seconds": 0.019097761
+              },
+              {
+                "file": "/home/inrol-excavator/.pyenv/versions/3.12.3/lib/python3.12/copy.py",
+                "line": 191,
+                "function": "_deepcopy_list",
+                "primitive_calls": 12719,
+                "calls": 12719,
+                "self_seconds": 0.004373216,
+                "cumulative_seconds": 0.016785608
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<method 'dot' of 'numpy.ndarray' objects>",
+                "primitive_calls": 11017,
+                "calls": 11017,
+                "self_seconds": 0.004332232,
+                "cumulative_seconds": 0.004332232
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/scored.py",
+                "line": 276,
+                "function": "evaluate",
+                "primitive_calls": 505,
+                "calls": 505,
+                "self_seconds": 0.004236963,
+                "cumulative_seconds": 0.033375061000000004
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/core_solver.py",
+                "line": 243,
+                "function": "_problem",
+                "primitive_calls": 2029,
+                "calls": 2029,
+                "self_seconds": 0.004052483,
+                "cumulative_seconds": 0.026134149000000002
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/planning/scene.py",
+                "line": 27,
+                "function": "__post_init__",
+                "primitive_calls": 2029,
+                "calls": 2029,
+                "self_seconds": 0.003938592,
+                "cumulative_seconds": 0.012629444
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/.direnv/python-3.12.3/lib/python3.12/site-packages/numpy/lib/_function_base_impl.py",
+                "line": 5050,
+                "function": "meshgrid",
+                "primitive_calls": 1010,
+                "calls": 1010,
+                "self_seconds": 0.003930959,
+                "cumulative_seconds": 0.018360908000000002
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/planning/scene.py",
+                "line": 62,
+                "function": "build",
+                "primitive_calls": 2029,
+                "calls": 2029,
+                "self_seconds": 0.003921218000000001,
+                "cumulative_seconds": 0.007350629000000001
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<method 'items' of 'dict' objects>",
+                "primitive_calls": 35318,
+                "calls": 35318,
+                "self_seconds": 0.0037785020000000004,
+                "cumulative_seconds": 0.0037785020000000004
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/.direnv/python-3.12.3/lib/python3.12/site-packages/numpy/lib/_arraypad_impl.py",
+                "line": 87,
+                "function": "_pad_simple",
+                "primitive_calls": 1010,
+                "calls": 1010,
+                "self_seconds": 0.0037487410000000003,
+                "cumulative_seconds": 0.005177477000000001
+              }
+            ]
+          },
+          "profile_path": "/tmp/host-calls-empty.repeat-1.prof",
+          "records_sha256": "5386489b33c74697e03947dd4d4a5c580b24a7a738f9d6ec86a1146c24372c6c",
+          "prof_sha256": "e93abf49d43a981ba28d1f1307adb2b6819914e475dc3a1c7c62360202626322"
+        }
+      ]
+    },
+    "scene22-phases": {
+      "mode": "throughput",
+      "backend": "cuda",
+      "batch": 512,
+      "seed": 0,
+      "seconds_per_search": 20,
+      "core": {
+        "revision": "cca339b793c8791a8e32c78c4fcee9414a94e117",
+        "tracked_diff_sha256": "fc132110af0a93a4a10e1f7f2c864e89660ef30fa12355a113f7f4f9638ee079"
+      },
+      "binary": {
+        "path": "/home/inrol-excavator/workspace/stacking/stacking-core/build-cuda/python/stacking_core/_native.cpython-312-x86_64-linux-gnu.so",
+        "sha256": "535160e4688302de7943e301389dc557aef0943912f64a7189dd1cd7aa62cdba",
+        "harness_sha256": "0d1c17d6bead7dd788097a4327c85f1ad90cd6147627f958114b4669ce858a05"
+      },
+      "apps": {
+        "revision": "3359cf6d41c8bd6af74ada5a967eb4ca0811053c",
+        "tracked_diff_sha256": "39194c09b31c7ebe0deefbe4ac776c98791b7a9c20b30003d49ec87b3b007204"
+      },
+      "object_count": 49,
+      "harness_sha256": "432669d89e951169a2915abae66cb8ce0a96e8877a53e37dc8857146092a474c",
+      "scene": "benchmarks/scenes/excavator-recorded22.json",
+      "host_profile": "phases",
+      "notes": "Unmodified app geometry/tolerances. CUDA timed runs assert zero CPU pose solves; simulation remains CPU.",
+      "apps_sources_sha256": {
+        "apps/excavator/config/action_generation.yml": "1882497d2d8f98510d0df5b8e8418c4441214215c2be647222f90cda3c718258",
+        "apps/excavator/config/environment.yml": "78fda3822f4f2fea563d8d084b83a4be59b0c54daa358af668e93aa13550d14d",
+        "apps/excavator/config/inventory.yml": "a29b2d875b6d5599dc3949194dbf297465010fd7f27382b6182ffa78d30ea29a",
+        "apps/excavator/config/mcts.yml": "b759df58fcf8d10a1e4d9d1ce853158fdf769fa2d1ffcb171712f87c42eb2b4f",
+        "apps/excavator/config/perception.yml": "b4cee7c52ddfffe3580fd7d322fbe1d3f888344bf644c6ec9531fa5f6f66a53a",
+        "apps/excavator/config/planning.yml": "c3060120c41a230591a94a76a47c755b7695e1e3dd6e9ee0f7760c1c3588f46f",
+        "apps/excavator/config/solvers/grasp.yml": "83c2161d243318c35c94e5e7093bbabaa561c93ac18a72ddb0e575e8762f31d8",
+        "apps/excavator/config/solvers/motion.yml": "904119038f79dbe5bf9889089688417c4541664f84efc0658b721365fcb9aae4",
+        "apps/excavator/config/solvers/posegen.yml": "b4aac447f98d70746101742e4f30ea579e7bb4f69346f4577ad2cda485766752",
+        "apps/excavator/config/solvers/simulation.yml": "1364baa0eb0d76f0afb416bce9f2b4d5cb2f0076868ffa6d277a7b4198e7cacf",
+        "apps/excavator/config/visualization.yml": "5784f36864378519ba59324d075211b196a9ad8e6064fae95adfb5b01a4bdc31",
+        "packages/stacking-common/src/stacking_common/actions/__init__.py": "f23a3f046f4a8ad9039f28a3139174455e6badf870e970148c42f468b74171ae",
+        "packages/stacking-common/src/stacking_common/actions/_scored_floor.py": "d95431ead40c971c9fd060d8eff3460eb7f13bbda3b2fccadfd177feb6598f15",
+        "packages/stacking-common/src/stacking_common/actions/_support_maps.py": "af84d4efb2d1802db6c059a0059ba2f8f9482d429d5b5cbfc9bb1f59d4ad3c82",
+        "packages/stacking-common/src/stacking_common/actions/cem.py": "01c4d933714fa1f947b9351926af9f6357a136324218b3e3d18916f85e3adbf6",
+        "packages/stacking-common/src/stacking_common/actions/config.py": "97788226298b36cc5fa8f2732fea5d1a81a0a0c34470006c26423c1445ee4861",
+        "packages/stacking-common/src/stacking_common/actions/contracts.py": "8ff3cd8d8efc4a9badcc6ee47ab65df4caf36c5ce725423e8ccd580a5bd0e427",
+        "packages/stacking-common/src/stacking_common/actions/core_solver.py": "0b39942a882bfd81ade5c2696a0b4ad5378f0769266fbcef2261510228d410a2",
+        "packages/stacking-common/src/stacking_common/actions/cuda_solver.py": "65a7fd0d990e4c44491589c08b0ded4caba8375cd1533eea4c8ad664cecb6c6e",
+        "packages/stacking-common/src/stacking_common/actions/filtering.py": "7b660f469d983469d01ee6854c57fb5a2ef09f3a9173e16862b2a015059e72c8",
+        "packages/stacking-common/src/stacking_common/actions/floor.py": "06c777e5b4f669daaa81c8a8a32bc83fdd080bd59f9a553266f183d9b4d9885d",
+        "packages/stacking-common/src/stacking_common/actions/generator.py": "01af474a5e2a92522cb227f98f749f4cfa47d50e5c064d77a405cf14a185366a",
+        "packages/stacking-common/src/stacking_common/actions/initialization.py": "ff2b9c2f2838464ab9307263ba008df3631e4551d9e0d264e099b1f3da4ba376",
+        "packages/stacking-common/src/stacking_common/actions/orientation.py": "51a4d4012b4b96da31ef69787c0af11253e70f93659602c1f7c39e4e5d88c3a6",
+        "packages/stacking-common/src/stacking_common/actions/planar.py": "ccad336807408104cabe11ae622092426df9b94f8312a670d2039d8be5f6cd61",
+        "packages/stacking-common/src/stacking_common/actions/ply_height.py": "b21a571ace640dd1e65fba8092de92a72856dd378369167246be85fa23dd2a7b",
+        "packages/stacking-common/src/stacking_common/actions/scored.py": "4a6ec3748708f406626b8f19f01e8f4886aac4dd3158fafd96837e41f3de1c5a",
+        "packages/stacking-common/src/stacking_common/actions/types.py": "ba6da274a63bf0cb9fbe4636fd736a8a15ed13c8919d0206c1cde31c1292955e"
+      },
+      "proposal_count": 512,
+      "proposal_sha256": "46ce92900bd095c57b61619b8d4242f78562f3e6d429967331567bd82071c118",
+      "workspace_bytes": 3049019396,
+      "process_vram_after_setup_mib": 3042.0,
+      "median_seconds": 7.256955106044188,
+      "median_proposals_per_second": 70.55300639431603,
+      "median_usable_per_second": 65.3166504509879,
+      "median_accepted_per_second": 25.217187832343427,
+      "deterministic_records": true,
+      "exact_reference_match": true,
+      "raw_report_sha256": "e6e6b9e2e7e6b15ad2b83ef78141789497ffca99928d4b50b2c80a32723317b3",
+      "runs": [
+        {
+          "repeat": 0,
+          "seconds": 7.243016595952213,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 4,
+          "gpu_seconds": 4.036904249922372,
+          "gpu_stage_statuses": {
+            "iteration_limit": 78,
+            "converged": 1570,
+            "geometry_failure": 38,
+            "precision_limit": 271
+          },
+          "gpu_batches": [
+            {
+              "size": 512,
+              "seconds": 0.24232141894754022
+            },
+            {
+              "size": 491,
+              "seconds": 1.1752138559240848
+            },
+            {
+              "size": 480,
+              "seconds": 1.287862120079808
+            },
+            {
+              "size": 474,
+              "seconds": 1.3315068549709395
+            }
+          ],
+          "pose_candidates": 512,
+          "pose_accepted": 183,
+          "invalid_results": 38,
+          "gpu_failures": {
+            "geometry_failure": 38
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 474,
+          "proposals_per_second": 70.688779076681,
+          "usable_per_second": 65.44234625458358,
+          "accepted_per_second": 25.26571595904809,
+          "process_vram_mib": 3048.0,
+          "host_timing": {
+            "phases": {
+              "initialization": {
+                "calls": 512,
+                "inclusive_seconds": 1.293873728485778,
+                "exclusive_seconds": 1.293873728485778
+              },
+              "scene_construction": {
+                "calls": 1957,
+                "inclusive_seconds": 0.04273900727275759,
+                "exclusive_seconds": 0.04273900727275759
+              },
+              "problem_construction": {
+                "calls": 1957,
+                "inclusive_seconds": 0.27864276024047285,
+                "exclusive_seconds": 0.23590375296771526
+              },
+              "scheduled_config": {
+                "calls": 1957,
+                "inclusive_seconds": 0.02466210618149489,
+                "exclusive_seconds": 0.02466210618149489
+              },
+              "native_solve": {
+                "calls": 4,
+                "inclusive_seconds": 4.037285349913873,
+                "exclusive_seconds": 4.037285349913873
+              },
+              "result_diagnostics": {
+                "calls": 512,
+                "inclusive_seconds": 0.10996111831627786,
+                "exclusive_seconds": 0.10996111831627786
+              },
+              "result_conversion": {
+                "calls": 474,
+                "inclusive_seconds": 0.2376616874244064,
+                "exclusive_seconds": 0.2376616874244064
+              },
+              "continuation": {
+                "calls": 1,
+                "inclusive_seconds": 4.785912848892622,
+                "exclusive_seconds": 0.0976998268160969
+              },
+              "filter_0_PosegenFeasibilityFilter": {
+                "calls": 474,
+                "inclusive_seconds": 0.003183001303113997,
+                "exclusive_seconds": 0.003183001303113997
+              },
+              "filter_1_ActiveFloorFilter": {
+                "calls": 438,
+                "inclusive_seconds": 0.9109235624782741,
+                "exclusive_seconds": 0.9109235624782741
+              },
+              "candidate_output": {
+                "calls": 512,
+                "inclusive_seconds": 1.1485506729222834,
+                "exclusive_seconds": 0.225312817026861
+              },
+              "filter_2_TargetXYOverlapFilter": {
+                "calls": 185,
+                "inclusive_seconds": 0.009131292114034295,
+                "exclusive_seconds": 0.009131292114034295
+              }
+            },
+            "unattributed_seconds": 0.01467934565152973
+          },
+          "records_sha256": "0de76bb4555e7b9aecf5f1c56c133c6e1627aad4a187b613e921bbf03d715026"
+        },
+        {
+          "repeat": 1,
+          "seconds": 7.232818837976083,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 4,
+          "gpu_seconds": 4.046534552006051,
+          "gpu_stage_statuses": {
+            "iteration_limit": 78,
+            "converged": 1570,
+            "geometry_failure": 38,
+            "precision_limit": 271
+          },
+          "gpu_batches": [
+            {
+              "size": 512,
+              "seconds": 0.24191280303057283
+            },
+            {
+              "size": 491,
+              "seconds": 1.177806223044172
+            },
+            {
+              "size": 480,
+              "seconds": 1.2854493779595941
+            },
+            {
+              "size": 474,
+              "seconds": 1.341366147971712
+            }
+          ],
+          "pose_candidates": 512,
+          "pose_accepted": 183,
+          "invalid_results": 38,
+          "gpu_failures": {
+            "geometry_failure": 38
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 474,
+          "proposals_per_second": 70.78844520641553,
+          "usable_per_second": 65.53461528875188,
+          "accepted_per_second": 25.3013388140118,
+          "process_vram_mib": 3048.0,
+          "host_timing": {
+            "phases": {
+              "initialization": {
+                "calls": 512,
+                "inclusive_seconds": 1.2944897813722491,
+                "exclusive_seconds": 1.2944897813722491
+              },
+              "scene_construction": {
+                "calls": 1957,
+                "inclusive_seconds": 0.04243127617519349,
+                "exclusive_seconds": 0.04243127617519349
+              },
+              "problem_construction": {
+                "calls": 1957,
+                "inclusive_seconds": 0.2781062867725268,
+                "exclusive_seconds": 0.2356750105973333
+              },
+              "scheduled_config": {
+                "calls": 1957,
+                "inclusive_seconds": 0.024131587706506252,
+                "exclusive_seconds": 0.024131587706506252
+              },
+              "native_solve": {
+                "calls": 4,
+                "inclusive_seconds": 4.046852120896801,
+                "exclusive_seconds": 4.046852120896801
+              },
+              "result_diagnostics": {
+                "calls": 512,
+                "inclusive_seconds": 0.11030355468392372,
+                "exclusive_seconds": 0.11030355468392372
+              },
+              "result_conversion": {
+                "calls": 474,
+                "inclusive_seconds": 0.23996337596327066,
+                "exclusive_seconds": 0.23996337596327066
+              },
+              "continuation": {
+                "calls": 1,
+                "inclusive_seconds": 4.797864250023849,
+                "exclusive_seconds": 0.09850732400082052
+              },
+              "filter_0_PosegenFeasibilityFilter": {
+                "calls": 474,
+                "inclusive_seconds": 0.0031384165631607175,
+                "exclusive_seconds": 0.0031384165631607175
+              },
+              "filter_1_ActiveFloorFilter": {
+                "calls": 438,
+                "inclusive_seconds": 0.9040036771912128,
+                "exclusive_seconds": 0.9040036771912128
+              },
+              "candidate_output": {
+                "calls": 512,
+                "inclusive_seconds": 1.1156375092687085,
+                "exclusive_seconds": 0.19975349272135645
+              },
+              "filter_2_TargetXYOverlapFilter": {
+                "calls": 185,
+                "inclusive_seconds": 0.008741922792978585,
+                "exclusive_seconds": 0.008741922792978585
+              }
+            },
+            "unattributed_seconds": 0.024827297311276197
+          },
+          "records_sha256": "0de76bb4555e7b9aecf5f1c56c133c6e1627aad4a187b613e921bbf03d715026"
+        },
+        {
+          "repeat": 2,
+          "seconds": 7.256955106044188,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 4,
+          "gpu_seconds": 4.0494618121301755,
+          "gpu_stage_statuses": {
+            "iteration_limit": 78,
+            "converged": 1570,
+            "geometry_failure": 38,
+            "precision_limit": 271
+          },
+          "gpu_batches": [
+            {
+              "size": 512,
+              "seconds": 0.24458836705889553
+            },
+            {
+              "size": 491,
+              "seconds": 1.1754200389841571
+            },
+            {
+              "size": 480,
+              "seconds": 1.276540890103206
+            },
+            {
+              "size": 474,
+              "seconds": 1.3529125159839168
+            }
+          ],
+          "pose_candidates": 512,
+          "pose_accepted": 183,
+          "invalid_results": 38,
+          "gpu_failures": {
+            "geometry_failure": 38
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 474,
+          "proposals_per_second": 70.55300639431603,
+          "usable_per_second": 65.3166504509879,
+          "accepted_per_second": 25.217187832343427,
+          "process_vram_mib": 3048.0,
+          "host_timing": {
+            "phases": {
+              "initialization": {
+                "calls": 512,
+                "inclusive_seconds": 1.2874350420897827,
+                "exclusive_seconds": 1.2874350420897827
+              },
+              "scene_construction": {
+                "calls": 1957,
+                "inclusive_seconds": 0.042487340862862766,
+                "exclusive_seconds": 0.042487340862862766
+              },
+              "problem_construction": {
+                "calls": 1957,
+                "inclusive_seconds": 0.2746310968650505,
+                "exclusive_seconds": 0.23214375600218773
+              },
+              "scheduled_config": {
+                "calls": 1957,
+                "inclusive_seconds": 0.02368156029842794,
+                "exclusive_seconds": 0.02368156029842794
+              },
+              "native_solve": {
+                "calls": 4,
+                "inclusive_seconds": 4.049792706035078,
+                "exclusive_seconds": 4.049792706035078
+              },
+              "result_diagnostics": {
+                "calls": 512,
+                "inclusive_seconds": 0.11061658069957048,
+                "exclusive_seconds": 0.11061658069957048
+              },
+              "result_conversion": {
+                "calls": 474,
+                "inclusive_seconds": 0.26208649028558284,
+                "exclusive_seconds": 0.26208649028558284
+              },
+              "continuation": {
+                "calls": 1,
+                "inclusive_seconds": 4.819815677008592,
+                "exclusive_seconds": 0.09900724282488227
+              },
+              "filter_0_PosegenFeasibilityFilter": {
+                "calls": 474,
+                "inclusive_seconds": 0.003171850461512804,
+                "exclusive_seconds": 0.003171850461512804
+              },
+              "filter_1_ActiveFloorFilter": {
+                "calls": 438,
+                "inclusive_seconds": 0.908009255072102,
+                "exclusive_seconds": 0.908009255072102
+              },
+              "candidate_output": {
+                "calls": 512,
+                "inclusive_seconds": 1.12235049251467,
+                "exclusive_seconds": 0.20241251692641526
+              },
+              "filter_2_TargetXYOverlapFilter": {
+                "calls": 185,
+                "inclusive_seconds": 0.008756870054639876,
+                "exclusive_seconds": 0.008756870054639876
+              }
+            },
+            "unattributed_seconds": 0.027353894431144
+          },
+          "records_sha256": "0de76bb4555e7b9aecf5f1c56c133c6e1627aad4a187b613e921bbf03d715026"
+        },
+        {
+          "repeat": 3,
+          "seconds": 7.285488644032739,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 4,
+          "gpu_seconds": 4.056812292896211,
+          "gpu_stage_statuses": {
+            "iteration_limit": 78,
+            "converged": 1570,
+            "geometry_failure": 38,
+            "precision_limit": 271
+          },
+          "gpu_batches": [
+            {
+              "size": 512,
+              "seconds": 0.2504267629701644
+            },
+            {
+              "size": 491,
+              "seconds": 1.1853232759749517
+            },
+            {
+              "size": 480,
+              "seconds": 1.274867634056136
+            },
+            {
+              "size": 474,
+              "seconds": 1.346194619894959
+            }
+          ],
+          "pose_candidates": 512,
+          "pose_accepted": 183,
+          "invalid_results": 38,
+          "gpu_failures": {
+            "geometry_failure": 38
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 474,
+          "proposals_per_second": 70.27668630289601,
+          "usable_per_second": 65.06083849135294,
+          "accepted_per_second": 25.11842498716791,
+          "process_vram_mib": 3048.0,
+          "host_timing": {
+            "phases": {
+              "initialization": {
+                "calls": 512,
+                "inclusive_seconds": 1.2940518278628588,
+                "exclusive_seconds": 1.2940518278628588
+              },
+              "scene_construction": {
+                "calls": 1957,
+                "inclusive_seconds": 0.043021297198720276,
+                "exclusive_seconds": 0.043021297198720276
+              },
+              "problem_construction": {
+                "calls": 1957,
+                "inclusive_seconds": 0.2792195095680654,
+                "exclusive_seconds": 0.23619821236934513
+              },
+              "scheduled_config": {
+                "calls": 1957,
+                "inclusive_seconds": 0.024539710953831673,
+                "exclusive_seconds": 0.024539710953831673
+              },
+              "native_solve": {
+                "calls": 4,
+                "inclusive_seconds": 4.057148667052388,
+                "exclusive_seconds": 4.057148667052388
+              },
+              "result_diagnostics": {
+                "calls": 512,
+                "inclusive_seconds": 0.11110358743462712,
+                "exclusive_seconds": 0.11110358743462712
+              },
+              "result_conversion": {
+                "calls": 474,
+                "inclusive_seconds": 0.2703268239274621,
+                "exclusive_seconds": 0.2703268239274621
+              },
+              "continuation": {
+                "calls": 1,
+                "inclusive_seconds": 4.841891934978776,
+                "exclusive_seconds": 0.0995536360424012
+              },
+              "filter_0_PosegenFeasibilityFilter": {
+                "calls": 474,
+                "inclusive_seconds": 0.0032527761068195105,
+                "exclusive_seconds": 0.0032527761068195105
+              },
+              "filter_1_ActiveFloorFilter": {
+                "calls": 438,
+                "inclusive_seconds": 0.9047374166548252,
+                "exclusive_seconds": 0.9047374166548252
+              },
+              "candidate_output": {
+                "calls": 512,
+                "inclusive_seconds": 1.1209638466825709,
+                "exclusive_seconds": 0.20309611386619508
+              },
+              "filter_2_TargetXYOverlapFilter": {
+                "calls": 185,
+                "inclusive_seconds": 0.009877540054731071,
+                "exclusive_seconds": 0.009877540054731071
+              }
+            },
+            "unattributed_seconds": 0.028581034508533776
+          },
+          "records_sha256": "0de76bb4555e7b9aecf5f1c56c133c6e1627aad4a187b613e921bbf03d715026"
+        }
+      ]
+    },
+    "scene22-calls": {
+      "mode": "throughput",
+      "backend": "cuda",
+      "batch": 512,
+      "seed": 0,
+      "seconds_per_search": 20,
+      "core": {
+        "revision": "cca339b793c8791a8e32c78c4fcee9414a94e117",
+        "tracked_diff_sha256": "fc132110af0a93a4a10e1f7f2c864e89660ef30fa12355a113f7f4f9638ee079"
+      },
+      "binary": {
+        "path": "/home/inrol-excavator/workspace/stacking/stacking-core/build-cuda/python/stacking_core/_native.cpython-312-x86_64-linux-gnu.so",
+        "sha256": "535160e4688302de7943e301389dc557aef0943912f64a7189dd1cd7aa62cdba",
+        "harness_sha256": "0d1c17d6bead7dd788097a4327c85f1ad90cd6147627f958114b4669ce858a05"
+      },
+      "apps": {
+        "revision": "3359cf6d41c8bd6af74ada5a967eb4ca0811053c",
+        "tracked_diff_sha256": "39194c09b31c7ebe0deefbe4ac776c98791b7a9c20b30003d49ec87b3b007204"
+      },
+      "object_count": 49,
+      "harness_sha256": "432669d89e951169a2915abae66cb8ce0a96e8877a53e37dc8857146092a474c",
+      "scene": "benchmarks/scenes/excavator-recorded22.json",
+      "host_profile": "calls",
+      "notes": "Unmodified app geometry/tolerances. CUDA timed runs assert zero CPU pose solves; simulation remains CPU.",
+      "apps_sources_sha256": {
+        "apps/excavator/config/action_generation.yml": "1882497d2d8f98510d0df5b8e8418c4441214215c2be647222f90cda3c718258",
+        "apps/excavator/config/environment.yml": "78fda3822f4f2fea563d8d084b83a4be59b0c54daa358af668e93aa13550d14d",
+        "apps/excavator/config/inventory.yml": "a29b2d875b6d5599dc3949194dbf297465010fd7f27382b6182ffa78d30ea29a",
+        "apps/excavator/config/mcts.yml": "b759df58fcf8d10a1e4d9d1ce853158fdf769fa2d1ffcb171712f87c42eb2b4f",
+        "apps/excavator/config/perception.yml": "b4cee7c52ddfffe3580fd7d322fbe1d3f888344bf644c6ec9531fa5f6f66a53a",
+        "apps/excavator/config/planning.yml": "c3060120c41a230591a94a76a47c755b7695e1e3dd6e9ee0f7760c1c3588f46f",
+        "apps/excavator/config/solvers/grasp.yml": "83c2161d243318c35c94e5e7093bbabaa561c93ac18a72ddb0e575e8762f31d8",
+        "apps/excavator/config/solvers/motion.yml": "904119038f79dbe5bf9889089688417c4541664f84efc0658b721365fcb9aae4",
+        "apps/excavator/config/solvers/posegen.yml": "b4aac447f98d70746101742e4f30ea579e7bb4f69346f4577ad2cda485766752",
+        "apps/excavator/config/solvers/simulation.yml": "1364baa0eb0d76f0afb416bce9f2b4d5cb2f0076868ffa6d277a7b4198e7cacf",
+        "apps/excavator/config/visualization.yml": "5784f36864378519ba59324d075211b196a9ad8e6064fae95adfb5b01a4bdc31",
+        "packages/stacking-common/src/stacking_common/actions/__init__.py": "f23a3f046f4a8ad9039f28a3139174455e6badf870e970148c42f468b74171ae",
+        "packages/stacking-common/src/stacking_common/actions/_scored_floor.py": "d95431ead40c971c9fd060d8eff3460eb7f13bbda3b2fccadfd177feb6598f15",
+        "packages/stacking-common/src/stacking_common/actions/_support_maps.py": "af84d4efb2d1802db6c059a0059ba2f8f9482d429d5b5cbfc9bb1f59d4ad3c82",
+        "packages/stacking-common/src/stacking_common/actions/cem.py": "01c4d933714fa1f947b9351926af9f6357a136324218b3e3d18916f85e3adbf6",
+        "packages/stacking-common/src/stacking_common/actions/config.py": "97788226298b36cc5fa8f2732fea5d1a81a0a0c34470006c26423c1445ee4861",
+        "packages/stacking-common/src/stacking_common/actions/contracts.py": "8ff3cd8d8efc4a9badcc6ee47ab65df4caf36c5ce725423e8ccd580a5bd0e427",
+        "packages/stacking-common/src/stacking_common/actions/core_solver.py": "0b39942a882bfd81ade5c2696a0b4ad5378f0769266fbcef2261510228d410a2",
+        "packages/stacking-common/src/stacking_common/actions/cuda_solver.py": "65a7fd0d990e4c44491589c08b0ded4caba8375cd1533eea4c8ad664cecb6c6e",
+        "packages/stacking-common/src/stacking_common/actions/filtering.py": "7b660f469d983469d01ee6854c57fb5a2ef09f3a9173e16862b2a015059e72c8",
+        "packages/stacking-common/src/stacking_common/actions/floor.py": "06c777e5b4f669daaa81c8a8a32bc83fdd080bd59f9a553266f183d9b4d9885d",
+        "packages/stacking-common/src/stacking_common/actions/generator.py": "01af474a5e2a92522cb227f98f749f4cfa47d50e5c064d77a405cf14a185366a",
+        "packages/stacking-common/src/stacking_common/actions/initialization.py": "ff2b9c2f2838464ab9307263ba008df3631e4551d9e0d264e099b1f3da4ba376",
+        "packages/stacking-common/src/stacking_common/actions/orientation.py": "51a4d4012b4b96da31ef69787c0af11253e70f93659602c1f7c39e4e5d88c3a6",
+        "packages/stacking-common/src/stacking_common/actions/planar.py": "ccad336807408104cabe11ae622092426df9b94f8312a670d2039d8be5f6cd61",
+        "packages/stacking-common/src/stacking_common/actions/ply_height.py": "b21a571ace640dd1e65fba8092de92a72856dd378369167246be85fa23dd2a7b",
+        "packages/stacking-common/src/stacking_common/actions/scored.py": "4a6ec3748708f406626b8f19f01e8f4886aac4dd3158fafd96837e41f3de1c5a",
+        "packages/stacking-common/src/stacking_common/actions/types.py": "ba6da274a63bf0cb9fbe4636fd736a8a15ed13c8919d0206c1cde31c1292955e"
+      },
+      "proposal_count": 512,
+      "proposal_sha256": "46ce92900bd095c57b61619b8d4242f78562f3e6d429967331567bd82071c118",
+      "workspace_bytes": 3049019396,
+      "process_vram_after_setup_mib": 3042.0,
+      "median_seconds": 9.652165011968464,
+      "median_proposals_per_second": 53.04509396235267,
+      "median_usable_per_second": 49.108153394834304,
+      "median_accepted_per_second": 18.959476943575268,
+      "deterministic_records": true,
+      "exact_reference_match": true,
+      "raw_report_sha256": "b2973927222169f96881546fcf05f57aa635ba8005e9c13e517b2ad1a701eb21",
+      "runs": [
+        {
+          "repeat": 0,
+          "seconds": 7.217293682042509,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 4,
+          "gpu_seconds": 4.030305795837194,
+          "gpu_stage_statuses": {
+            "iteration_limit": 78,
+            "converged": 1570,
+            "geometry_failure": 38,
+            "precision_limit": 271
+          },
+          "gpu_batches": [
+            {
+              "size": 512,
+              "seconds": 0.24165707000065595
+            },
+            {
+              "size": 491,
+              "seconds": 1.173482793965377
+            },
+            {
+              "size": 480,
+              "seconds": 1.2849928599316627
+            },
+            {
+              "size": 474,
+              "seconds": 1.3301730719394982
+            }
+          ],
+          "pose_candidates": 512,
+          "pose_accepted": 183,
+          "invalid_results": 38,
+          "gpu_failures": {
+            "geometry_failure": 38
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 474,
+          "proposals_per_second": 70.94071857903154,
+          "usable_per_second": 65.67558712199404,
+          "accepted_per_second": 25.35576464836479,
+          "process_vram_mib": 3048.0,
+          "records_sha256": "0de76bb4555e7b9aecf5f1c56c133c6e1627aad4a187b613e921bbf03d715026"
+        },
+        {
+          "repeat": 1,
+          "seconds": 9.652165011968464,
+          "cpu_calls": 0,
+          "cpu_summed_seconds": 0.0,
+          "gpu_calls": 4,
+          "gpu_seconds": 4.088896905188449,
+          "gpu_stage_statuses": {
+            "iteration_limit": 78,
+            "converged": 1570,
+            "geometry_failure": 38,
+            "precision_limit": 271
+          },
+          "gpu_batches": [
+            {
+              "size": 512,
+              "seconds": 0.24537361599504948
+            },
+            {
+              "size": 491,
+              "seconds": 1.189733675098978
+            },
+            {
+              "size": 480,
+              "seconds": 1.302015191060491
+            },
+            {
+              "size": 474,
+              "seconds": 1.3517744230339304
+            }
+          ],
+          "pose_candidates": 512,
+          "pose_accepted": 183,
+          "invalid_results": 38,
+          "gpu_failures": {
+            "geometry_failure": 38
+          },
+          "cpu_retries": 0,
+          "retry_reasons": {},
+          "usable_results": 474,
+          "proposals_per_second": 53.04509396235267,
+          "usable_per_second": 49.108153394834304,
+          "accepted_per_second": 18.959476943575268,
+          "process_vram_mib": 3048.0,
+          "call_profile": {
+            "top_cumulative": [
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/generator.py",
+                "line": 161,
+                "function": "_build_jobs",
+                "primitive_calls": 1,
+                "calls": 1,
+                "self_seconds": 0.015037675,
+                "cumulative_seconds": 9.642755119
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/generator.py",
+                "line": 203,
+                "function": "_build_batched_jobs",
+                "primitive_calls": 1,
+                "calls": 1,
+                "self_seconds": 0.0007512770000000001,
+                "cumulative_seconds": 9.627716282
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/cuda_solver.py",
+                "line": 36,
+                "function": "solve_batch",
+                "primitive_calls": 1,
+                "calls": 1,
+                "self_seconds": 0.003983283000000001,
+                "cumulative_seconds": 6.105292446
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/cuda_solver.py",
+                "line": 46,
+                "function": "_solve_chunk",
+                "primitive_calls": 1,
+                "calls": 1,
+                "self_seconds": 0.03604562,
+                "cumulative_seconds": 6.099033027
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-core/benchmarks/cuda_apps.py",
+                "line": 213,
+                "function": "timed_gpu",
+                "primitive_calls": 4,
+                "calls": 4,
+                "self_seconds": 4.088955294000001,
+                "cumulative_seconds": 4.0896893290000005
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-core/benchmarks/cuda_apps.py",
+                "line": 225,
+                "function": "record",
+                "primitive_calls": 512,
+                "calls": 512,
+                "self_seconds": 0.003856093,
+                "cumulative_seconds": 2.108280674
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/generator.py",
+                "line": 250,
+                "function": "_finish_candidate",
+                "primitive_calls": 512,
+                "calls": 512,
+                "self_seconds": 0.0022422930000000002,
+                "cumulative_seconds": 2.103511164
+              },
+              {
+                "file": "/home/inrol-excavator/.pyenv/versions/3.12.3/lib/python3.12/copy.py",
+                "line": 118,
+                "function": "deepcopy",
+                "primitive_calls": 4081,
+                "calls": 1160310,
+                "self_seconds": 0.7961680550000001,
+                "cumulative_seconds": 1.9583232240000001
+              },
+              {
+                "file": "/home/inrol-excavator/.pyenv/versions/3.12.3/lib/python3.12/copy.py",
+                "line": 217,
+                "function": "_deepcopy_dict",
+                "primitive_calls": 4081,
+                "calls": 11125,
+                "self_seconds": 0.054620157,
+                "cumulative_seconds": 1.950853036
+              },
+              {
+                "file": "/home/inrol-excavator/.pyenv/versions/3.12.3/lib/python3.12/copy.py",
+                "line": 191,
+                "function": "_deepcopy_list",
+                "primitive_calls": 136272,
+                "calls": 136272,
+                "self_seconds": 0.164660375,
+                "cumulative_seconds": 1.5224560470000001
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/generator.py",
+                "line": 242,
+                "function": "_initialize_candidate",
+                "primitive_calls": 512,
+                "calls": 512,
+                "self_seconds": 0.000574955,
+                "cumulative_seconds": 1.413273154
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/ply_height.py",
+                "line": 80,
+                "function": "initialize",
+                "primitive_calls": 512,
+                "calls": 512,
+                "self_seconds": 0.038273612000000005,
+                "cumulative_seconds": 1.408694292
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/filtering.py",
+                "line": 23,
+                "function": "evaluate",
+                "primitive_calls": 438,
+                "calls": 438,
+                "self_seconds": 0.001642865,
+                "cumulative_seconds": 1.2915022120000001
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/floor.py",
+                "line": 38,
+                "function": "active_floor_rejection",
+                "primitive_calls": 438,
+                "calls": 438,
+                "self_seconds": 0.0036100180000000004,
+                "cumulative_seconds": 1.261282994
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/types.py",
+                "line": 128,
+                "function": "_owned",
+                "primitive_calls": 2911,
+                "calls": 2911,
+                "self_seconds": 0.005995518,
+                "cumulative_seconds": 1.2001952420000002
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/types.py",
+                "line": 69,
+                "function": "__post_init__",
+                "primitive_calls": 1302,
+                "calls": 1302,
+                "self_seconds": 0.003463985,
+                "cumulative_seconds": 1.185289505
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/floor.py",
+                "line": 57,
+                "function": "context_details",
+                "primitive_calls": 438,
+                "calls": 438,
+                "self_seconds": 0.010828579000000001,
+                "cumulative_seconds": 1.146282099
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<method 'reduce' of 'numpy.ufunc' objects>",
+                "primitive_calls": 231983,
+                "calls": 231983,
+                "self_seconds": 1.142620916,
+                "cumulative_seconds": 1.142620916
+              },
+              {
+                "file": "/home/inrol-excavator/.pyenv/versions/3.12.3/lib/python3.12/dataclasses.py",
+                "line": 1533,
+                "function": "replace",
+                "primitive_calls": 790,
+                "calls": 790,
+                "self_seconds": 0.002001803,
+                "cumulative_seconds": 0.727681423
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/floor.py",
+                "line": 188,
+                "function": "_mask",
+                "primitive_calls": 6132,
+                "calls": 6132,
+                "self_seconds": 0.013471034000000002,
+                "cumulative_seconds": 0.693539413
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/core_solver.py",
+                "line": 280,
+                "function": "_placement_result",
+                "primitive_calls": 474,
+                "calls": 474,
+                "self_seconds": 0.057087497,
+                "cumulative_seconds": 0.657320668
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/floor.py",
+                "line": 164,
+                "function": "_occupancy",
+                "primitive_calls": 876,
+                "calls": 876,
+                "self_seconds": 0.003288066,
+                "cumulative_seconds": 0.638111591
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/search/types.py",
+                "line": 130,
+                "function": "__post_init__",
+                "primitive_calls": 183,
+                "calls": 183,
+                "self_seconds": 0.000269102,
+                "cumulative_seconds": 0.581172405
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/floor.py",
+                "line": 218,
+                "function": "_volume_columns",
+                "primitive_calls": 15349,
+                "calls": 15349,
+                "self_seconds": 0.354692993,
+                "cumulative_seconds": 0.536927991
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/core_solver.py",
+                "line": 243,
+                "function": "_problem",
+                "primitive_calls": 1957,
+                "calls": 1957,
+                "self_seconds": 0.096316046,
+                "cumulative_seconds": 0.522592842
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<method 'max' of 'numpy.ndarray' objects>",
+                "primitive_calls": 11961,
+                "calls": 11961,
+                "self_seconds": 0.003091795,
+                "cumulative_seconds": 0.503888998
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<method 'min' of 'numpy.ndarray' objects>",
+                "primitive_calls": 11960,
+                "calls": 11960,
+                "self_seconds": 0.003208077,
+                "cumulative_seconds": 0.503406679
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/.direnv/python-3.12.3/lib/python3.12/site-packages/numpy/_core/_methods.py",
+                "line": 39,
+                "function": "_amax",
+                "primitive_calls": 11961,
+                "calls": 11961,
+                "self_seconds": 0.0015886160000000002,
+                "cumulative_seconds": 0.5007972030000001
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/.direnv/python-3.12.3/lib/python3.12/site-packages/numpy/_core/_methods.py",
+                "line": 43,
+                "function": "_amin",
+                "primitive_calls": 11960,
+                "calls": 11960,
+                "self_seconds": 0.0018174130000000001,
+                "cumulative_seconds": 0.500198602
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/floor.py",
+                "line": 141,
+                "function": "_entry",
+                "primitive_calls": 10074,
+                "calls": 10074,
+                "self_seconds": 0.10609070300000001,
+                "cumulative_seconds": 0.486449503
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/cuda_solver.py",
+                "line": 110,
+                "function": "_with_diagnostics",
+                "primitive_calls": 512,
+                "calls": 512,
+                "self_seconds": 0.0012654790000000001,
+                "cumulative_seconds": 0.466399434
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/domain/geometry.py",
+                "line": 37,
+                "function": "transform_points",
+                "primitive_calls": 21850,
+                "calls": 21850,
+                "self_seconds": 0.187345394,
+                "cumulative_seconds": 0.44541323600000005
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/domain/action.py",
+                "line": 26,
+                "function": "__post_init__",
+                "primitive_calls": 804,
+                "calls": 804,
+                "self_seconds": 0.00267256,
+                "cumulative_seconds": 0.40990220000000005
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/domain/action.py",
+                "line": 46,
+                "function": "copy",
+                "primitive_calls": 183,
+                "calls": 183,
+                "self_seconds": 0.0026226500000000002,
+                "cumulative_seconds": 0.39143301
+              },
+              {
+                "file": "/home/inrol-excavator/.pyenv/versions/3.12.3/lib/python3.12/copy.py",
+                "line": 231,
+                "function": "_keep_alive",
+                "primitive_calls": 891535,
+                "calls": 891535,
+                "self_seconds": 0.20661591,
+                "cumulative_seconds": 0.33340741300000004
+              },
+              {
+                "file": "<string>",
+                "line": 2,
+                "function": "__init__",
+                "primitive_calls": 45011,
+                "calls": 45011,
+                "self_seconds": 0.026505619,
+                "cumulative_seconds": 0.277326991
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/.direnv/python-3.12.3/lib/python3.12/site-packages/numpy/linalg/_linalg.py",
+                "line": 2598,
+                "function": "norm",
+                "primitive_calls": 156967,
+                "calls": 156967,
+                "self_seconds": 0.140959428,
+                "cumulative_seconds": 0.27577618600000003
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/planning/scene.py",
+                "line": 27,
+                "function": "__post_init__",
+                "primitive_calls": 45011,
+                "calls": 45011,
+                "self_seconds": 0.08039591900000001,
+                "cumulative_seconds": 0.25082137200000004
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/domain/geometry.py",
+                "line": 8,
+                "function": "quaternion_matrix",
+                "primitive_calls": 31924,
+                "calls": 31924,
+                "self_seconds": 0.112858305,
+                "cumulative_seconds": 0.207977177
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<method 'get' of 'dict' objects>",
+                "primitive_calls": 2322051,
+                "calls": 2322051,
+                "self_seconds": 0.196568488,
+                "cumulative_seconds": 0.196568488
+              }
+            ],
+            "top_self": [
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-core/benchmarks/cuda_apps.py",
+                "line": 213,
+                "function": "timed_gpu",
+                "primitive_calls": 4,
+                "calls": 4,
+                "self_seconds": 4.088955294000001,
+                "cumulative_seconds": 4.0896893290000005
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<method 'reduce' of 'numpy.ufunc' objects>",
+                "primitive_calls": 231983,
+                "calls": 231983,
+                "self_seconds": 1.142620916,
+                "cumulative_seconds": 1.142620916
+              },
+              {
+                "file": "/home/inrol-excavator/.pyenv/versions/3.12.3/lib/python3.12/copy.py",
+                "line": 118,
+                "function": "deepcopy",
+                "primitive_calls": 4081,
+                "calls": 1160310,
+                "self_seconds": 0.7961680550000001,
+                "cumulative_seconds": 1.9583232240000001
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/floor.py",
+                "line": 218,
+                "function": "_volume_columns",
+                "primitive_calls": 15349,
+                "calls": 15349,
+                "self_seconds": 0.354692993,
+                "cumulative_seconds": 0.536927991
+              },
+              {
+                "file": "/home/inrol-excavator/.pyenv/versions/3.12.3/lib/python3.12/copy.py",
+                "line": 231,
+                "function": "_keep_alive",
+                "primitive_calls": 891535,
+                "calls": 891535,
+                "self_seconds": 0.20661591,
+                "cumulative_seconds": 0.33340741300000004
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<method 'get' of 'dict' objects>",
+                "primitive_calls": 2322051,
+                "calls": 2322051,
+                "self_seconds": 0.196568488,
+                "cumulative_seconds": 0.196568488
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/domain/geometry.py",
+                "line": 37,
+                "function": "transform_points",
+                "primitive_calls": 21850,
+                "calls": 21850,
+                "self_seconds": 0.187345394,
+                "cumulative_seconds": 0.44541323600000005
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<method '__deepcopy__' of 'numpy.ndarray' objects>",
+                "primitive_calls": 744138,
+                "calls": 744138,
+                "self_seconds": 0.18179187600000002,
+                "cumulative_seconds": 0.18179187600000002
+              },
+              {
+                "file": "/home/inrol-excavator/.pyenv/versions/3.12.3/lib/python3.12/copy.py",
+                "line": 191,
+                "function": "_deepcopy_list",
+                "primitive_calls": 136272,
+                "calls": 136272,
+                "self_seconds": 0.164660375,
+                "cumulative_seconds": 1.5224560470000001
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/.direnv/python-3.12.3/lib/python3.12/site-packages/numpy/linalg/_linalg.py",
+                "line": 2598,
+                "function": "norm",
+                "primitive_calls": 156967,
+                "calls": 156967,
+                "self_seconds": 0.140959428,
+                "cumulative_seconds": 0.27577618600000003
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<method 'append' of 'list' objects>",
+                "primitive_calls": 1762411,
+                "calls": 1762411,
+                "self_seconds": 0.132314036,
+                "cumulative_seconds": 0.132314036
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<built-in method builtins.id>",
+                "primitive_calls": 2217269,
+                "calls": 2217269,
+                "self_seconds": 0.11754238,
+                "cumulative_seconds": 0.11754238
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<built-in method numpy.array>",
+                "primitive_calls": 300824,
+                "calls": 300824,
+                "self_seconds": 0.11362654100000001,
+                "cumulative_seconds": 0.11369910000000001
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/domain/geometry.py",
+                "line": 8,
+                "function": "quaternion_matrix",
+                "primitive_calls": 31924,
+                "calls": 31924,
+                "self_seconds": 0.112858305,
+                "cumulative_seconds": 0.207977177
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/floor.py",
+                "line": 141,
+                "function": "_entry",
+                "primitive_calls": 10074,
+                "calls": 10074,
+                "self_seconds": 0.10609070300000001,
+                "cumulative_seconds": 0.486449503
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/core_solver.py",
+                "line": 243,
+                "function": "_problem",
+                "primitive_calls": 1957,
+                "calls": 1957,
+                "self_seconds": 0.096316046,
+                "cumulative_seconds": 0.522592842
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/.direnv/python-3.12.3/lib/python3.12/site-packages/numpy/_core/fromnumeric.py",
+                "line": 86,
+                "function": "_wrapreduction_any_all",
+                "primitive_calls": 142205,
+                "calls": 142205,
+                "self_seconds": 0.081338857,
+                "cumulative_seconds": 0.17962038400000002
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/planning/scene.py",
+                "line": 27,
+                "function": "__post_init__",
+                "primitive_calls": 45011,
+                "calls": 45011,
+                "self_seconds": 0.08039591900000001,
+                "cumulative_seconds": 0.25082137200000004
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<built-in method builtins.getattr>",
+                "primitive_calls": 773550,
+                "calls": 773550,
+                "self_seconds": 0.06334184200000001,
+                "cumulative_seconds": 0.06334184200000001
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<built-in method builtins.issubclass>",
+                "primitive_calls": 1052454,
+                "calls": 1052454,
+                "self_seconds": 0.062495609,
+                "cumulative_seconds": 0.063835954
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/core_solver.py",
+                "line": 280,
+                "function": "_placement_result",
+                "primitive_calls": 474,
+                "calls": 474,
+                "self_seconds": 0.057087497,
+                "cumulative_seconds": 0.657320668
+              },
+              {
+                "file": "/home/inrol-excavator/.pyenv/versions/3.12.3/lib/python3.12/copy.py",
+                "line": 217,
+                "function": "_deepcopy_dict",
+                "primitive_calls": 4081,
+                "calls": 11125,
+                "self_seconds": 0.054620157,
+                "cumulative_seconds": 1.950853036
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<method 'dot' of 'numpy.ndarray' objects>",
+                "primitive_calls": 146065,
+                "calls": 146065,
+                "self_seconds": 0.053143747000000005,
+                "cumulative_seconds": 0.053143747000000005
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/planning/scene.py",
+                "line": 62,
+                "function": "build",
+                "primitive_calls": 1957,
+                "calls": 1957,
+                "self_seconds": 0.047597399000000006,
+                "cumulative_seconds": 0.07751223700000001
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/domain/object.py",
+                "line": 66,
+                "function": "mesh_arrays",
+                "primitive_calls": 10259,
+                "calls": 10259,
+                "self_seconds": 0.046050627000000004,
+                "cumulative_seconds": 0.059873735000000004
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<method 'copy' of 'numpy.ndarray' objects>",
+                "primitive_calls": 161539,
+                "calls": 161539,
+                "self_seconds": 0.039158324,
+                "cumulative_seconds": 0.039158324
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/floor.py",
+                "line": 173,
+                "function": "_grid",
+                "primitive_calls": 6570,
+                "calls": 6570,
+                "self_seconds": 0.038374914,
+                "cumulative_seconds": 0.14954078
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/ply_height.py",
+                "line": 80,
+                "function": "initialize",
+                "primitive_calls": 512,
+                "calls": 512,
+                "self_seconds": 0.038273612000000005,
+                "cumulative_seconds": 1.408694292
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/cuda_solver.py",
+                "line": 46,
+                "function": "_solve_chunk",
+                "primitive_calls": 1,
+                "calls": 1,
+                "self_seconds": 0.03604562,
+                "cumulative_seconds": 6.099033027
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/.direnv/python-3.12.3/lib/python3.12/site-packages/numpy/lib/_stride_tricks_impl.py",
+                "line": 373,
+                "function": "_broadcast_to",
+                "primitive_calls": 13140,
+                "calls": 13140,
+                "self_seconds": 0.03577149,
+                "cumulative_seconds": 0.051088850000000005
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/.direnv/python-3.12.3/lib/python3.12/site-packages/numpy/_core/fromnumeric.py",
+                "line": 2548,
+                "function": "all",
+                "primitive_calls": 95948,
+                "calls": 95948,
+                "self_seconds": 0.035070099,
+                "cumulative_seconds": 0.157910934
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<built-in method numpy.asarray>",
+                "primitive_calls": 317244,
+                "calls": 317244,
+                "self_seconds": 0.035059286,
+                "cumulative_seconds": 0.035059286
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/domain/geometry.py",
+                "line": 165,
+                "function": "_validated_pose",
+                "primitive_calls": 21850,
+                "calls": 21850,
+                "self_seconds": 0.032278068,
+                "cumulative_seconds": 0.11300336200000001
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/.direnv/python-3.12.3/lib/python3.12/site-packages/numpy/_core/fromnumeric.py",
+                "line": 66,
+                "function": "_wrapreduction",
+                "primitive_calls": 50846,
+                "calls": 50846,
+                "self_seconds": 0.030816723,
+                "cumulative_seconds": 0.090249891
+              },
+              {
+                "file": "<string>",
+                "line": 2,
+                "function": "__init__",
+                "primitive_calls": 45011,
+                "calls": 45011,
+                "self_seconds": 0.026505619,
+                "cumulative_seconds": 0.277326991
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<method 'ravel' of 'numpy.ndarray' objects>",
+                "primitive_calls": 146941,
+                "calls": 146941,
+                "self_seconds": 0.023981922000000003,
+                "cumulative_seconds": 0.023981922000000003
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<method 'items' of 'dict' objects>",
+                "primitive_calls": 204176,
+                "calls": 204176,
+                "self_seconds": 0.021715736000000003,
+                "cumulative_seconds": 0.021715736000000003
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/.direnv/python-3.12.3/lib/python3.12/site-packages/numpy/lib/_function_base_impl.py",
+                "line": 5050,
+                "function": "meshgrid",
+                "primitive_calls": 6570,
+                "calls": 6570,
+                "self_seconds": 0.021690184,
+                "cumulative_seconds": 0.10429268800000001
+              },
+              {
+                "file": "~",
+                "line": 0,
+                "function": "<built-in method numpy._core._multiarray_umath.c_einsum>",
+                "primitive_calls": 25861,
+                "calls": 25861,
+                "self_seconds": 0.021127203,
+                "cumulative_seconds": 0.021127203
+              },
+              {
+                "file": "/home/inrol-excavator/workspace/stacking/.direnv/python-3.12.3/lib/python3.12/site-packages/numpy/_core/numeric.py",
+                "line": 323,
+                "function": "full",
+                "primitive_calls": 30698,
+                "calls": 30698,
+                "self_seconds": 0.018722229,
+                "cumulative_seconds": 0.027997954000000002
+              }
+            ]
+          },
+          "profile_path": "/tmp/host-calls-scene22.repeat-1.prof",
+          "records_sha256": "0de76bb4555e7b9aecf5f1c56c133c6e1627aad4a187b613e921bbf03d715026",
+          "prof_sha256": "ada0eb34f482142d5985bfec90637af087c0833271b5b780728714987644fb5a"
+        }
+      ]
+    }
+  },
+  "summary": {
+    "empty": {
+      "representative": "Run at median total elapsed time; phase times from this same run.",
+      "repeat": 1,
+      "total_seconds": 0.8738237170036882,
+      "native_seconds": 0.5457760950084776,
+      "host_seconds": 0.32804762199521065,
+      "exclusive_seconds": {
+        "initialization": 0.05825110827572644,
+        "scene_construction": 0.0038708787178620696,
+        "problem_construction": 0.01075008511543274,
+        "scheduled_config": 0.02384291577618569,
+        "native_solve": 0.5457760950084776,
+        "result_diagnostics": 0.008432349655777216,
+        "result_conversion": 0.011257715756073594,
+        "continuation": 0.017611726885661483,
+        "filter_0_PosegenFeasibilityFilter": 0.0026892791502177715,
+        "filter_1_ActiveFloorFilter": 0.12124925351236016,
+        "filter_2_TargetXYOverlapFilter": 0.017378235701471567,
+        "candidate_output": 0.05034051614347845
+      },
+      "unattributed_seconds": 0.0023735573049634695,
+      "baseline_median_seconds": 0.8499510769033805,
+      "initialization_and_floor_host_fraction": 0.5471777563768081,
+      "calls": {
+        "initialization": 512,
+        "scene_construction": 2029,
+        "problem_construction": 2029,
+        "scheduled_config": 2029,
+        "native_solve": 4,
+        "result_diagnostics": 512,
+        "result_conversion": 505,
+        "continuation": 1,
+        "filter_0_PosegenFeasibilityFilter": 505,
+        "filter_1_ActiveFloorFilter": 505,
+        "filter_2_TargetXYOverlapFilter": 505,
+        "candidate_output": 512
+      }
+    },
+    "scene22": {
+      "representative": "Run at median total elapsed time; phase times from this same run.",
+      "repeat": 2,
+      "total_seconds": 7.256955106044188,
+      "native_seconds": 4.049792706035078,
+      "host_seconds": 3.2071624000091106,
+      "exclusive_seconds": {
+        "initialization": 1.2874350420897827,
+        "scene_construction": 0.042487340862862766,
+        "problem_construction": 0.23214375600218773,
+        "scheduled_config": 0.02368156029842794,
+        "native_solve": 4.049792706035078,
+        "result_diagnostics": 0.11061658069957048,
+        "result_conversion": 0.26208649028558284,
+        "continuation": 0.09900724282488227,
+        "filter_0_PosegenFeasibilityFilter": 0.003171850461512804,
+        "filter_1_ActiveFloorFilter": 0.908009255072102,
+        "candidate_output": 0.20241251692641526,
+        "filter_2_TargetXYOverlapFilter": 0.008756870054639876
+      },
+      "unattributed_seconds": 0.027353894431144,
+      "baseline_median_seconds": 7.260934813995846,
+      "initialization_and_floor_host_fraction": 0.6845441618907879,
+      "calls": {
+        "initialization": 512,
+        "scene_construction": 1957,
+        "problem_construction": 1957,
+        "scheduled_config": 1957,
+        "native_solve": 4,
+        "result_diagnostics": 512,
+        "result_conversion": 474,
+        "continuation": 1,
+        "filter_0_PosegenFeasibilityFilter": 474,
+        "filter_1_ActiveFloorFilter": 438,
+        "candidate_output": 512,
+        "filter_2_TargetXYOverlapFilter": 185
+      }
+    }
+  },
+  "call_evidence": {
+    "empty": {
+      "selected_functions": [
+        {
+          "file": "/home/inrol-excavator/.pyenv/versions/3.12.3/lib/python3.12/copy.py",
+          "line": 118,
+          "function": "deepcopy",
+          "primitive_calls": 5944,
+          "calls": 300240,
+          "self_seconds": 0.136455722,
+          "cumulative_seconds": 0.273606523
+        },
+        {
+          "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/domain/action.py",
+          "line": 46,
+          "function": "copy",
+          "primitive_calls": 505,
+          "calls": 505,
+          "self_seconds": 0.0012782960000000002,
+          "cumulative_seconds": 0.104695824
+        },
+        {
+          "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/floor.py",
+          "line": 173,
+          "function": "_grid",
+          "primitive_calls": 1010,
+          "calls": 1010,
+          "self_seconds": 0.006646206,
+          "cumulative_seconds": 0.026139474000000003
+        },
+        {
+          "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/floor.py",
+          "line": 141,
+          "function": "_entry",
+          "primitive_calls": 505,
+          "calls": 505,
+          "self_seconds": 0.006928322000000001,
+          "cumulative_seconds": 0.030408556000000003
+        },
+        {
+          "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/core_solver.py",
+          "line": 280,
+          "function": "_placement_result",
+          "primitive_calls": 505,
+          "calls": 505,
+          "self_seconds": 0.0032106770000000003,
+          "cumulative_seconds": 0.040066364
+        },
+        {
+          "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/floor.py",
+          "line": 57,
+          "function": "context_details",
+          "primitive_calls": 505,
+          "calls": 505,
+          "self_seconds": 0.0019089080000000002,
+          "cumulative_seconds": 0.039113782
+        },
+        {
+          "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/ply_height.py",
+          "line": 80,
+          "function": "initialize",
+          "primitive_calls": 512,
+          "calls": 512,
+          "self_seconds": 0.0010250020000000001,
+          "cumulative_seconds": 0.06783276
+        },
+        {
+          "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/cuda_solver.py",
+          "line": 110,
+          "function": "_with_diagnostics",
+          "primitive_calls": 512,
+          "calls": 512,
+          "self_seconds": 0.0006634690000000001,
+          "cumulative_seconds": 0.035814627
+        },
+        {
+          "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/ply_height.py",
+          "line": 72,
+          "function": "vertices",
+          "primitive_calls": 512,
+          "calls": 512,
+          "self_seconds": 6.647800000000001e-05,
+          "cumulative_seconds": 6.647800000000001e-05
+        },
+        {
+          "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/floor.py",
+          "line": 188,
+          "function": "_mask",
+          "primitive_calls": 505,
+          "calls": 505,
+          "self_seconds": 0.0014724220000000001,
+          "cumulative_seconds": 0.06670622500000001
+        },
+        {
+          "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/types.py",
+          "line": 128,
+          "function": "_owned",
+          "primitive_calls": 3419,
+          "calls": 3419,
+          "self_seconds": 0.002599166,
+          "cumulative_seconds": 0.093972737
+        }
+      ],
+      "height_initializer_callees": [
+        {
+          "caller": "PlyHeightInitializer.initialize",
+          "callee": {
+            "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/ply_height.py",
+            "line": 72,
+            "function": "vertices"
+          },
+          "counts_and_seconds": [
+            512,
+            512,
+            6.647800000000001e-05,
+            6.647800000000001e-05
+          ]
+        },
+        {
+          "caller": "PlyHeightInitializer.initialize",
+          "callee": {
+            "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/domain/geometry.py",
+            "line": 37,
+            "function": "transform_points"
+          },
+          "counts_and_seconds": [
+            512,
+            512,
+            0.0070906350000000005,
+            0.013371207000000001
+          ]
+        },
+        {
+          "caller": "PlyHeightInitializer.initialize",
+          "callee": {
+            "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/domain/inventory.py",
+            "line": 69,
+            "function": "__getitem__"
+          },
+          "counts_and_seconds": [
+            512,
+            512,
+            3.1208000000000003e-05,
+            3.1208000000000003e-05
+          ]
+        },
+        {
+          "caller": "PlyHeightInitializer.initialize",
+          "callee": {
+            "file": "~",
+            "line": 0,
+            "function": "<method 'copy' of 'numpy.ndarray' objects>"
+          },
+          "counts_and_seconds": [
+            512,
+            512,
+            0.000179463,
+            0.000179463
+          ]
+        },
+        {
+          "caller": "PlyHeightInitializer.initialize",
+          "callee": {
+            "file": "~",
+            "line": 0,
+            "function": "<method 'max' of 'numpy.ndarray' objects>"
+          },
+          "counts_and_seconds": [
+            512,
+            512,
+            0.00012956100000000002,
+            0.021901932000000002
+          ]
+        },
+        {
+          "caller": "PlyHeightInitializer.initialize",
+          "callee": {
+            "file": "~",
+            "line": 0,
+            "function": "<method 'min' of 'numpy.ndarray' objects>"
+          },
+          "counts_and_seconds": [
+            512,
+            512,
+            0.000136,
+            0.021964123000000002
+          ]
+        }
+      ]
+    },
+    "scene22": {
+      "selected_functions": [
+        {
+          "file": "/home/inrol-excavator/.pyenv/versions/3.12.3/lib/python3.12/copy.py",
+          "line": 118,
+          "function": "deepcopy",
+          "primitive_calls": 4081,
+          "calls": 1160310,
+          "self_seconds": 0.7961680550000001,
+          "cumulative_seconds": 1.9583232240000001
+        },
+        {
+          "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/domain/action.py",
+          "line": 46,
+          "function": "copy",
+          "primitive_calls": 183,
+          "calls": 183,
+          "self_seconds": 0.0026226500000000002,
+          "cumulative_seconds": 0.39143301
+        },
+        {
+          "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/floor.py",
+          "line": 173,
+          "function": "_grid",
+          "primitive_calls": 6570,
+          "calls": 6570,
+          "self_seconds": 0.038374914,
+          "cumulative_seconds": 0.14954078
+        },
+        {
+          "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/core_solver.py",
+          "line": 280,
+          "function": "_placement_result",
+          "primitive_calls": 474,
+          "calls": 474,
+          "self_seconds": 0.057087497,
+          "cumulative_seconds": 0.657320668
+        },
+        {
+          "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/floor.py",
+          "line": 57,
+          "function": "context_details",
+          "primitive_calls": 438,
+          "calls": 438,
+          "self_seconds": 0.010828579000000001,
+          "cumulative_seconds": 1.146282099
+        },
+        {
+          "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/floor.py",
+          "line": 141,
+          "function": "_entry",
+          "primitive_calls": 10074,
+          "calls": 10074,
+          "self_seconds": 0.10609070300000001,
+          "cumulative_seconds": 0.486449503
+        },
+        {
+          "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/ply_height.py",
+          "line": 80,
+          "function": "initialize",
+          "primitive_calls": 512,
+          "calls": 512,
+          "self_seconds": 0.038273612000000005,
+          "cumulative_seconds": 1.408694292
+        },
+        {
+          "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/cuda_solver.py",
+          "line": 110,
+          "function": "_with_diagnostics",
+          "primitive_calls": 512,
+          "calls": 512,
+          "self_seconds": 0.0012654790000000001,
+          "cumulative_seconds": 0.466399434
+        },
+        {
+          "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/ply_height.py",
+          "line": 72,
+          "function": "vertices",
+          "primitive_calls": 11776,
+          "calls": 11776,
+          "self_seconds": 0.0012517700000000001,
+          "cumulative_seconds": 0.0012517700000000001
+        },
+        {
+          "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/floor.py",
+          "line": 188,
+          "function": "_mask",
+          "primitive_calls": 6132,
+          "calls": 6132,
+          "self_seconds": 0.013471034000000002,
+          "cumulative_seconds": 0.693539413
+        },
+        {
+          "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/types.py",
+          "line": 128,
+          "function": "_owned",
+          "primitive_calls": 2911,
+          "calls": 2911,
+          "self_seconds": 0.005995518,
+          "cumulative_seconds": 1.2001952420000002
+        }
+      ],
+      "height_initializer_callees": [
+        {
+          "caller": "PlyHeightInitializer.initialize",
+          "callee": {
+            "file": "/home/inrol-excavator/workspace/stacking/.direnv/python-3.12.3/lib/python3.12/site-packages/numpy/_core/numeric.py",
+            "line": 2384,
+            "function": "isclose"
+          },
+          "counts_and_seconds": [
+            1787,
+            1787,
+            0.008814555,
+            0.022412063000000003
+          ]
+        },
+        {
+          "caller": "PlyHeightInitializer.initialize",
+          "callee": {
+            "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/actions/ply_height.py",
+            "line": 72,
+            "function": "vertices"
+          },
+          "counts_and_seconds": [
+            11776,
+            11776,
+            0.0012517700000000001,
+            0.0012517700000000001
+          ]
+        },
+        {
+          "caller": "PlyHeightInitializer.initialize",
+          "callee": {
+            "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/domain/geometry.py",
+            "line": 37,
+            "function": "transform_points"
+          },
+          "counts_and_seconds": [
+            11776,
+            11776,
+            0.161164478,
+            0.294456895
+          ]
+        },
+        {
+          "caller": "PlyHeightInitializer.initialize",
+          "callee": {
+            "file": "/home/inrol-excavator/workspace/stacking/stacking-apps/packages/stacking-common/src/stacking_common/domain/inventory.py",
+            "line": 69,
+            "function": "__getitem__"
+          },
+          "counts_and_seconds": [
+            11776,
+            11776,
+            0.0008379580000000001,
+            0.0008379580000000001
+          ]
+        },
+        {
+          "caller": "PlyHeightInitializer.initialize",
+          "callee": {
+            "file": "/home/inrol-excavator/workspace/stacking/.direnv/python-3.12.3/lib/python3.12/site-packages/numpy/_core/fromnumeric.py",
+            "line": 2548,
+            "function": "all"
+          },
+          "counts_and_seconds": [
+            20918,
+            20918,
+            0.007244520000000001,
+            0.032139494000000005
+          ]
+        },
+        {
+          "caller": "PlyHeightInitializer.initialize",
+          "callee": {
+            "file": "/home/inrol-excavator/workspace/stacking/.direnv/python-3.12.3/lib/python3.12/site-packages/numpy/_core/numeric.py",
+            "line": 2380,
+            "function": "_isclose_dispatcher"
+          },
+          "counts_and_seconds": [
+            1787,
+            1787,
+            0.00015208700000000002,
+            0.00015208700000000002
+          ]
+        },
+        {
+          "caller": "PlyHeightInitializer.initialize",
+          "callee": {
+            "file": "/home/inrol-excavator/workspace/stacking/.direnv/python-3.12.3/lib/python3.12/site-packages/numpy/_core/fromnumeric.py",
+            "line": 2543,
+            "function": "_all_dispatcher"
+          },
+          "counts_and_seconds": [
+            20918,
+            20918,
+            0.0014403530000000001,
+            0.0014403530000000001
+          ]
+        },
+        {
+          "caller": "PlyHeightInitializer.initialize",
+          "callee": {
+            "file": "~",
+            "line": 0,
+            "function": "<method 'copy' of 'numpy.ndarray' objects>"
+          },
+          "counts_and_seconds": [
+            512,
+            512,
+            0.000212697,
+            0.000212697
+          ]
+        },
+        {
+          "caller": "PlyHeightInitializer.initialize",
+          "callee": {
+            "file": "~",
+            "line": 0,
+            "function": "<method 'max' of 'numpy.ndarray' objects>"
+          },
+          "counts_and_seconds": [
+            11776,
+            11776,
+            0.002991454,
+            0.5034504830000001
+          ]
+        },
+        {
+          "caller": "PlyHeightInitializer.initialize",
+          "callee": {
+            "file": "~",
+            "line": 0,
+            "function": "<method 'min' of 'numpy.ndarray' objects>"
+          },
+          "counts_and_seconds": [
+            11776,
+            11776,
+            0.0031326830000000003,
+            0.503130433
+          ]
+        }
+      ]
+    }
+  }
+}

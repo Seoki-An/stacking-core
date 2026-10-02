@@ -14,14 +14,13 @@ __device__ float maximum(float x) {
     x = fmaxf(x, __shfl_down_sync(mask, x, d));
   return __shfl_sync(mask, x, 0);
 }
-__global__ void prepare(force_view_t v) {
-  auto &job = v.jobs[blockIdx.y];
-  int c = blockIdx.x * blockDim.x + threadIdx.x;
+__device__ __forceinline__ void prepare_contact(force_view_t v, unsigned j, int c) {
+  auto &job = v.jobs[j];
   if (job.status || c >= job.contacts)
     return;
-  auto &e = v.contacts[blockIdx.y * v.contact_capacity + c];
-  auto *inc = v.incidences + blockIdx.y * v.incidence_capacity;
-  auto &a = inc[e.first];
+  auto e = v.contacts[j * v.contact_capacity + c];
+  auto inc = v.incidences + j * v.incidence_capacity;
+  auto a = inc[e.first];
   for (int k = 0; k < 3; ++k) {
     e.representative[k] = a.force[k];
     if (e.second >= 0) {
@@ -31,17 +30,24 @@ __global__ void prepare(force_view_t v) {
     }
   }
   for (int side = 0; side < (e.second < 0 ? 1 : 2); ++side) {
-    auto &x = inc[side ? e.second : e.first];
-    auto const &body = v.bodies[blockIdx.y * v.body_capacity + x.body];
+    auto x = inc[side ? e.second : e.first];
+    auto const &body = v.bodies[j * v.body_capacity + x.body];
     float penalty = job.beta_contact + (x.pair ? job.beta_consensus : 0);
     if (job.dirty)
       x.inv = 1 / (x.base + penalty);
     for (int k = 0; k < 3; ++k) {
-      float q = 0;
-      if (!body.boundary)
-        for (int t = 0; t < 6; ++t)
-          q -= x.jac[6 * k + t] * job.config.wrench[6 * t + 2] * body.mass * job.config.gravity;
-      x.q[k] = q;
+      // Geometry, mass and wrench weights stay fixed throughout this solve.
+      // New force jobs reset iters, including when reusing scene slots.
+      float q;
+      if (job.iters == 0) {
+        q = 0;
+        if (!body.boundary)
+          for (int t = 0; t < 6; ++t)
+            q -= x.jac[6 * k + t] * job.config.wrench[6 * t + 2] * body.mass * job.config.gravity;
+        x.q[k] = q;
+      } else {
+        q = x.q[k];
+      }
       x.rhs[k] =
           job.beta_contact * x.auxiliary[k == 2 ? 3 : k] - x.contact_dual[k == 2 ? 3 : k] - q;
       if (x.pair)
@@ -49,20 +55,26 @@ __global__ void prepare(force_view_t v) {
     }
   }
 }
+template <bool queued> __global__ void prepare(force_view_t v) {
+  unsigned j = blockIdx.y;
+  if constexpr (queued) {
+    if (j >= *v.active_count)
+      return;
+    j = v.active_jobs[j];
+  }
+  prepare_contact(v, j, blockIdx.x * blockDim.x + threadIdx.x);
+}
 // One full warp owns a body. Each lane updates strided force coordinates;
 // small matrix scratch lives in shared memory, not per-thread local arrays.
-__global__ void bodies(force_view_t v) {
-  int lane = threadIdx.x % 32, warp = threadIdx.x / 32;
-  int n = blockIdx.x * 4 + warp;
-  auto &job = v.jobs[blockIdx.y];
+__device__ __forceinline__ void update_body(force_view_t v, unsigned j, int n, float *m) {
+  int lane = threadIdx.x % 32;
+  auto &job = v.jobs[j];
   if (job.status || n >= job.bodies)
     return;
-  auto &b = v.bodies[blockIdx.y * v.body_capacity + n];
+  auto &b = v.bodies[j * v.body_capacity + n];
   if (!b.count)
     return;
-  auto *inc = v.incidences + blockIdx.y * v.incidence_capacity + b.offset;
-  __shared__ float scratch[4][48];
-  float *m = scratch[warp];
+  auto inc = v.incidences + j * v.incidence_capacity + b.offset;
   float *rhs = m + 36;
   float *proj = m + 42;
   if (job.dirty) {
@@ -115,11 +127,20 @@ __global__ void bodies(force_view_t v) {
   if (job.dirty)
     for (int k = lane; k < 36; k += 32)
       b.lu[k] = m[k];
+  // Traverse each lane's coordinates once and reuse the inverse/RHS loads.
+  // Keep each component's accumulation and multiplication order unchanged.
+  float values[6] = {};
+  for (int r = lane; r < 3 * b.count; r += 32) {
+    auto const &a = inc[r / 3];
+    int axis = r % 3;
+    float inv = a.inv, value = a.rhs[axis];
+#pragma unroll
+    for (int k = 0; k < 6; ++k)
+      values[k] += a.jac[6 * axis + k] * inv * value;
+  }
+#pragma unroll
   for (int k = 0; k < 6; ++k) {
-    float val = 0;
-    for (int r = lane; r < 3 * b.count; r += 32)
-      val += inc[r / 3].jac[6 * (r % 3) + k] * inc[r / 3].inv * inc[r / 3].rhs[r % 3];
-    val = sum(val);
+    float val = sum(values[k]);
     if (lane == k)
       rhs[k] = val;
   }
@@ -151,7 +172,7 @@ __global__ void bodies(force_view_t v) {
   float residual = 0, scale = 0;
   bool failed = b.failed;
   for (int r = lane; r < 3 * b.count; r += 32) {
-    auto &a = inc[r / 3];
+    auto a = inc[r / 3];
     int k = r % 3;
     float f = a.rhs[k];
     for (int c = 0; c < 6; ++c)
@@ -173,17 +194,27 @@ __global__ void bodies(force_view_t v) {
     b.failed = failed;
   }
 }
-__global__ void project(force_view_t v) {
-  auto &job = v.jobs[blockIdx.y];
-  int c = blockIdx.x * blockDim.x + threadIdx.x;
+template <bool queued> __global__ void bodies(force_view_t v) {
+  unsigned j = blockIdx.y;
+  if constexpr (queued) {
+    if (j >= *v.active_count)
+      return;
+    j = v.active_jobs[j];
+  }
+  __shared__ float scratch[4][48];
+  int warp = threadIdx.x / 32;
+  update_body(v, j, blockIdx.x * 4 + warp, scratch[warp]);
+}
+__device__ __forceinline__ void project_contact(force_view_t v, unsigned j, int c) {
+  auto &job = v.jobs[j];
   if (job.status || c >= job.contacts)
     return;
-  auto &e = v.contacts[blockIdx.y * v.contact_capacity + c];
-  auto *inc = v.incidences + blockIdx.y * v.incidence_capacity;
+  auto e = v.contacts[j * v.contact_capacity + c];
+  auto inc = v.incidences + j * v.incidence_capacity;
   e.primal = e.primal_scale = e.dual_scale = 0;
   e.failed = 0;
   for (int side = 0; side < (e.second < 0 ? 1 : 2); ++side) {
-    auto &a = inc[side ? e.second : e.first];
+    auto a = inc[side ? e.second : e.first];
     float expanded[4] = {a.force[0], a.force[1], job.config.eps, a.force[2]};
     float x[4];
     for (int k = 0; k < 4; ++k)
@@ -223,22 +254,31 @@ __global__ void project(force_view_t v) {
   }
   e.failed |= !isfinite(e.primal);
 }
-__global__ void reduce(force_view_t v) {
-  auto &job = v.jobs[blockIdx.x];
+template <bool queued> __global__ void project(force_view_t v) {
+  unsigned j = blockIdx.y;
+  if constexpr (queued) {
+    if (j >= *v.active_count)
+      return;
+    j = v.active_jobs[j];
+  }
+  project_contact(v, j, blockIdx.x * blockDim.x + threadIdx.x);
+}
+__device__ __forceinline__ void reduce_job(force_view_t v, unsigned j) {
+  auto &job = v.jobs[j];
   if (job.status)
     return;
-  int lane = threadIdx.x;
+  int lane = threadIdx.x % 32;
   float primal = 0, dual = 0, ps = 1e-3f, ds = 1e-3f;
   int factors = 0, failed = 0;
   for (int n = lane; n < job.bodies; n += 32) {
-    auto const &b = v.bodies[blockIdx.x * v.body_capacity + n];
+    auto const &b = v.bodies[j * v.body_capacity + n];
     dual += b.dual;
     ds = fmaxf(ds, b.scale);
     failed |= b.failed;
     factors += b.count != 0;
   }
   for (int c = lane; c < job.contacts; c += 32) {
-    auto const &e = v.contacts[blockIdx.x * v.contact_capacity + c];
+    auto const &e = v.contacts[j * v.contact_capacity + c];
     primal += e.primal;
     ps = fmaxf(ps, e.primal_scale);
     ds = fmaxf(ds, e.dual_scale);
@@ -282,13 +322,50 @@ __global__ void reduce(force_view_t v) {
   else if (job.iters >= job.config.max_iters)
     job.status = 2;
 }
+template <bool queued> __global__ void reduce(force_view_t v) {
+  unsigned j = blockIdx.x;
+  if constexpr (queued) {
+    if (j >= *v.active_count)
+      return;
+    j = v.active_jobs[j];
+  }
+  reduce_job(v, j);
+}
+// One block owns every phase of a scene, so block barriers provide the
+// dependencies otherwise enforced by separate kernel launches. Keep the same
+// per-body warp reductions and scene reduction order as the full-grid path.
+__global__ void tail(force_view_t v, int sweeps) {
+  unsigned j = blockIdx.x;
+  if (j >= *v.active_count)
+    return;
+  j = v.active_jobs[j];
+  auto &job = v.jobs[j];
+  __shared__ float scratch[8][48];
+  int warp = threadIdx.x / 32;
+  for (int iter = 0; iter < sweeps; ++iter) {
+    if (job.status)
+      break;
+    for (int c = threadIdx.x; c < job.contacts; c += blockDim.x)
+      prepare_contact(v, j, c);
+    __syncthreads();
+    for (int n = warp; n < job.bodies; n += 8)
+      update_body(v, j, n, scratch[warp]);
+    __syncthreads();
+    for (int c = threadIdx.x; c < job.contacts; c += blockDim.x)
+      project_contact(v, j, c);
+    __syncthreads();
+    if (warp == 0)
+      reduce_job(v, j);
+    __syncthreads();
+  }
+}
 __global__ void finish_bodies(force_view_t v) {
   int lane = threadIdx.x % 32, n = blockIdx.x * 4 + threadIdx.x / 32;
   auto const &job = v.jobs[blockIdx.y];
   if (job.status >= 3 || n >= job.bodies)
     return;
   auto &b = v.bodies[blockIdx.y * v.body_capacity + n];
-  auto *inc = v.incidences + blockIdx.y * v.incidence_capacity + b.offset;
+  auto inc = v.incidences + blockIdx.y * v.incidence_capacity + b.offset;
   for (int k = 0; k < 6; ++k) {
     float val = 0;
     for (int r = lane; r < 3 * b.count; r += 32)
@@ -326,8 +403,8 @@ __global__ void finish_contacts(force_view_t v) {
   int c = blockIdx.x * blockDim.x + threadIdx.x;
   if (job.status >= 3 || c >= job.contacts)
     return;
-  auto &e = v.contacts[blockIdx.y * v.contact_capacity + c];
-  auto *inc = v.incidences + blockIdx.y * v.incidence_capacity;
+  auto e = v.contacts[blockIdx.y * v.contact_capacity + c];
+  auto inc = v.incidences + blockIdx.y * v.incidence_capacity;
   float r = sqrtf(e.representative[0] * e.representative[0] +
                   e.representative[1] * e.representative[1] + job.config.eps * job.config.eps);
   float grad[3] = {e.representative[0] / r, e.representative[1] / r, -e.friction};
@@ -384,13 +461,27 @@ __global__ void finish_jobs(force_view_t v) {
   }
 }
 } // namespace
-void force_sweep(force_view_t v, cudaStream_t stream) {
-  dim3 contacts((v.contact_capacity + 127) / 128, v.batch);
-  dim3 nodes((v.body_capacity + 3) / 4, v.batch);
-  prepare<<<contacts, 128, 0, stream>>>(v);
-  bodies<<<nodes, 128, 0, stream>>>(v);
-  project<<<contacts, 128, 0, stream>>>(v);
-  reduce<<<v.batch, 32, 0, stream>>>(v);
+template <bool queued>
+void launch_sweep(force_view_t v, cudaStream_t stream, std::size_t slots) {
+  dim3 contacts((v.contact_capacity + 127) / 128, slots);
+  dim3 nodes((v.body_capacity + 3) / 4, slots);
+  prepare<queued><<<contacts, 128, 0, stream>>>(v);
+  bodies<queued><<<nodes, 128, 0, stream>>>(v);
+  project<queued><<<contacts, 128, 0, stream>>>(v);
+  reduce<queued><<<slots, 32, 0, stream>>>(v);
+}
+void force_tail(force_view_t v, cudaStream_t stream, std::size_t slots, int sweeps) {
+  tail<<<slots, 256, 0, stream>>>(v, sweeps);
+}
+void force_sweep(force_view_t v, cudaStream_t stream, std::size_t slots) {
+  if (v.active_jobs && slots && slots <= force_tail_limit) {
+    force_tail(v, stream, slots, 1);
+    return;
+  }
+  if (v.active_jobs && slots < v.batch)
+    launch_sweep<true>(v, stream, slots);
+  else
+    launch_sweep<false>(v, stream, v.batch);
 }
 void force_finish(force_view_t v, cudaStream_t stream) {
   finish_bodies<<<dim3((v.body_capacity + 3) / 4, v.batch), 128, 0, stream>>>(v);
