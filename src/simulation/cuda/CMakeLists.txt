@@ -1,4 +1,4 @@
-add_library(stacking-core-simulation-cuda STATIC constraint_solver.cpp constraint_solver.cu)
+add_library(stacking-core-simulation-cuda STATIC constraint_solver.cpp constraint_solver.cu simulator.cpp simulator.cu)
 add_library(stacking-core::simulation-cuda ALIAS stacking-core-simulation-cuda)
 target_compile_features(stacking-core-simulation-cuda PUBLIC cxx_std_20)
 target_link_libraries(stacking-core-simulation-cuda PUBLIC stacking-core-cuda stacking-core-simulation PRIVATE CUDA::cudart)

@@ -674,13 +674,103 @@ Build and run the optional frozen 3D SubADMM benchmark:
 ```sh
 cmake --build build-cuda --target stacking-core-cuda-simulation-benchmark -j 6
 build-cuda/test/cuda/stacking-core-cuda-simulation-benchmark
+build-cuda/test/cuda/stacking-core-cuda-simulation-benchmark --dense
 ctest --test-dir build-cuda -R cuda-simulation --output-on-failure
 ```
 
-It compares 32/128/512 independent contact graphs on GPU, serial CPU and twelve
+It compares 32/128/512/2048 independent contact graphs on GPU, serial CPU and twelve
 reused CPU workers. One warmup precedes three measured cold solves. GPU times
 include packing and transfers; fixture/workspace construction is excluded.
 Collision, integration, warm contact matching and complete rollouts are outside
 this benchmark. The [initial report](results/cuda-simulation-constraints.json)
 records medians, CPU velocity differences, capacities, resources and validation.
-The GPU is faster than serial CPU here, but slower than twelve workers.
+That initial implementation was slower than twelve CPU workers. The
+[optimization report](results/cuda-simulation-optimization.json) records the
+subsequent tiled layout, compact transfers, and cooperative gather measurements;
+the retained version beats twelve workers for both measured 512/2048 workloads.
+`--dense` repeats each chain link eight times (32/64/128 contacts per graph).
+Both workloads use 4/8/16 bodies and are synthetic frozen graphs. The executable
+prints all three timed GPU samples and a fingerprint of explicit GPU result
+fields to compare numerical behavior across implementation trials. Smaller
+batches can still favor CPU workers; these timings exclude full simulation.
+
+## CUDA scene rollouts
+
+```sh
+cmake --build build-cuda --target stacking-core-python stacking-core-cuda-simulator-test -j 6
+PYTHONPATH=build-cuda/python OPENBLAS_NUM_THREADS=1 python benchmarks/cuda_rollouts.py
+ctest --test-dir build-cuda -R 'cuda-simulator|cuda-simulation-bindings' --output-on-failure
+```
+
+The [rollout report](results/cuda-simulation-rollouts.json) measures full 3D/4D
+simulation of 32/128/512 independent two-stone scenes for 100 timesteps. GPU
+timing includes per-call allocations, host staging, transfers, collision,
+dynamics, constraint solves, integration and final snapshot construction.
+CPU timing uses twelve reused workers and one simulator per scene; warm state
+is cleared before each run. Both exclude initial scene/solver construction.
+One warmup precedes three timed samples. The report includes final state errors
+and unconverged GPU timestep counts. CPU convergence counts cover only final
+steps. These are synthetic six-node ellipsoids (sharpness 2), without application
+action filters or acceptance policy; they are not excavator validation results.
+The earlier frozen-graph reports predate the 4D-capable internal tile layout.
+
+## Recorded twenty-two-stone simulation
+
+```sh
+PYTHONPATH=build-cuda/python OPENBLAS_NUM_THREADS=1 python benchmarks/cuda_simulation_apps.py \
+  --batches 32 128 512 --steps 100 \
+  --output /tmp/cuda-simulation-recorded22.json
+```
+
+The [recorded-scene simulation report](results/cuda-simulation-recorded22.json)
+uses the saved checkpoint poses and current stacking-apps excavator assets:
+22 dynamic stones, one static plane, 56 DSF components and 1,543 potential
+geometry pairs. Components have 12–48 nodes and sharpness 6–20. The test keeps
+asset values unchanged and uses the excavator structural solver profile for
+both dimensions, changing only the contact model. Each scene runs 100 steps of
+0.01 s, starting with zero motion. Batch slots independently repeat the same
+initial scene; they do not represent different MCTS branches.
+
+GPU timings include full native simulation and transfers; CPU uses twelve
+reused workers. Initial model/solver creation is excluded, one warmup precedes
+three measured runs, and no early-stop or acceptance policy is applied. The
+report preserves asset/profile/binary hashes, raw samples, convergence counts,
+contact counts, final-state errors and displacement from the initial scene.
+The historical `simulation_settled` marker in the fixture does not establish
+stability under today's assets, profiles and all-dynamic roles.
+
+This test exposed a simulation broad-phase defect: geometry-local bounds were
+transformed by the body pose without the local geometry transform. Correcting
+that transform restored all three missing first-step contacts (79 → 82,
+matching CPU). A native regression now covers offset component frames against
+both planes and other DSFs, including reversed body ordering. This correction
+does not change the solver tolerances or the asset sharpness.
+
+An untimed [trajectory diagnostic](results/cuda-simulation-recorded22-trace.json)
+compares checkpoints at 1, 10, 100 and 400 steps, and counts every CPU solve:
+
+```sh
+PYTHONPATH=build-cuda/python OPENBLAS_NUM_THREADS=1 python benchmarks/cuda_simulation_trace.py \
+  --output /tmp/cuda-simulation-recorded22-trace.json
+```
+
+At 100 steps, CPU and GPU each have two unconverged steps for 3D and one for 4D.
+Maximum position differences are 0.293 mm (3D) and 0.223 mm (4D), unchanged
+across measured batch sizes. However, the attempted 400-step GPU rollout fails
+with `geometry_failure` at step 139 (3D) and step 331 (4D). Last successful
+poses and phase progress are preserved in the diagnostic report. CPU reaches
+400 steps, with maximum displacement over 4 m in both models. These results
+qualify neither a stable stack nor reliable four-second GPU rollout completion.
+The failure must be investigated without treating missing geometry as a valid
+contact-free step or silently retrying on CPU.
+
+Measured medians for 100 steps per scene on the RTX 5060 Ti and Ryzen 9 9900X:
+
+| Contacts | Scenes | GPU (s) | CPU, 12 workers (s) | Speedup |
+| --- | ---: | ---: | ---: | ---: |
+| 3D | 32 | 0.933 | 2.245 | 2.41× |
+| 3D | 128 | 2.022 | 8.436 | 4.17× |
+| 3D | 512 | 6.364 | 33.287 | 5.23× |
+| 4D | 32 | 1.074 | 2.707 | 2.52× |
+| 4D | 128 | 2.244 | 10.111 | 4.51× |
+| 4D | 512 | 6.915 | 39.774 | 5.75× |

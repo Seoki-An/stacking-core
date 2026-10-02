@@ -1,0 +1,291 @@
+#include <iostream>
+#include <source_location>
+#include <stacking_core/simulation/cuda_simulator.hpp>
+#include <stacking_core/simulation/simulator.hpp>
+#include <stdexcept>
+using namespace stacking_core;
+void check_simulation_math();
+namespace {
+void require(bool value,
+             std::source_location loc = std::source_location::current()) {
+  if (!value)
+    throw std::runtime_error("CUDA simulator check line " +
+                             std::to_string(loc.line()));
+}
+std::shared_ptr<BodyModel const> stone(bool offset = false,
+                                       bool ellipse = false,
+                                       Vector3 center = Vector3::Zero()) {
+  Matrix3X nodes(3, 6);
+  for (int i = 0; i < 3; ++i) {
+    nodes.col(2 * i) = .5 * Vector3::Unit(i);
+    nodes.col(2 * i + 1) = -nodes.col(2 * i);
+  }
+  if (ellipse) {
+    nodes.row(0) *= .8;
+    nodes.row(1) *= 1.2;
+  }
+  nodes.colwise() += center;
+  inertial_t inertial;
+  inertial.mass = 2;
+  inertial.inertia = Vector3(.3, .4, .5).asDiagonal();
+  if (offset)
+    inertial.body_from_inertial = {
+        Vector3(.1, -.03, .02),
+        Quaternion(Eigen::AngleAxisd(.3, Vector3::UnitY()))};
+  return std::make_shared<BodyModel>(body_model_config_t{
+      BodyModelId{1},
+      inertial,
+      {dsf_vert_geometry_config_t{
+          .properties = {.id = GeometryId{1}, .material = {.friction = .6}},
+          .nodes = nodes,
+          .sharpness = 2}}});
+}
+std::shared_ptr<SceneSnapshot const> scene(int count = 1, double height = .49,
+                                           bool offset = false,
+                                           bool ground = true,
+                                           bool ellipse = false) {
+  std::vector<BodyInstance> bodies;
+  if (ground) {
+    auto model = std::make_shared<BodyModel>(body_model_config_t{
+        BodyModelId{2},
+        std::nullopt,
+        {plane_geometry_config_t{
+            .properties = {.id = GeometryId{2},
+                           .material = {.friction = .6}}}}});
+    bodies.emplace_back(body_instance_config_t{
+        EntityId{1}, model, {}, {}, mobility_e::static_body});
+  }
+  auto model = stone(offset, ellipse);
+  for (int i = 0; i < count; ++i)
+    bodies.emplace_back(body_instance_config_t{
+        EntityId{unsigned(2 + i)},
+        model,
+        {Vector3(0, 0, height + i * .99), Quaternion::Identity()},
+        {},
+        mobility_e::dynamic});
+  return std::make_shared<SceneSnapshot>(
+      scene_snapshot_config_t{FrameId{1}, std::move(bodies)});
+}
+void close(SceneSnapshot const &a, SceneSnapshot const &b, double tol = 3e-4) {
+  require(a.bodyCount() == b.bodyCount());
+  for (std::size_t i = 0; i < a.bodyCount(); ++i) {
+    auto const &x = a.body(i), &y = b.body(i);
+    double pos =
+        (x.frameFromBody().position - y.frameFromBody().position).norm();
+    double vel = (x.motion().linear - y.motion().linear).norm();
+    double ang = (x.motion().angular - y.motion().angular).norm();
+    if (pos > tol || vel > tol || ang > tol)
+      std::cerr << "diff body " << i << " pos " << pos << " vel " << vel
+                << " ang " << ang << '\n';
+    require(pos < tol && vel < tol && ang < tol);
+    require(x.frameFromBody().orientation.angularDistance(
+                y.frameFromBody().orientation) < tol);
+    require(x.mobility() == y.mobility());
+  }
+}
+void parity(CudaSimulator &gpu, cuda_simulation_problem_t p,
+            double tol = 3e-4) {
+  auto result = gpu.run(std::span(&p, 1))[0];
+  require(result.snapshot != nullptr &&
+          result.status == cuda_simulation_status_e::complete);
+  Simulator cpu(p.config);
+  auto expected = cpu.step_n(*p.scene, p.phases[0].dt, p.phases[0].steps);
+  close(*result.snapshot, *expected.snapshot, tol);
+  require(result.contacts.size() == expected.contacts.size());
+  require(result.phases[0].steps == p.phases[0].steps);
+  for (std::size_t i = 0; i < result.contacts.size(); ++i)
+    require(std::abs(result.contacts[i].feature.gap -
+                     expected.contacts[i].feature.gap) < tol);
+}
+void run() {
+  check_simulation_math();
+  auto cap = cuda_capacity_t::small(4);
+  cap.pairs = 64;
+  CudaSimulator gpu(cap);
+  cuda_simulation_problem_t p;
+  p.scene = scene(1, 10, true, false);
+  p.phases = {{.dt = .002, .steps = 100}};
+  p.config.damping = .2;
+  parity(gpu, p);
+  // Non-axis-aligned frames and angular motion exercise offset-COM dynamics.
+  auto free_body = p.scene->body(0);
+  p.scene = std::make_shared<SceneSnapshot>(scene_snapshot_config_t{
+      FrameId{1},
+      {BodyInstance(body_instance_config_t{
+          free_body.id(),
+          free_body.modelPtr(),
+          {Vector3(0, 0, 10),
+           Quaternion(Eigen::AngleAxisd(.7, Vector3(1, 2, 3).normalized()))},
+          {Vector3(.1, -.2, .3), Vector3(.4, -.2, .1)},
+          mobility_e::dynamic})}});
+  parity(gpu, p);
+  p.config = {};
+  p.scene = scene();
+  p.phases = {{.dt = .002, .steps = 1}};
+  parity(gpu, p);
+  p.phases[0].steps = 80;
+  parity(gpu, p, 8e-4);
+  p.scene = scene(2);
+  p.phases[0].steps = 20;
+  parity(gpu, p, 2e-3);
+  // DSF construction recenters nodes into a local geometry frame. Broad
+  // phase must transform those bounds by frame_from_geometry, not body pose.
+  auto ground_body = scene()->body(0);
+  p.scene = std::make_shared<SceneSnapshot>(scene_snapshot_config_t{
+      FrameId{1},
+      {ground_body,
+       BodyInstance(
+           body_instance_config_t{EntityId{2},
+                                  stone(false, false, Vector3(0, 0, -3)),
+                                  {Vector3(0, 0, 3.49), Quaternion::Identity()},
+                                  {},
+                                  mobility_e::dynamic}),
+       BodyInstance(body_instance_config_t{
+           EntityId{3},
+           stone(false, false, Vector3(2, 0, -3)),
+           {Vector3(-2, 0, 4.48), Quaternion::Identity()},
+           {},
+           mobility_e::dynamic})}});
+  p.phases[0].steps = 1;
+  parity(gpu, p, 2e-3);
+  // Pair orientation must not depend on the plane's body index.
+  std::vector<BodyInstance> reversed;
+  for (std::size_t n = p.scene->bodyCount(); n > 0; --n)
+    reversed.push_back(p.scene->body(n - 1));
+  p.scene = std::make_shared<SceneSnapshot>(
+      scene_snapshot_config_t{FrameId{1}, std::move(reversed)});
+  parity(gpu, p, 2e-3);
+  p.scene = scene(1, .5);
+  p.phases = {{.dt = .002, .steps = 0}};
+  parity(gpu, p);
+  // 4D torsional friction, with both plane/DSF and DSF/DSF patches.
+  p.config.contact.model = simulation_contact_model_e::limit_surface_4d;
+  std::vector<BodyInstance> spinning;
+  auto base = scene(2, .49, false, true, true);
+  for (std::size_t n = 0; n < base->bodyCount(); ++n) {
+    auto const &b = base->body(n);
+    auto motion = b.motion();
+    if (b.isDynamic()) {
+      motion.linear.x() = .02;
+      motion.angular.z() = .3;
+    }
+    spinning.emplace_back(body_instance_config_t{
+        b.id(), b.modelPtr(), b.frameFromBody(), motion, b.mobility()});
+  }
+  p.scene = std::make_shared<SceneSnapshot>(
+      scene_snapshot_config_t{FrameId{1}, std::move(spinning)});
+  p.phases = {{.dt = .002, .steps = 1}};
+  parity(gpu, p, 4e-4);
+  p.phases[0].steps = 30;
+  parity(gpu, p, 3e-3);
+  auto whole = gpu.run(std::span(&p, 1))[0];
+  p.phases = {{.dt = .002, .steps = 10},
+              {.dt = .002, .steps = 20, .continue_previous = true}};
+  auto continued = gpu.run(std::span(&p, 1))[0];
+  close(*whole.snapshot, *continued.snapshot, 1e-9);
+  require(whole.phases[0].motion_integrals ==
+          continued.phases[1].motion_integrals);
+  require(whole.phases[0].solver.iters == continued.phases[1].solver.iters);
+  auto invalid = p;
+  invalid.phases[1].energy_threshold = 1;
+  bool rejected = false;
+  try {
+    (void)gpu.run(std::span(&invalid, 1));
+  } catch (std::invalid_argument const &) {
+    rejected = true;
+  }
+  require(rejected);
+  p.phases = {{.dt = .002, .steps = 400}};
+  parity(gpu, p, 3e-3);
+  p.config = {};
+  p.scene = scene(1, .5);
+  // Independent scenes may have different phase lengths; early completion
+  // retains final contacts/stats while other scenes continue.
+  p.phases = {{.dt = .002, .steps = 30, .sample_stride = 7}};
+  auto short_job = p;
+  short_job.request_id = 1;
+  short_job.phases[0].steps = 1;
+  auto quiet = p;
+  quiet.request_id = 2;
+  quiet.phases[0].quiet_steps = 3;
+  quiet.phases[0].energy_threshold = 1;
+  auto four = p;
+  four.request_id = 3;
+  four.config.contact.model = simulation_contact_model_e::limit_surface_4d;
+  std::vector<cuda_simulation_problem_t> mixed{p, short_job, quiet, four};
+  auto out = gpu.run(mixed);
+  require(out[0].phases[0].steps == 30 && out[0].samples.size() == 5);
+  require(out[1].phases[0].steps == 1 && out[1].samples.size() == 1 &&
+          !out[1].contacts.empty());
+  require(out[2].status == cuda_simulation_status_e::quiet &&
+          out[2].phases[0].steps == 3 && out[2].samples.size() == 1);
+  for (std::size_t j = 0; j < mixed.size(); ++j) {
+    auto one = gpu.run(std::span(&mixed[j], 1))[0];
+    close(*one.snapshot, *out[j].snapshot, 1e-9);
+  }
+  require(out[0].samples.back().step == 30);
+  close(*out[0].samples.back().snapshot, *out[0].snapshot, 1e-9);
+  // Kinematic plane motion contributes to the constraint error and advances
+  // its pose, while static bodies retain their incoming motion metadata.
+  auto original = scene();
+  std::vector<BodyInstance> moving;
+  for (std::size_t n = 0; n < original->bodyCount(); ++n) {
+    auto const &b = original->body(n);
+    motion_t motion = b.motion();
+    if (n == 0)
+      motion.linear.z() = .03;
+    moving.emplace_back(
+        body_instance_config_t{b.id(), b.modelPtr(), b.frameFromBody(), motion,
+                               n == 0 ? mobility_e::kinematic : b.mobility()});
+  }
+  p.scene = std::make_shared<SceneSnapshot>(
+      scene_snapshot_config_t{FrameId{1}, std::move(moving)});
+  p.phases = {{.dt = .002, .steps = 20}};
+  parity(gpu, p, 1e-3);
+  // A second phase changes roles and explicitly resets velocity.
+  p.scene = scene(1, 10);
+  p.phases = {{.dt = .01, .steps = 3},
+              {.dt = .01,
+               .steps = 0,
+               .mobility = {{EntityId{2}, mobility_e::static_body}},
+               .reset_motion = true}};
+  auto phases = gpu.run(std::span(&p, 1))[0];
+  require(phases.phases.size() == 2 &&
+          phases.snapshot->body(EntityId{2}).mobility() ==
+              mobility_e::static_body);
+  require(phases.snapshot->body(EntityId{2}).motion().linear.isZero());
+  // Stop runaway motion without running subsequent phases.
+  p.phases = {{.dt = .01, .steps = 100, .motion_limit = .001},
+              {.dt = .01, .steps = 5}};
+  auto stopped = gpu.run(std::span(&p, 1))[0];
+  require(stopped.status == cuda_simulation_status_e::motion_limit &&
+          stopped.phases.size() == 1);
+  cap.contacts = 1;
+  CudaSimulator limited(cap);
+  p.scene = scene(2);
+  p.phases = {{.dt = .01, .steps = 1}};
+  auto failure = limited.run(std::span(&p, 1))[0];
+  require(failure.status == cuda_simulation_status_e::capacity_overflow &&
+          !failure.snapshot && failure.job.capacity == 1);
+  auto valid = p;
+  valid.request_id = 1;
+  valid.scene = scene(1, 10, false, false);
+  auto isolated = limited.run(std::vector{p, valid});
+  require(!isolated[0].snapshot && isolated[1].snapshot &&
+          isolated[1].status == cuda_simulation_status_e::complete);
+  auto single = limited.run(std::span(&valid, 1))[0];
+  close(*isolated[1].snapshot, *single.snapshot, 1e-9);
+  require(gpu.run({}).empty());
+}
+} // namespace
+int main() {
+  if (cuda_devices().empty())
+    return 77;
+  try {
+    run();
+    std::cout << "CUDA scene simulation checks passed\n";
+  } catch (std::exception const &e) {
+    std::cerr << e.what() << '\n';
+    return 1;
+  }
+}

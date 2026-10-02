@@ -14,9 +14,9 @@ making data contiguous, preserving numerical behavior, and executing the whole
 evaluation pipeline with bounded storage. Hundreds of jobs are a throughput
 target, not an established speedup or a requirement to wait for a full batch.
 
-The implementation now includes experimental batched GPU posegen and the first
-simulation component: frozen 3D SubADMM constraint solves. Complete GPU simulation
-rollouts remain planned. Later sections record implemented stages and measured
+The implementation now includes experimental batched GPU posegen and simulation
+rollouts with 3D/4D SubADMM contacts. Application simulation qualification remains
+pending. Later sections record implemented stages and measured
 limitations separately from the original proposal. The original design is based on the local
 stacking-core checkout at `65b81bd`, stacking-apps, and
 `~/workspace/learn_cuda/cuDSF_legacy`. Capacity examples and kernel assignments
@@ -511,9 +511,21 @@ ICRA 2026: [publication list](https://inrol.github.io/crisp/docs/publications/),
 [paper DOI](https://doi.org/10.1109/ICRA55743.2025.11128665).
 Their [solver documentation](https://inrol.github.io/crisp/docs/contact-solvers/)
 describes the subsystem split into dynamics and local constraint updates.
-The exact kernel layout below is derived from stacking-core's implementation;
-the full paper PDF was not retrievable during this review, so no paper-specific
-warp layout or speedup is assumed.
+The full user-supplied paper was reviewed on 2026-10-02 (Sections II–III,
+Figures 2–5). It uses fixed six-DoF body subsystems, separate body/contact
+kernels, contact-parallel atomic matrix/RHS assembly, and structure-of-arrays
+storage (21 entries per symmetric body matrix). Our initial CUDA implementation
+was a port of stacking-core's CPU solver, before that full-paper review.
+
+The numerical methods are related but not identical. The paper initializes
+per-body weights as `beta_i = M * trace(A_i) / trace(C_i) + c` and periodically
+multiplies them by a clamped primal/dual residual ratio. Stacking-core uses
+contact row scaling and one beta per environment, updated using a square root
+of normalized residual ratios. Its residual definitions and update ordering
+also differ. The optimizations below retain stacking-core's tested equations;
+the paper's penalty rule must not be substituted without separate numerical
+validation. Paper timings on an RTX 4080 are not predictions for our batched
+RTX 5060 Ti workload.
 
 For each independent simulation environment, keep body state and warm contact
 state on device over all timesteps. A timestep performs:
@@ -590,8 +602,19 @@ gathers and cached 6×6 Cholesky factors. Triangular scratch is in shared memory
 Each complete sweep updates auxiliaries, computes unscaled residuals, checks
 convergence/stagnation and adapts beta on-device. The CPU two-sweep guard and
 beta conversion order are preserved. Environments stop independently, with no
-host polling between sweeps. This initial implementation favors correctness;
-body/contact storage and dispatch can be optimized after rollout workloads exist.
+host polling between sweeps. Contact fields use 32-contact tiles with adjacent
+lanes accessing adjacent words. Bodies with more than four incidences use four
+groups of eight lanes to compute RHS contributions concurrently, then accumulate
+those contributions in their original order. Short incidence lists use the
+simple six-lane gather. Neither path changes the dot-product or accumulation
+order.
+
+Host packing and transfers use the maximum admitted body/contact/incidence
+counts in the submitted batch, with contacts rounded up to a tile. Configured
+capacities remain admission limits and device allocation limits; they no longer
+force every small batch to upload/download all unused capacity. Rejected jobs
+remain isolated. Device buffers are reused, and explicit warm-state rules are
+unchanged.
 
 Warm multipliers, auxiliaries and beta are explicit input/output state. Callers
 must preserve contact order, dynamic-side order, frames and row scaling when
@@ -605,9 +628,10 @@ Python exposes `CudaConstraintNode`, `CudaConstraintContact`,
 `CudaConstraintState`, `CudaConstraintProblem`, `CudaConstraintResult`,
 `CudaConstraintStatus`, and `CudaConstraintSolver`. Use
 `cuda_capabilities()['simulation_constraints_3d']` to detect this component.
-`simulation_solve` stays false until a complete GPU simulator is available.
+`simulation_solve` now identifies the experimental resident simulator described
+below; the frozen-graph API itself remains 3D only.
 
-The [initial benchmark](../benchmarks/results/cuda-simulation-constraints.json)
+The historical [initial benchmark](../benchmarks/results/cuda-simulation-constraints.json)
 uses distinct frozen graphs with four, eight or sixteen dynamic bodies, one
 warmup and three timed cold solves per backend. CPU workers are reused; GPU
 time includes host packing, transfers, device solve and result download, but
@@ -624,8 +648,8 @@ All these GPU graphs converge; maximum velocity difference from CPU is
 here but remains slower than twelve workers. These are foundation measurements,
 not an application simulation speedup or a rollout-quality qualification.
 
-CUDA 13 / sm_120 reports 48 registers per thread, 1,784 bytes of shared memory
-per block and zero stack/local allocation. All four Compute Sanitizer modes
+The baseline CUDA 13 / sm_120 kernel reports 48 registers per thread, 1,784 bytes
+of shared memory per block and zero stack/local allocation. All four Compute Sanitizer modes
 pass. Tests cover analytical separation/sliding/moving pairs, general SPD
 dynamics and angular Jacobians, adaptive and warm beta changes, free bodies,
 stagnation, iteration caps, mixed/reordered batches, capacity isolation and
@@ -639,12 +663,191 @@ velocity remains within 3e-5 of CPU. Solver tolerances are not relaxed to hide
 this limitation. Reported residuals are independently checked against the
 returned velocities and physical contact multipliers.
 
-Next, assemble dynamics and 3D contacts from canonical scene snapshots, integrate
-body states, and execute resident multi-step phases with per-environment stopping
-metrics. That requires static/kinematic motion, contact identity matching, and
-supported DSF/plane interactions. Then implement 4D patch/limit-surface contacts
-and qualify the consumer's settling and structural-validation workflows. No
-stacking-apps simulation backend has been switched to CUDA in this stage.
+### Paper-informed optimization measurements
+
+Baseline commit: `764af09` (`feat: add batched FP32 CUDA SubADMM constraint
+solver`). The [optimization report](../benchmarks/results/cuda-simulation-optimization.json)
+records sequential layout, assembly and execution trials before the 4D extension,
+raw GPU samples and
+result fingerprints. These are frozen graphs, not full simulated scenes or
+application rollouts. Each graph has 4, 8 or 16 dynamic bodies; the dense variant
+repeats each contact link eight times to exercise longer incidence lists.
+
+| Workload | Graphs | Baseline GPU (ms) | Retained GPU (ms) | 12 CPU workers (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| One contact per link | 512 | 45.05 | 10.88 | 41.13 |
+| One contact per link | 2048 | 187.12 | 46.83 | 157.78 |
+| Eight contacts per link | 512 | 66.36 | 28.78 | 218.97 |
+| Eight contacts per link | 2048 | 256.19 | 100.15 | 860.22 |
+
+All final graphs converge. Result fingerprints match the baseline at every
+32/128/512/2048 batch size for both workloads, covering status, iterations,
+residuals, beta, velocities, impulses, row scales and warm state. Maximum CPU
+velocity differences remain 1.56e-5 (sparse) and 1.63e-6 (dense). The retained
+kernel uses 56 registers, 1,784 shared bytes and zero stack/local allocation.
+The 512-slot workspace still reserves 62,302,208 bytes; compact transfers reduce
+traffic and host staging, not the configured device reservation. Separate
+Nsight traces over all sparse batch sizes (including warmups) show combined
+H2D/D2H traffic falling from 2,603 MB to 268 MB. Total kernel time in those
+traces is 177 ms for baseline and 187 ms for the retained version: the large
+sparse end-to-end gain comes from staging/transfers, not a demonstrated reduction
+in sparse kernel time. The dense gather improvement is measured separately.
+
+The alternatives were measured and removed from production code:
+
+- Storing per-contact RHS/force products before ordered gathers preserved
+  results but increased storage/transfer work and elapsed time.
+- Atomic RHS/force accumulation became faster on dense graphs after compacting
+  transfers, but increased the largest CPU velocity difference to 4.17e-4 at
+  2048 graphs. The retained cooperative gather preserves exact baseline output.
+- Separate contact/body kernels with cached 32-sweep CUDA graphs preserved
+  output. They helped some small batches but offered no consistent improvement
+  at 512/2048 graphs. The retained implementation needs no graph cache or
+  intermediate host polling. Larger individual scenes may favor that design;
+  these tests do not establish its performance for thousands of bodies per scene.
+
+Seven selected C++/Python tests cover the retained implementation, including
+workspace reuse across 1/31/32/33/65-contact shapes and non-tile-aligned capacity.
+The optimization report records the final sanitizer results. Production solver
+tolerances and per-environment beta semantics are unchanged.
+
+These resource and memory figures describe the measured 3D-only revision. The
+shared private contact tile now reserves four rows for resident 4D simulation,
+so they are not current allocation estimates.
+
+### Experimental resident simulation rollouts
+
+[`CudaSimulator`](../include/stacking_core/simulation/cuda_simulator.hpp) implements
+the four subsequent stages through the same optional `simulation-cuda` target:
+
+1. Assemble effective dynamics and contacts from canonical `SceneSnapshot`s on
+   device. This includes offset inertial frames, damping, gravity, dynamic,
+   static and kinematic bodies, DSF–DSF and plane–DSF features.
+2. Integrate frame-linear/body-angular velocity and normalized orientations.
+   Stable geometry-pair slots match warm impulses, auxiliaries and beta across
+   consecutive timesteps; disappearing contacts lose their warm state.
+3. Run multiple phases while keeping evolving body/contact state on device.
+   Each scene has independent step limits, monitored bodies, energy/quiet
+   stopping, accumulated motion limits and optional trajectory samples.
+4. Assemble curvature-based elliptical patches and solve 4D limit-surface
+   contacts, including torsional friction and the CPU projection's degenerate
+   and anisotropic branches. The elliptic integral uses an AGM evaluation.
+
+`run()` accepts independent problems with unique request IDs. Models are cached,
+but every call starts cold branches from its explicit input snapshots. Ordinary
+phase transitions reset warm contacts and metrics; velocities reset only with
+`reset_motion`. Mobility overrides persist into subsequent phases.
+`continue_previous` extends a phase with unchanged timestep, roles, monitored
+bodies, minimum-step and energy criteria. It preserves warm contacts, elapsed
+steps, quiet count and body motion integrals. This supports extending a short
+validation phase without restarting its physics state. Continuation currently
+applies within one `run()` call, not across separate calls.
+
+Energy is `(m*|v|² + wᵀ I_body w)/m`; each body's motion integral accumulates
+`sqrt(energy)*dt`. Result maxima are across monitored bodies at the final step,
+not maxima over time. The result owns its final snapshot and requested samples,
+shares immutable models, and includes phase metrics and final-step solver
+statistics. Contact features describe the state immediately before the final
+integration, matching CPU simulation. A finite iteration-limit/stagnated solve
+is integrated as on CPU, with `unconverged_steps` reported explicitly.
+Numerical, geometry and capacity failures return no final snapshot for that job.
+
+There is no per-timestep state download or CPU simulation retry. Host code
+enqueues timestep kernels, downloads metrics/samples at phase boundaries and
+downloads final state once. Finished scenes are masked while the rest proceed;
+the host still enqueues the phase's maximum requested step count. Simulation
+scratch is allocated per call. Contact compaction/incidence assembly currently
+uses one GPU thread per scene in stable order. Kernel launch overhead, this
+assembly, and scratch reuse are candidates for subsequent profiling.
+
+The initial geometry dispatch supports DSFs up to the existing 64-node limit
+and planes; point geometry is rejected explicitly. Pair capacity bounds all
+potential geometry pairs involving a body that is dynamic in any phase, before
+per-step broad-phase filtering. Contact and incidence capacities bound active
+constraints. Overflow rejects the whole scene and leaves neighboring jobs
+independent; no contacts are silently dropped.
+
+Python exposes `CudaSimulator`, `CudaSimulationProblem`, `CudaSimulationPhase`
+and typed results. CUDA builds report `simulation_solve`,
+`simulation_experimental`, and `simulation_contacts_4d` as true. For example,
+with an existing `scene`:
+
+```python
+phase = stacking_core.CudaSimulationPhase()
+phase.dt, phase.steps = 0.01, 400
+problem = stacking_core.CudaSimulationProblem()
+problem.scene, problem.phases = scene, [phase]
+solver = stacking_core.CudaSimulator(stacking_core.CudaCapacity.small(32))
+result = solver.run([problem])[0]
+```
+
+The [rollout report](../benchmarks/results/cuda-simulation-rollouts.json) measures
+two six-node ellipsoid stones over a plane, 100 steps of 0.002 s, on the RTX
+5060 Ti and twelve reused Ryzen 9 9900X workers. Medians follow one warmup and
+three timed runs; GPU time includes host staging, allocations, transfers,
+geometry, constraints, integration and result construction. Initial scene and
+solver construction are excluded for both backends.
+
+| Contact model | Scenes | GPU (ms) | 12 CPU workers (ms) |
+| --- | ---: | ---: | ---: |
+| 3D | 32 | 14.09 | 3.40 |
+| 3D | 128 | 15.63 | 9.72 |
+| 3D | 512 | 30.66 | 33.41 |
+| 4D | 32 | 15.12 | 2.84 |
+| 4D | 128 | 16.58 | 9.11 |
+| 4D | 512 | 37.56 | 36.77 |
+
+All jobs complete. Largest final CPU/GPU position difference is 2.37e-5 m;
+linear/angular velocity differences are 7.53e-4 m/s and 2.11e-4 rad/s. Five of
+51,200 timesteps in the 512-scene 3D run do not meet solver convergence criteria;
+the other measured cases report zero. CPU statistics here describe final steps
+only, so these counts are not a comparison of all CPU/GPU timestep convergence.
+Small batches favor CPU; even at 512 scenes the 4D GPU run is slightly slower.
+This synthetic workload does not establish excavator throughput or acceptance.
+
+Eight selected CUDA-build tests and five CPU-only tests pass. Checks include
+free motion with rotated offset inertia, plane/DSF and DSF/DSF contact, 4D
+spinning stacks, CPU projection comparisons, phase continuation, early stops,
+sampling, kinematic motion, reordered bodies, mixed contact dimensions and
+capacity isolation. All four Compute Sanitizer modes pass. CUDA 13 / sm_120
+ptxas reports zero spill loads/stores for the new scene kernels and both
+constraint specializations. Registers range from 26 to 72; stack frames remain
+in dynamics (176 bytes), assembly (24), integration (32), and the 4D solver (32).
+Zero compiler-reported spills does not mean zero local-memory overhead.
+
+The subsequent [22-stone simulation test](../benchmarks/results/cuda-simulation-recorded22.json)
+uses the saved excavator checkpoint, current assets, and the structural profile
+with all 22 stones dynamic over a static plane. It includes 56 DSF components
+(12–48 nodes, sharpness 6–20), 1,543 potential geometry pairs, and 82 initial
+contacts. A batch repeats this exact initial scene independently, without
+application stopping or acceptance filters. It tests full-stack dynamics,
+rather than a candidate settling against a frozen background.
+
+This test caught an omitted local-geometry transform in the new simulator's
+broad-phase bounds. Three initial contacts were lost, causing large trajectory
+differences. Bounds now use `frame_from_body * body_from_geometry`, consistent
+with CPU collision and the existing GPU posegen path. The corrected first-step
+contact identities match CPU, and a regression covers offset DSF components
+against planes and other DSFs. Eight selected tests and all four CUDA sanitizer
+modes pass after the correction.
+
+With 100 steps at 0.01 s, maximum final position differences are 0.293 mm (3D)
+and 0.223 mm (4D). Final contact counts match: 75 and 74 respectively. GPU has
+two unconverged steps per 3D scene and one per 4D scene at unchanged tolerances.
+Both backends move some stones approximately 0.6 m from their initial poses;
+the fixture's historical settled marker does not qualify stability under the
+current profile and all-dynamic roles. Broader branch diversity and consumer
+settling/structural-validation acceptance still need qualification. The
+stacking-apps simulation backend has not been switched to CUDA.
+
+For 512 scenes × 100 steps, measured GPU/12-worker CPU medians are 6.364/33.287 s
+for 3D (5.23×) and 6.915/39.774 s for 4D (5.75×). These apply only to completed
+one-second rollouts. The longer
+[trajectory diagnostic](../benchmarks/results/cuda-simulation-recorded22-trace.json)
+hits `geometry_failure` at step 139 for 3D and step 331 for 4D; CPU completes
+400 steps. No four-second GPU speedup or completion claim follows from the
+100-step benchmark. Investigating these geometry failures is the next
+correctness task before consumer rollout qualification.
 
 ## Implemented CUDA infrastructure (Step 2)
 
@@ -695,7 +898,8 @@ a larger workspace or CPU execution.
 
 Python always exposes `cuda_capabilities()`, including build availability,
 devices, and runtime errors. Step 2 reported both solver capabilities as false;
-Step 5 now exposes experimental posegen, while `simulation_solve` remains false.
+Step 5 exposes experimental posegen; Step 7 now also exposes experimental
+`simulation_solve` and `simulation_contacts_4d`.
 CUDA builds additionally expose preparation types:
 
 ```python

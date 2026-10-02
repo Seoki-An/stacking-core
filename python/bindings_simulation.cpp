@@ -53,20 +53,6 @@ python_simulation_result_t python_result(simulation_result_t result) {
   };
 }
 
-nb::dict contact_dict(contact_t const &contact) {
-  nb::dict value;
-  value["entity_first"] = contact.feature.pair.first.entity.value();
-  value["geometry_first"] = contact.feature.pair.first.geometry.value();
-  value["entity_second"] = contact.feature.pair.second.entity.value();
-  value["geometry_second"] = contact.feature.pair.second.geometry.value();
-  value["gap"] = contact.feature.gap;
-  value["point_first"] = contact.feature.point_first;
-  value["point_second"] = contact.feature.point_second;
-  value["normal"] = contact.feature.normal;
-  value["friction"] = contact.friction;
-  return value;
-}
-
 template <typename Value>
 nb::dict entity_map(std::map<EntityId, Value> const &values) {
   nb::dict result;

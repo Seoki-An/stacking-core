@@ -1,0 +1,82 @@
+#pragma once
+#include <span>
+#include <stacking_core/cuda/context.hpp>
+#include <stacking_core/simulation/types.hpp>
+
+namespace stacking_core {
+// A phase operates on the previous phase's device-resident body state.
+// Metrics and requested samples are downloaded at phase boundaries.
+// Empty mobility overrides preserve incoming roles. Independent phases reset
+// warm contacts and stopping metrics; motion resets only when requested.
+struct cuda_simulation_phase_t {
+  Scalar dt = .01;
+  std::size_t steps = 1;
+  std::map<EntityId, mobility_e> mobility;
+  bool reset_motion = false;
+  // Extend a prior phase with the same dt/roles/monitored bodies and quiet
+  // energy criteria, preserving warm contacts, quiet count, elapsed step
+  // count and motion integrals.
+  bool continue_previous = false;
+  // Optional stopping: disabled when quiet_steps is zero. Energy is
+  // (m*|v|^2 + w' I_body w)/m; the speed integral accumulates sqrt(energy)*dt.
+  std::vector<EntityId> monitored;
+  std::size_t min_steps = 0, quiet_steps = 0;
+  Scalar energy_threshold = 0, motion_limit = 0;
+  // Zero returns only the final snapshot. Otherwise sample every N steps
+  // and always at phase completion, including early termination.
+  std::size_t sample_stride = 0;
+};
+struct cuda_simulation_problem_t {
+  std::uint64_t request_id = 0;
+  std::shared_ptr<SceneSnapshot const> scene;
+  simulation_config_t config;
+  std::vector<cuda_simulation_phase_t> phases;
+};
+enum class cuda_simulation_status_e {
+  complete,
+  quiet,
+  motion_limit,
+  capacity_overflow,
+  geometry_failure,
+  numerical_failure,
+  invalid_job
+};
+struct cuda_simulation_sample_t {
+  std::size_t phase = 0, step = 0;
+  Scalar time = 0;
+  std::shared_ptr<SceneSnapshot const> snapshot;
+};
+struct cuda_simulation_phase_result_t {
+  cuda_simulation_status_e status = cuda_simulation_status_e::complete;
+  std::size_t steps = 0, quiet_steps = 0;
+  // Maxima across monitored bodies at the final step, not temporal peaks.
+  Scalar max_energy = 0, max_motion_integral = 0;
+  simulation_solver_stats_t solver;
+  std::size_t unconverged_steps = 0;
+  std::map<EntityId, Scalar> motion_integrals;
+};
+struct cuda_simulation_result_t {
+  cuda_job_t job;
+  cuda_simulation_status_e status = cuda_simulation_status_e::invalid_job;
+  std::shared_ptr<SceneSnapshot const> snapshot;
+  std::vector<contact_t>
+      contacts; // Features immediately before the final integration.
+  std::vector<cuda_simulation_phase_result_t> phases;
+  std::vector<cuda_simulation_sample_t> samples;
+};
+class CudaSimulator {
+public:
+  explicit CudaSimulator(cuda_capacity_t capacity, int device = 0);
+  ~CudaSimulator();
+  CudaSimulator(CudaSimulator const &) = delete;
+  CudaSimulator &operator=(CudaSimulator const &) = delete;
+  // Every call starts independent branches. Models are cached; evolving state
+  // lives on device for this call and is returned as explicit snapshots.
+  [[nodiscard]] std::vector<cuda_simulation_result_t>
+  run(std::span<cuda_simulation_problem_t const> problems);
+
+private:
+  class Impl;
+  std::unique_ptr<Impl> impl_;
+};
+} // namespace stacking_core

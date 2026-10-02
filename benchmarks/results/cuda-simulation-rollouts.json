@@ -1,0 +1,238 @@
+{
+  "date": "2026-10-02",
+  "base_commit": "764af09349f945104a8c668d9f5d165f610e300a",
+  "uncommitted": true,
+  "hardware": {
+    "gpu": "NVIDIA GeForce RTX 5060 Ti, 16 GB",
+    "cpu": "AMD Ryzen 9 9900X, 12 cores",
+    "cuda": "13.0",
+    "architecture": "sm_120",
+    "build": "Release -O3; GPU FP32, CPU FP64"
+  },
+  "method": {
+    "workload": "Independent two-stone scenes over one static plane; 6-node ellipsoids, sharpness 2. Body heights vary by scene; 4D bodies start spinning about z.",
+    "warmups": 1,
+    "timed_repeats": 3,
+    "statistic": "median wall time",
+    "cpu_workers": 12,
+    "gpu_scope": "CudaSimulator.run includes Python/native conversion, per-call simulation allocation, staging, transfers, geometry, dynamics, constraint solve, integration, metrics, final snapshot construction. No CPU retry.",
+    "cpu_scope": "Simulator.step_n per scene through reused ThreadPoolExecutor(12); simulator warm state cleared outside timed run.",
+    "exclusions": "Initial scene, simulator/context/workspace construction excluded on both backends. No samples or early-stop policy requested. No application action/acceptance filters.",
+    "limitations": [
+      "Synthetic short-horizon corpus, not stacking-apps acceptance qualification.",
+      "CPU convergence counters cover final step only; GPU counters cover all timesteps.",
+      "Kernel launch and one-thread-per-scene graph assembly overhead remain.",
+      "Same small scene topology across batch; heterogeneous batches covered by regression tests, not this throughput benchmark."
+    ]
+  },
+  "results": [
+    {
+      "contact_dimension": 3,
+      "batch": 32,
+      "steps": 100,
+      "dt": 0.002,
+      "gpu_seconds": 0.014092123019509017,
+      "cpu_12_seconds": 0.0034040469909086823,
+      "gpu_samples": [
+        0.014835813082754612,
+        0.014092123019509017,
+        0.01395371207036078
+      ],
+      "cpu_samples": [
+        0.003220201004296541,
+        0.003930306993424892,
+        0.0034040469909086823
+      ],
+      "completed": 32,
+      "gpu_unconverged_steps": 0,
+      "cpu_final_converged": 32,
+      "max_errors": {
+        "position": 1.8239356993632327e-06,
+        "orientation": 0.0,
+        "linear_velocity": 4.668454366996144e-05,
+        "angular_velocity": 0.0
+      },
+      "cpu_12_over_gpu": 0.24155671833095327,
+      "gpu_scene_steps_per_second": 227077.2115436366
+    },
+    {
+      "contact_dimension": 3,
+      "batch": 128,
+      "steps": 100,
+      "dt": 0.002,
+      "gpu_seconds": 0.015634495997801423,
+      "cpu_12_seconds": 0.009719492984004319,
+      "gpu_samples": [
+        0.015692375018261373,
+        0.015032022958621383,
+        0.015634495997801423
+      ],
+      "cpu_samples": [
+        0.00974965002387762,
+        0.009540757047943771,
+        0.009719492984004319
+      ],
+      "completed": 128,
+      "gpu_unconverged_steps": 0,
+      "cpu_final_converged": 128,
+      "max_errors": {
+        "position": 2.118648000282164e-05,
+        "orientation": 0.0,
+        "linear_velocity": 0.00010554435032321787,
+        "angular_velocity": 0.0
+      },
+      "cpu_12_over_gpu": 0.6216697350123156,
+      "gpu_scene_steps_per_second": 818702.4386203418
+    },
+    {
+      "contact_dimension": 3,
+      "batch": 512,
+      "steps": 100,
+      "dt": 0.002,
+      "gpu_seconds": 0.030664544901810586,
+      "cpu_12_seconds": 0.03341393906157464,
+      "gpu_samples": [
+        0.03137592400889844,
+        0.030664544901810586,
+        0.03043505293317139
+      ],
+      "cpu_samples": [
+        0.03365102596580982,
+        0.03329390299040824,
+        0.03341393906157464
+      ],
+      "completed": 512,
+      "gpu_unconverged_steps": 5,
+      "cpu_final_converged": 512,
+      "max_errors": {
+        "position": 2.118648000282164e-05,
+        "orientation": 0.0,
+        "linear_velocity": 0.00010554435032321787,
+        "angular_velocity": 0.0
+      },
+      "cpu_12_over_gpu": 1.0896603608032582,
+      "gpu_scene_steps_per_second": 1669680.7392363062
+    },
+    {
+      "contact_dimension": 4,
+      "batch": 32,
+      "steps": 100,
+      "dt": 0.002,
+      "gpu_seconds": 0.015120940050110221,
+      "cpu_12_seconds": 0.0028382819145917892,
+      "gpu_samples": [
+        0.015120940050110221,
+        0.01525016303639859,
+        0.014794716029427946
+      ],
+      "cpu_samples": [
+        0.0027042790316045284,
+        0.0028382819145917892,
+        0.0030691869324073195
+      ],
+      "completed": 32,
+      "gpu_unconverged_steps": 0,
+      "cpu_final_converged": 32,
+      "max_errors": {
+        "position": 2.6770379133456146e-06,
+        "orientation": 1.0745380149674385e-07,
+        "linear_velocity": 0.00015818085325514097,
+        "angular_velocity": 6.13880091204777e-07
+      },
+      "cpu_12_over_gpu": 0.18770538770644093,
+      "gpu_scene_steps_per_second": 211627.05423044608
+    },
+    {
+      "contact_dimension": 4,
+      "batch": 128,
+      "steps": 100,
+      "dt": 0.002,
+      "gpu_seconds": 0.01657589804381132,
+      "cpu_12_seconds": 0.009107392048463225,
+      "gpu_samples": [
+        0.01657589804381132,
+        0.01627237698994577,
+        0.016876133042387664
+      ],
+      "cpu_samples": [
+        0.009053400019183755,
+        0.009837284917011857,
+        0.009107392048463225
+      ],
+      "completed": 128,
+      "gpu_unconverged_steps": 0,
+      "cpu_final_converged": 128,
+      "max_errors": {
+        "position": 2.370323195721724e-05,
+        "orientation": 4.906081447945347e-07,
+        "linear_velocity": 0.00015818085325514097,
+        "angular_velocity": 3.044767645302149e-06
+      },
+      "cpu_12_over_gpu": 0.5494358148434382,
+      "gpu_scene_steps_per_second": 772205.521907088
+    },
+    {
+      "contact_dimension": 4,
+      "batch": 512,
+      "steps": 100,
+      "dt": 0.002,
+      "gpu_seconds": 0.03756228799466044,
+      "cpu_12_seconds": 0.03676928498316556,
+      "gpu_samples": [
+        0.03772164694964886,
+        0.03725290496367961,
+        0.03756228799466044
+      ],
+      "cpu_samples": [
+        0.036131022963672876,
+        0.03676928498316556,
+        0.03769777296110988
+      ],
+      "completed": 512,
+      "gpu_unconverged_steps": 0,
+      "cpu_final_converged": 512,
+      "max_errors": {
+        "position": 2.370323195721724e-05,
+        "orientation": 7.220100829456336e-06,
+        "linear_velocity": 0.000752411775669648,
+        "angular_velocity": 0.0002108049793184269
+      },
+      "cpu_12_over_gpu": 0.9788883198060885,
+      "gpu_scene_steps_per_second": 1363069.2573167586
+    }
+  ],
+  "validation": {
+    "cuda_tests": "Internal ctest changing into directory: /home/inrol-excavator/workspace/stacking/stacking-core/build-cuda\nTest project /home/inrol-excavator/workspace/stacking/stacking-core/build-cuda\n    Start  2: stacking-core-python-test\n1/8 Test  #2: stacking-core-python-test ...................   Passed    0.17 sec\n    Start  7: stacking-core.cuda-simulation-bindings\n2/8 Test  #7: stacking-core.cuda-simulation-bindings ......   Passed    0.23 sec\n    Start 23: stacking-core.simulation-regression\n3/8 Test #23: stacking-core.simulation-regression .........   Passed    0.00 sec\n    Start 24: stacking-core.simulation\n4/8 Test #24: stacking-core.simulation ....................   Passed    0.00 sec\n    Start 25: stacking-core.constraint-solver\n5/8 Test #25: stacking-core.constraint-solver .............   Passed    0.00 sec\n    Start 26: stacking-core.simulation-stability\n6/8 Test #26: stacking-core.simulation-stability ..........   Passed    0.00 sec\n    Start 46: stacking-core.cuda-simulation-constraints\n7/8 Test #46: stacking-core.cuda-simulation-constraints ...   Passed    0.20 sec\n    Start 47: stacking-core.cuda-simulator\n8/8 Test #47: stacking-core.cuda-simulator ................   Passed    0.22 sec\n\n100% tests passed, 0 tests failed out of 8\n\nTotal Test time (real) =   0.82 sec\n",
+    "cpu_tests": "Internal ctest changing into directory: /home/inrol-excavator/workspace/stacking/stacking-core/build-python\nTest project /home/inrol-excavator/workspace/stacking/stacking-core/build-python\n    Start  2: stacking-core-python-test\n1/5 Test  #2: stacking-core-python-test .............   Passed    0.13 sec\n    Start 18: stacking-core.simulation-regression\n2/5 Test #18: stacking-core.simulation-regression ...   Passed    0.00 sec\n    Start 19: stacking-core.simulation\n3/5 Test #19: stacking-core.simulation ..............   Passed    0.00 sec\n    Start 20: stacking-core.constraint-solver\n4/5 Test #20: stacking-core.constraint-solver .......   Passed    0.00 sec\n    Start 21: stacking-core.simulation-stability\n5/5 Test #21: stacking-core.simulation-stability ....   Passed    0.00 sec\n\n100% tests passed, 0 tests failed out of 5\n\nTotal Test time (real) =   0.14 sec\n",
+    "memcheck": "========= COMPUTE-SANITIZER\nCUDA scene simulation checks passed\n========= ERROR SUMMARY: 0 errors\n",
+    "racecheck": "========= COMPUTE-SANITIZER\nCUDA scene simulation checks passed\n========= RACECHECK SUMMARY: 0 hazards displayed (0 errors, 0 warnings)\n",
+    "initcheck": "========= COMPUTE-SANITIZER\nCUDA scene simulation checks passed\n========= ERROR SUMMARY: 0 errors\n",
+    "synccheck": "========= COMPUTE-SANITIZER\nCUDA scene simulation checks passed\n========= ERROR SUMMARY: 0 errors\n"
+  },
+  "installed_consumer": "cmake --install to /tmp; external find_package consumer linked stacking-core::simulation-cuda, instantiated CudaSimulator and CudaConstraintSolver, and ran empty batch successfully.",
+  "resources": {
+    "scene_cuobjdump": "\nFatbin ptx code:\n================\narch = sm_120\ncode version = [9,0]\nhost = linux\ncompile_size = 64bit\ncompressed\nptxasOptions = \n\nFatbin elf code:\n================\narch = sm_120\ncode version = [1,8]\nhost = linux\ncompile_size = 64bit\n\nResource usage:\n Common:\n  GLOBAL:24 CONSTANT[4]:8\n Function _ZN13stacking_core11cuda_detail45_GLOBAL__N__7c1385f5_12_simulator_cu_eb7292bb9integrateENS0_17simulation_view_tE:\n  REG:56 STACK:32 SHARED:2052 LOCAL:0 CONSTANT[0]:1136 TEXTURE:0 SURFACE:0 SAMPLER:0\n Function _ZN13stacking_core11cuda_detail45_GLOBAL__N__7c1385f5_12_simulator_cu_eb7292bb8assembleENS0_17simulation_view_tE:\n  REG:40 STACK:24 SHARED:0 LOCAL:0 CONSTANT[0]:1136 TEXTURE:0 SURFACE:0 SAMPLER:0\n Function _ZN13stacking_core11cuda_detail45_GLOBAL__N__7c1385f5_12_simulator_cu_eb7292bb7patchesENS0_17simulation_view_tE:\n  REG:72 STACK:0 SHARED:0 LOCAL:0 CONSTANT[0]:1136 TEXTURE:0 SURFACE:0 SAMPLER:0\n Function _ZN13stacking_core11cuda_detail45_GLOBAL__N__7c1385f5_12_simulator_cu_eb7292bb8featuresENS0_17simulation_view_tE:\n  REG:64 STACK:0 SHARED:0 LOCAL:0 CONSTANT[0]:1136 TEXTURE:0 SURFACE:0 SAMPLER:0\n Function _ZN13stacking_core11cuda_detail45_GLOBAL__N__7c1385f5_12_simulator_cu_eb7292bb8dynamicsENS0_17simulation_view_tE:\n  REG:48 STACK:176 SHARED:0 LOCAL:0 CONSTANT[0]:1136 TEXTURE:0 SURFACE:0 SAMPLER:0\n Function _ZN13stacking_core11cuda_detail45_GLOBAL__N__7c1385f5_12_simulator_cu_eb7292bb5beginENS0_17simulation_view_tE:\n  REG:26 STACK:0 SHARED:0 LOCAL:0 CONSTANT[0]:1136 TEXTURE:0 SURFACE:0 SAMPLER:0\n",
+    "constraint_cuobjdump": "\nFatbin ptx code:\n================\narch = sm_120\ncode version = [9,0]\nhost = linux\ncompile_size = 64bit\ncompressed\nptxasOptions = \n\nFatbin elf code:\n================\narch = sm_120\ncode version = [1,8]\nhost = linux\ncompile_size = 64bit\n\nResource usage:\n Common:\n  GLOBAL:52 CONSTANT[4]:232\n Function _ZN13stacking_core11cuda_detail53_GLOBAL__N__c5686c22_20_constraint_solver_cu_b0643d655solveILi4EEEvNS0_17constraint_view_tE:\n  REG:60 STACK:32 SHARED:1784 LOCAL:0 CONSTANT[0]:960 TEXTURE:0 SURFACE:0 SAMPLER:0\n Function _ZN13stacking_core11cuda_detail53_GLOBAL__N__c5686c22_20_constraint_solver_cu_b0643d655solveILi3EEEvNS0_17constraint_view_tE:\n  REG:56 STACK:0 SHARED:1784 LOCAL:0 CONSTANT[0]:960 TEXTURE:0 SURFACE:0 SAMPLER:0\n",
+    "scene_ptxas": "ptxas info    : 24 bytes gmem\nptxas info    : Compiling entry function '_ZN13stacking_core11cuda_detail45_GLOBAL__N__7c1385f5_12_simulator_cu_eb7292bb9integrateENS0_17simulation_view_tE' for 'sm_120'\nptxas info    : Function properties for _ZN13stacking_core11cuda_detail45_GLOBAL__N__7c1385f5_12_simulator_cu_eb7292bb9integrateENS0_17simulation_view_tE\n    32 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads\nptxas info    : Used 56 registers, used 1 barriers, 32 bytes cumulative stack size, 1028 bytes smem\nptxas info    : Compile time = 31.495 ms\nptxas info    : Compiling entry function '_ZN13stacking_core11cuda_detail45_GLOBAL__N__7c1385f5_12_simulator_cu_eb7292bb8assembleENS0_17simulation_view_tE' for 'sm_120'\nptxas info    : Function properties for _ZN13stacking_core11cuda_detail45_GLOBAL__N__7c1385f5_12_simulator_cu_eb7292bb8assembleENS0_17simulation_view_tE\n    24 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads\nptxas info    : Used 40 registers, used 0 barriers, 24 bytes cumulative stack size\nptxas info    : Compile time = 28.173 ms\nptxas info    : Compiling entry function '_ZN13stacking_core11cuda_detail45_GLOBAL__N__7c1385f5_12_simulator_cu_eb7292bb7patchesENS0_17simulation_view_tE' for 'sm_120'\nptxas info    : Function properties for _ZN13stacking_core11cuda_detail45_GLOBAL__N__7c1385f5_12_simulator_cu_eb7292bb7patchesENS0_17simulation_view_tE\n    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads\nptxas info    : Used 72 registers, used 0 barriers\nptxas info    : Compile time = 79.057 ms\nptxas info    : Compiling entry function '_ZN13stacking_core11cuda_detail45_GLOBAL__N__7c1385f5_12_simulator_cu_eb7292bb8featuresENS0_17simulation_view_tE' for 'sm_120'\nptxas info    : Function properties for _ZN13stacking_core11cuda_detail45_GLOBAL__N__7c1385f5_12_simulator_cu_eb7292bb8featuresENS0_17simulation_view_tE\n    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads\nptxas info    : Used 64 registers, used 0 barriers\nptxas info    : Compile time = 52.617 ms\nptxas info    : Compiling entry function '_ZN13stacking_core11cuda_detail45_GLOBAL__N__7c1385f5_12_simulator_cu_eb7292bb8dynamicsENS0_17simulation_view_tE' for 'sm_120'\nptxas info    : Function properties for _ZN13stacking_core11cuda_detail45_GLOBAL__N__7c1385f5_12_simulator_cu_eb7292bb8dynamicsENS0_17simulation_view_tE\n    176 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads\nptxas info    : Used 48 registers, used 1 barriers, 176 bytes cumulative stack size\nptxas info    : Compile time = 20.146 ms\nptxas info    : Compiling entry function '_ZN13stacking_core11cuda_detail45_GLOBAL__N__7c1385f5_12_simulator_cu_eb7292bb5beginENS0_17simulation_view_tE' for 'sm_120'\nptxas info    : Function properties for _ZN13stacking_core11cuda_detail45_GLOBAL__N__7c1385f5_12_simulator_cu_eb7292bb5beginENS0_17simulation_view_tE\n    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads\nptxas info    : Used 26 registers, used 0 barriers\nptxas info    : Compile time = 4.854 ms\n",
+    "constraint_ptxas": "ptxas info    : 52 bytes gmem\nptxas info    : Compiling entry function '_ZN13stacking_core11cuda_detail53_GLOBAL__N__c5686c22_20_constraint_solver_cu_b0643d655solveILi4EEEvNS0_17constraint_view_tE' for 'sm_120'\nptxas info    : Function properties for _ZN13stacking_core11cuda_detail53_GLOBAL__N__c5686c22_20_constraint_solver_cu_b0643d655solveILi4EEEvNS0_17constraint_view_tE\n    32 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads\nptxas info    : Used 60 registers, used 1 barriers, 32 bytes cumulative stack size, 760 bytes smem\nptxas info    : Compile time = 129.041 ms\nptxas info    : Compiling entry function '_ZN13stacking_core11cuda_detail53_GLOBAL__N__c5686c22_20_constraint_solver_cu_b0643d655solveILi3EEEvNS0_17constraint_view_tE' for 'sm_120'\nptxas info    : Function properties for _ZN13stacking_core11cuda_detail53_GLOBAL__N__c5686c22_20_constraint_solver_cu_b0643d655solveILi3EEEvNS0_17constraint_view_tE\n    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads\nptxas info    : Used 56 registers, used 1 barriers, 760 bytes smem\nptxas info    : Compile time = 101.430 ms\n",
+    "interpretation": "Zero ptxas spill loads/stores, but nonzero stack frames in dynamics, assembly, integration and 4D solve. cuobjdump shared bytes include compiler/runtime overhead."
+  },
+  "sha256": {
+    "benchmarks/cuda_rollouts.py": "392f6e52696d4f63f72738a24291aa3116ebfeb76331f96afc748c212f099ad8",
+    "include/stacking_core/simulation/cuda_simulator.hpp": "f7b605866e00224b33fd3028333ae0a47112bd0a9440262a655205c4bc707937",
+    "src/simulation/cuda/simulator.cpp": "da9ef24cca8c80f71b88bcee0d9066a7b3e1431c809c73f87f2a91ba5372b731",
+    "src/simulation/cuda/simulator.cu": "9e7e2e2cdcb4d0dc3c6196d9727762c37f244aacda4ae17658f6f401e56f56a3",
+    "src/simulation/cuda/simulator.cuh": "6361d0ce382a9162cad59ecb76471c0a2191abe4a8eba011a5370a1f2d456a72",
+    "src/simulation/cuda/contact.cuh": "8f07ff747bc42e9739eca796ae541d8e5f754b6b7874fbaadca8fb2d47f62fb2",
+    "src/simulation/cuda/config.hpp": "192e5d09ec9070fb64093307ff14f06bef5fea447facb8a46f46dd8048260c87",
+    "src/simulation/cuda/constraint.cuh": "645f512ead56ea37dd6219725ebadf87caea477e51ab48b2de29dfe8c621e354",
+    "src/simulation/cuda/constraint_solver.cu": "e36d573da3ca76154504efa84900f204566d3c2fd3e93da43f84fc17226b2464",
+    "src/simulation/cuda/constraint_solver.cpp": "d7f517efbf5622af528333e5230a1262e9b7b8a21361ee4c939f4cca9d90f6c7",
+    "test/cuda/simulator_test.cpp": "8d6445738bbd4443819cdd507198f1fc9bfd8f2c0d2a1ab1437b6e2b0e110bcc",
+    "test/cuda/simulation_math_test.cu": "15d5fb75ed5e5b3d44e7473d364f75667de1eb740571df7cb019e2c182ea34f0",
+    "python/bindings_cuda_simulation.cpp": "78d1097010377d24dcdadbc96c49450d5795cc42f36e65abd79a04fe0017f2cb",
+    "build-cuda/python/stacking_core/_native.cpython-312-x86_64-linux-gnu.so": "2213e1cfdef2c9c3aebb73f50621952ed321194cc18c65d37fbe57e2d9e38b42",
+    "build-cuda/test/cuda/stacking-core-cuda-simulator-test": "05147bf7efc50c73979481a2ae8e1197f4dc5419d2f14737b7cde3e5962d1893",
+    "build-cuda/test/cuda/stacking-core-cuda-simulation-test": "0ec8a8ed7af51fdcf3d28837de08d262a0cb80f47d70a06ec39709e7d3bbb332"
+  }
+}

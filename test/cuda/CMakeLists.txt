@@ -30,3 +30,9 @@ set_tests_properties(stacking-core.cuda-simulation-constraints PROPERTIES SKIP_R
 
 add_executable(stacking-core-cuda-simulation-benchmark EXCLUDE_FROM_ALL ../../benchmarks/cuda_simulation.cpp)
 target_link_libraries(stacking-core-cuda-simulation-benchmark PRIVATE stacking-core-simulation-cuda Threads::Threads)
+
+add_executable(stacking-core-cuda-simulator-test simulator_test.cpp simulation_math_test.cu)
+target_link_libraries(stacking-core-cuda-simulator-test PRIVATE stacking-core-simulation-cuda CUDA::cudart)
+set_target_properties(stacking-core-cuda-simulator-test PROPERTIES CUDA_STANDARD 20 CUDA_STANDARD_REQUIRED ON)
+add_test(NAME stacking-core.cuda-simulator COMMAND stacking-core-cuda-simulator-test)
+set_tests_properties(stacking-core.cuda-simulator PROPERTIES SKIP_RETURN_CODE 77)

@@ -1,0 +1,443 @@
+#include "simulator.cuh"
+#include "../../cuda/runtime.hpp"
+#include "../../cuda/workspace_access.hpp"
+#include "config.hpp"
+#include <Eigen/Cholesky>
+#include <algorithm>
+#include <mutex>
+#include <set>
+#include <stacking_core/simulation/cuda_simulator.hpp>
+
+namespace stacking_core {
+using namespace cuda_detail;
+namespace {
+simulation_config_device_t pack(simulation_config_t const &c, double dt) {
+  simulation_detail::validate_simulation_config(c);
+  simulation_config_device_t out{};
+  out.dt = positive(dt);
+  for (int r = 0; r < 3; ++r)
+    out.gravity[r] = scalar(c.gravity[r]);
+  out.damping = scalar(c.damping);
+  out.margin = scalar(c.contact.detection_margin);
+  out.beta_init = positive(
+      std::clamp(c.solver.beta_init, c.solver.beta_min, c.solver.beta_max));
+  out.scale_reference = positive(c.solver.constraint_scale_reference);
+  out.patch_eps = positive(c.contact.patch_eps);
+  out.patch_damping = scalar(c.contact.patch_damping);
+  out.solver = pack_constraint_config(c.solver);
+  if (c.contact.model != simulation_contact_model_e::single_point &&
+      c.contact.model != simulation_contact_model_e::limit_surface_4d)
+    throw std::invalid_argument("invalid CUDA simulation contact model");
+  out.dim =
+      c.contact.model == simulation_contact_model_e::limit_surface_4d ? 4 : 3;
+  out.projection_iters = c.contact.projection.max_iters;
+  out.projection_tol = positive(c.contact.projection.tol);
+  out.friction_ratio = scalar(c.contact.projection.friction_ratio_thresh);
+  return out;
+}
+std::shared_ptr<SceneSnapshot const> snapshot(SceneSnapshot const &input,
+                                              cuda_body_t const *data) {
+  std::vector<BodyInstance> bodies;
+  for (std::size_t n = 0; n < input.bodyCount(); ++n) {
+    auto const &original = input.body(n);
+    auto const &b = data[n];
+    auto const *p = b.frame_from_body.value;
+    Quaternion q(p[6], p[3], p[4], p[5]);
+    q.normalize();
+    bodies.emplace_back(body_instance_config_t{
+        original.id(), original.modelPtr(),
+        pose_t{Vector3(p[0], p[1], p[2]), q},
+        motion_t{Vector3(b.linear[0], b.linear[1], b.linear[2]),
+                 Vector3(b.angular[0], b.angular[1], b.angular[2])},
+        static_cast<mobility_e>(b.mobility)});
+  }
+  return std::make_shared<SceneSnapshot>(
+      scene_snapshot_config_t{input.frame(), std::move(bodies)});
+}
+cuda_simulation_status_e status(int s) {
+  switch (s) {
+  case 1:
+    return cuda_simulation_status_e::complete;
+  case 2:
+    return cuda_simulation_status_e::quiet;
+  case 3:
+    return cuda_simulation_status_e::motion_limit;
+  case 4:
+    return cuda_simulation_status_e::capacity_overflow;
+  case 5:
+    return cuda_simulation_status_e::geometry_failure;
+  case 6:
+    return cuda_simulation_status_e::numerical_failure;
+  default:
+    return cuda_simulation_status_e::invalid_job;
+  }
+}
+} // namespace
+class CudaSimulator::Impl {
+public:
+  cuda_capacity_t capacity;
+  int device;
+  CudaContext context;
+  std::unique_ptr<CudaWorkspace> workspace;
+  std::mutex mutex;
+  Impl(cuda_capacity_t c, int d) : capacity(c), device(d), context(d) {
+    validate_capacity(c);
+    if (c.batch > 65535 || c.bodies > INT32_MAX || c.contacts > INT32_MAX / 2 ||
+        c.incidences > INT32_MAX)
+      throw std::invalid_argument(
+          "CUDA simulation capacity exceeds indexing limits");
+    workspace = context.create_workspace(c);
+  }
+};
+CudaSimulator::CudaSimulator(cuda_capacity_t c, int d)
+    : impl_(std::make_unique<Impl>(c, d)) {}
+CudaSimulator::~CudaSimulator() = default;
+std::vector<cuda_simulation_result_t>
+CudaSimulator::run(std::span<cuda_simulation_problem_t const> problems) {
+  auto cap = impl_->capacity;
+  if (problems.size() > cap.batch)
+    throw std::length_error("CUDA simulation batch capacity exceeded");
+  if (problems.empty())
+    return {};
+  std::lock_guard lock(impl_->mutex);
+  DeviceGuard guard(impl_->device);
+  std::vector<cuda_scene_item_t> scenes;
+  std::vector<std::vector<cuda_query_t>> pairs(problems.size());
+  std::vector<cuda_simulation_result_t> results(problems.size());
+  std::set<std::uint64_t> ids;
+  std::size_t phase_count = 0, pair_capacity = 1;
+  for (std::size_t j = 0; j < problems.size(); ++j) {
+    auto const &p = problems[j];
+    if (!p.scene || !ids.insert(p.request_id).second)
+      throw std::invalid_argument(
+          "CUDA simulation needs scenes and unique request IDs");
+    std::vector<EntityId> entities;
+    std::map<EntityId, mobility_e> mobility;
+    std::set<EntityId> dynamic_entities;
+    std::size_t geometry_count = 0;
+    for (std::size_t n = 0; n < p.scene->bodyCount(); ++n) {
+      auto const &b = p.scene->body(n);
+      entities.push_back(b.id());
+      mobility[b.id()] = b.mobility();
+      if (b.isDynamic())
+        dynamic_entities.insert(b.id());
+      geometry_count += b.model().geometryCount();
+      for (std::size_t g = 0; g < b.model().geometryCount(); ++g)
+        if (b.model().geometry(g).type() == geometry_type_e::point)
+          throw std::invalid_argument(
+              "CUDA simulation supports DSF and plane geometry");
+    }
+    // Validate all phase-dependent dynamics before uploading any scene.
+    std::uint64_t elapsed_steps = 0;
+    for (std::size_t phase_index = 0; phase_index < p.phases.size();
+         ++phase_index) {
+      auto const &phase = p.phases[phase_index];
+      if (phase.continue_previous &&
+          (!phase_index || phase.dt != p.phases[phase_index - 1].dt ||
+           phase.reset_motion || !phase.mobility.empty() ||
+           phase.monitored != p.phases[phase_index - 1].monitored ||
+           phase.min_steps != p.phases[phase_index - 1].min_steps ||
+           phase.energy_threshold !=
+               p.phases[phase_index - 1].energy_threshold))
+        throw std::invalid_argument("continued CUDA phase requires the same "
+                                    "dt, roles, monitored bodies and quiet "
+                                    "energy criteria");
+      (void)pack(p.config, phase.dt);
+      if (phase.steps > UINT32_MAX || phase.min_steps > UINT32_MAX ||
+          phase.quiet_steps > UINT32_MAX || phase.sample_stride > UINT32_MAX ||
+          !std::isfinite(phase.energy_threshold) ||
+          phase.energy_threshold < 0 || !std::isfinite(phase.motion_limit) ||
+          phase.motion_limit < 0)
+        throw std::invalid_argument("invalid CUDA simulation phase");
+      elapsed_steps =
+          phase.steps + (phase.continue_previous ? elapsed_steps : 0);
+      if (elapsed_steps > UINT32_MAX)
+        throw std::invalid_argument("continued CUDA phase step count overflow");
+      for (auto const &[id, role] : phase.mobility) {
+        if (!p.scene->findBody(id) || role < mobility_e::static_body ||
+            role > mobility_e::dynamic)
+          throw std::invalid_argument(
+              "invalid CUDA simulation mobility override");
+        mobility[id] = role;
+        if (role == mobility_e::dynamic)
+          dynamic_entities.insert(id);
+      }
+      for (auto id : phase.monitored)
+        if (!p.scene->findBody(id) || !p.scene->body(id).model().hasInertial())
+          throw std::invalid_argument(
+              "monitored CUDA body requires inertial data");
+      for (auto const &[id, role] : mobility)
+        if (role == mobility_e::dynamic) {
+          auto const &m = p.scene->body(id).model();
+          if (!m.hasInertial() ||
+              Eigen::LLT<Matrix3>(m.inertial().inertia).info() !=
+                  Eigen::Success)
+            throw std::invalid_argument(
+                "dynamic CUDA body requires positive definite inertia");
+        }
+    }
+    if (p.phases.empty())
+      throw std::invalid_argument(
+          "CUDA simulation requires at least one phase");
+    phase_count = std::max(phase_count, p.phases.size());
+    scenes.push_back(
+        {p.request_id, SceneView(p.scene, std::move(entities)), {}});
+    if (p.scene->bodyCount() <= cap.bodies &&
+        geometry_count <= cap.geometries) {
+      for (std::size_t a = 0; a < p.scene->bodyCount(); ++a)
+        for (std::size_t b = a + 1; b < p.scene->bodyCount(); ++b)
+          for (std::size_t ga = 0;
+               ga < p.scene->body(a).model().geometryCount(); ++ga)
+            for (std::size_t gb = 0;
+                 gb < p.scene->body(b).model().geometryCount(); ++gb) {
+              if (!dynamic_entities.contains(p.scene->body(a).id()) &&
+                  !dynamic_entities.contains(p.scene->body(b).id()))
+                continue;
+              if (p.scene->body(a).model().geometry(ga).type() ==
+                      geometry_type_e::plane &&
+                  p.scene->body(b).model().geometry(gb).type() ==
+                      geometry_type_e::plane)
+                continue;
+              // Retain only a bounded prefix; the extra entry rejects the job.
+              if (pairs[j].size() <= cap.pairs)
+                pairs[j].push_back({cuda_query_kind_e::contact, unsigned(j),
+                                    unsigned(a), unsigned(b), unsigned(ga),
+                                    unsigned(gb)});
+            }
+    }
+    pair_capacity =
+        std::max(pair_capacity, std::min(pairs[j].size(), cap.pairs));
+  }
+  auto packed = impl_->workspace->upload(scenes);
+  std::vector<unsigned> pair_counts(problems.size());
+  std::vector<cuda_query_t> queries(
+      checked_product(problems.size(), pair_capacity));
+  std::vector<simulation_progress_t> progress(problems.size());
+  for (std::size_t j = 0; j < problems.size(); ++j) {
+    if (packed[j].status == cuda_status_e::ready &&
+        pairs[j].size() > cap.pairs) {
+      packed[j].status = cuda_status_e::capacity_overflow;
+      packed[j].resource = cuda_resource_e::pairs;
+      packed[j].required = pairs[j].size();
+      packed[j].capacity = cap.pairs;
+    }
+    if (packed[j].status != cuda_status_e::ready) {
+      progress[j].status =
+          packed[j].status == cuda_status_e::capacity_overflow ? 4 : 7;
+    } else {
+      pair_counts[j] = pairs[j].size();
+      std::copy(pairs[j].begin(), pairs[j].end(),
+                queries.begin() + j * pair_capacity);
+    }
+  }
+  auto batch = problems.size(), tiles = (cap.contacts + 31) / 32;
+  Buffer<constraint_job_t> jobs(batch);
+  Buffer<constraint_body_t> nodes(checked_product(batch, cap.bodies));
+  Buffer<constraint_contact_tile_t> contacts(checked_product(batch, tiles));
+  Buffer<int> adjacency(checked_product(batch, cap.incidences));
+  Buffer<simulation_phase_device_t> phase_buffer(batch);
+  Buffer<simulation_body_state_t> body_state(
+      checked_product(batch, cap.bodies));
+  Buffer<simulation_progress_t> progress_buffer(batch);
+  Buffer<float> motion_integrals(checked_product(batch, cap.bodies));
+  Buffer<cuda_query_t> query_buffer(queries.size());
+  Buffer<cuda_query_result_t> query_results(queries.size());
+  Buffer<unsigned> query_active(queries.size()), count_buffer(batch);
+  Buffer<simulation_feature_t> features(queries.size());
+  Buffer<simulation_warm_t> warm(queries.size());
+  std::vector<cuda_body_t> final_bodies;
+  std::vector<simulation_feature_t> final_features;
+  std::vector<double> times(batch);
+  workspace_access_t::run(*impl_->workspace, [&](scene_data_t scene,
+                                                 cuda_body_t *bodies,
+                                                 cudaStream_t stream) {
+    scene.batch = batch;
+    check(cudaMemcpyAsync(scene.jobs, packed.data(), batch * sizeof(cuda_job_t),
+                          cudaMemcpyHostToDevice, stream),
+          "upload simulation job statuses");
+    query_buffer.upload(queries, stream);
+    count_buffer.upload(pair_counts, stream);
+    progress_buffer.upload(progress, stream);
+    jobs.upload(std::vector<constraint_job_t>(batch), stream);
+    check(cudaMemsetAsync(motion_integrals.get(), 0, motion_integrals.bytes(),
+                          stream),
+          "clear simulation metrics");
+    check(cudaMemsetAsync(features.get(), 0, features.bytes(), stream),
+          "clear simulation features");
+    simulation_view_t view{scene,
+                           bodies,
+                           {jobs.get(), nodes.get(), contacts.get(),
+                            adjacency.get(), batch, cap.bodies, tiles,
+                            cap.incidences},
+                           phase_buffer.get(),
+                           body_state.get(),
+                           progress_buffer.get(),
+                           motion_integrals.get(),
+                           query_buffer.get(),
+                           query_results.get(),
+                           query_active.get(),
+                           features.get(),
+                           warm.get(),
+                           count_buffer.get(),
+                           nullptr,
+                           nullptr,
+                           pair_capacity,
+                           0,
+                           cap.contacts};
+    std::vector<int> current_mobility(checked_product(batch, cap.bodies));
+    for (std::size_t j = 0; j < batch; ++j)
+      for (std::size_t n = 0;
+           n < problems[j].scene->bodyCount() && n < cap.bodies; ++n)
+        current_mobility[j * cap.bodies + n] =
+            int(problems[j].scene->body(n).mobility());
+    for (std::size_t phase_index = 0; phase_index < phase_count;
+         ++phase_index) {
+      std::vector<simulation_phase_device_t> phases(batch);
+      std::vector<simulation_body_state_t> states(
+          checked_product(batch, cap.bodies));
+      unsigned steps = 0;
+      std::size_t sample_capacity = 1;
+      for (std::size_t j = 0; j < batch; ++j) {
+        if (phase_index >= problems[j].phases.size() || progress[j].status >= 3)
+          continue;
+        auto const &phase = problems[j].phases[phase_index];
+        auto &d = phases[j];
+        d.enabled = 1;
+        d.config = pack(problems[j].config, phase.dt);
+        d.steps = phase.steps;
+        d.min_steps = phase.min_steps;
+        d.quiet_steps = phase.quiet_steps;
+        d.sample_stride = phase.sample_stride;
+        d.energy_threshold = scalar(phase.energy_threshold);
+        d.motion_limit = scalar(phase.motion_limit);
+        d.reset_motion = phase.reset_motion;
+        d.continue_previous = phase.continue_previous;
+        steps = std::max(steps, d.steps);
+        if (phase.sample_stride)
+          sample_capacity =
+              std::max(sample_capacity, phase.steps / phase.sample_stride + 1);
+        for (std::size_t n = 0;
+             n < problems[j].scene->bodyCount() && n < cap.bodies; ++n) {
+          auto id = problems[j].scene->body(n).id();
+          auto &s = states[j * cap.bodies + n];
+          auto it = phase.mobility.find(id);
+          if (it != phase.mobility.end())
+            current_mobility[j * cap.bodies + n] = int(it->second);
+          s.mobility = current_mobility[j * cap.bodies + n];
+          s.monitored =
+              phase.monitored.empty()
+                  ? s.mobility == 2
+                  : std::find(phase.monitored.begin(), phase.monitored.end(),
+                              id) != phase.monitored.end();
+          auto const &ratios =
+              problems[j].config.contact.body_error_reduction_ratio;
+          s.error_reduction =
+              scalar(ratios.contains(id)
+                         ? ratios.at(id)
+                         : problems[j].config.contact.error_reduction_ratio);
+        }
+      }
+      Buffer<cuda_body_t> samples(
+          checked_product(checked_product(batch, sample_capacity), cap.bodies));
+      Buffer<unsigned> sample_steps(checked_product(batch, sample_capacity));
+      // Downloads use rectangular sample storage, including unused slots.
+      check(cudaMemsetAsync(samples.get(), 0, samples.bytes(), stream),
+            "clear simulation samples");
+      check(
+          cudaMemsetAsync(sample_steps.get(), 0, sample_steps.bytes(), stream),
+          "clear simulation sample indices");
+      view.samples = samples.get();
+      view.sample_steps = sample_steps.get();
+      view.sample_capacity = sample_capacity;
+      phase_buffer.upload(phases, stream);
+      body_state.upload(states, stream);
+      simulation_begin(view, stream);
+      for (unsigned step = 0; step < steps; ++step) {
+        simulation_prepare(view, stream);
+        launch_queries(scene, query_buffer.get(), query_results.get(),
+                       queries.size(), {}, 2, stream, query_active.get());
+        simulation_assemble(view, stream);
+        solve_constraints(view.constraints, stream, 0);
+        simulation_integrate(view, stream);
+      }
+      check(cudaGetLastError(), "CUDA simulation timestep launch");
+      auto previous = progress;
+      progress = progress_buffer.download(stream);
+      auto solved = jobs.download(stream);
+      auto integrals = motion_integrals.download(stream);
+      bool has_samples =
+          std::any_of(progress.begin(), progress.end(),
+                      [](auto const &p) { return p.samples > 0; });
+      auto sample_data =
+          has_samples ? samples.download(stream) : std::vector<cuda_body_t>{};
+      auto sampled_steps =
+          has_samples ? sample_steps.download(stream) : std::vector<unsigned>{};
+      for (std::size_t j = 0; j < batch; ++j) {
+        if (phase_index >= problems[j].phases.size() || previous[j].status >= 3)
+          continue;
+        auto const &p = progress[j];
+        auto const &sol = solved[j];
+        results[j].phases.push_back(
+            {status(p.status),
+             p.steps,
+             p.quiet_steps,
+             p.energy,
+             p.motion_integral,
+             {sol.iters, sol.status == 1, sol.primal, sol.dual},
+             p.unconverged_steps});
+        for (std::size_t n = 0; n < problems[j].scene->bodyCount(); ++n)
+          if (states[j * cap.bodies + n].monitored)
+            results[j]
+                .phases.back()
+                .motion_integrals[problems[j].scene->body(n).id()] =
+                integrals[j * cap.bodies + n];
+        for (std::size_t sample = 0; sample < p.samples; ++sample) {
+          auto step = sampled_steps[j * sample_capacity + sample];
+          results[j].samples.push_back(
+              {phase_index, step, times[j] + step * phases[j].config.dt,
+               snapshot(*problems[j].scene,
+                        sample_data.data() +
+                            (j * sample_capacity + sample) * cap.bodies)});
+        }
+        times[j] += p.steps * phases[j].config.dt;
+      }
+    }
+    final_bodies.resize(checked_product(batch, cap.bodies));
+    check(cudaMemcpyAsync(final_bodies.data(), bodies,
+                          final_bodies.size() * sizeof(cuda_body_t),
+                          cudaMemcpyDeviceToHost, stream),
+          "download simulation states");
+    check(cudaMemcpyAsync(packed.data(), scene.jobs, batch * sizeof(cuda_job_t),
+                          cudaMemcpyDeviceToHost, stream),
+          "download simulation statuses");
+    final_features = features.download(stream);
+  });
+  for (std::size_t j = 0; j < batch; ++j) {
+    auto &out = results[j];
+    out.job = packed[j];
+    out.status = status(progress[j].status);
+    if (progress[j].status >= 4)
+      continue;
+    out.snapshot =
+        snapshot(*problems[j].scene, final_bodies.data() + j * cap.bodies);
+    for (unsigned k = 0; k < pair_counts[j]; ++k) {
+      auto const &f = final_features[j * pair_capacity + k];
+      if (!f.active || f.contact < 0)
+        continue;
+      auto q = pairs[j][k];
+      auto const &a = problems[j].scene->body(q.first),
+                 &b = problems[j].scene->body(q.second);
+      contact_feature_t feature{
+          {{a.id(), a.model().geometry(std::size_t(q.geometry_first)).id()},
+           {b.id(), b.model().geometry(std::size_t(q.geometry_second)).id()}},
+          f.gap,
+          Vector3(f.first[0], f.first[1], f.first[2]),
+          Vector3(f.second[0], f.second[1], f.second[2]),
+          Vector3(f.normal[0], f.normal[1], f.normal[2])};
+      out.contacts.push_back(
+          make_contact(*problems[j].scene, std::move(feature)));
+    }
+  }
+  return results;
+}
+} // namespace stacking_core

@@ -1,0 +1,1133 @@
+{
+  "date": "2026-10-02",
+  "baseline_commit": "764af09",
+  "hardware": {
+    "gpu": "NVIDIA GeForce RTX 5060 Ti 16 GB",
+    "cpu": "AMD Ryzen 9 9900X",
+    "cuda": "13.0",
+    "architecture": "sm_120"
+  },
+  "scope": "Frozen independent 3D hard-contact graphs; excludes collision detection, integration, warm contact matching, and full rollouts.",
+  "method": {
+    "bodies_per_graph": [
+      4,
+      8,
+      16
+    ],
+    "batch_sizes": [
+      32,
+      128,
+      512,
+      2048
+    ],
+    "dense_workload": "Eight coincident contact constraints per chain link; synthetic incidence stress, not excavator geometry.",
+    "timing": "One warmup then median of three cold solves. Raw GPU samples retained. CPU thread startup/join and fixture/device workspace construction excluded; GPU packing, transfers, solve, and result construction included.",
+    "cpu_workers": 12,
+    "sequence": "Variants built and run sequentially; final timings are unprofiled. Nsight traces are separate diagnostic runs.",
+    "quality_fingerprint": "FNV-1a over explicit double representations of GPU status, iterations, primal/dual residuals, beta/update count, velocities, impulses, scales, and all warm-state values. Never hashes struct padding."
+  },
+  "retained_changes": [
+    "32-contact structure-of-arrays tiles",
+    "Transfers and host staging use admitted batch maximum counts rather than configured capacity",
+    "For bodies with >4 incidences, four groups of eight lanes compute RHS terms, then accumulate in original incidence order; short gathers unchanged"
+  ],
+  "rejected_trials": {
+    "cached_contact_products": "Exact output but larger staging/transfer footprint and slower elapsed time.",
+    "atomic_accumulation": "Dense timings improved, but 2048-graph maximum CPU velocity difference rose from 1.6275e-6 to 4.1650e-4; summation order changes. Not retained.",
+    "split_kernels": "Initialization followed by separate projection/body/auxiliary/convergence kernels, cached 32-sweep CUDA graphs, and host status checks between chunks. Exact output; some small-batch gains but no consistent 512/2048 advantage. Not retained."
+  },
+  "sparse_trials": {
+    "baseline": {
+      "scope": "cold frozen 3D SubADMM; excludes collision, integration and rollout",
+      "cases": [
+        {
+          "batch": 32,
+          "gpu_seconds": 0.005736533,
+          "cpu_serial_seconds": 0.011455463,
+          "cpu_12_workers_seconds": 0.00337592,
+          "max_velocity_error": 1.6013394600047567e-07,
+          "converged": 32,
+          "max_iters": 325,
+          "result_hash": "3029753378661208971",
+          "workspace_bytes": 3893888,
+          "gpu_samples_seconds": [
+            0.005736533,
+            0.005832274,
+            0.005441757
+          ]
+        },
+        {
+          "batch": 128,
+          "gpu_seconds": 0.013964127,
+          "cpu_serial_seconds": 0.046565747,
+          "cpu_12_workers_seconds": 0.010245891,
+          "max_velocity_error": 1.8885651688121605e-07,
+          "converged": 128,
+          "max_iters": 328,
+          "result_hash": "11121168659382810579",
+          "workspace_bytes": 15575552,
+          "gpu_samples_seconds": [
+            0.013733301,
+            0.014102909,
+            0.013964127
+          ]
+        },
+        {
+          "batch": 512,
+          "gpu_seconds": 0.045048134,
+          "cpu_serial_seconds": 0.190156155,
+          "cpu_12_workers_seconds": 0.04095392,
+          "max_velocity_error": 1.5506857848609406e-05,
+          "converged": 512,
+          "max_iters": 336,
+          "result_hash": "11088445983008910659",
+          "workspace_bytes": 62302208,
+          "gpu_samples_seconds": [
+            0.044968283,
+            0.045048134,
+            0.045099271
+          ]
+        },
+        {
+          "batch": 2048,
+          "gpu_seconds": 0.187123633,
+          "cpu_serial_seconds": 0.782251008,
+          "cpu_12_workers_seconds": 0.158484918,
+          "max_velocity_error": 1.5506857848609406e-05,
+          "converged": 2048,
+          "max_iters": 354,
+          "result_hash": "9027968491430604692",
+          "workspace_bytes": 249208832,
+          "gpu_samples_seconds": [
+            0.18831926,
+            0.187123633,
+            0.187000841
+          ]
+        }
+      ]
+    },
+    "contact_tiles": {
+      "scope": "cold frozen 3D SubADMM; excludes collision, integration and rollout",
+      "cases": [
+        {
+          "batch": 32,
+          "gpu_seconds": 0.005387054,
+          "cpu_serial_seconds": 0.011334496,
+          "cpu_12_workers_seconds": 0.002887428,
+          "max_velocity_error": 1.6013394600047567e-07,
+          "converged": 32,
+          "max_iters": 325,
+          "result_hash": "3029753378661208971",
+          "workspace_bytes": 3893888,
+          "gpu_samples_seconds": [
+            0.005387054,
+            0.005421168,
+            0.005054487
+          ]
+        },
+        {
+          "batch": 128,
+          "gpu_seconds": 0.0119306,
+          "cpu_serial_seconds": 0.046687417,
+          "cpu_12_workers_seconds": 0.009936588,
+          "max_velocity_error": 1.8885651688121605e-07,
+          "converged": 128,
+          "max_iters": 328,
+          "result_hash": "11121168659382810579",
+          "workspace_bytes": 15575552,
+          "gpu_samples_seconds": [
+            0.011353682,
+            0.01253457,
+            0.0119306
+          ]
+        },
+        {
+          "batch": 512,
+          "gpu_seconds": 0.036369811,
+          "cpu_serial_seconds": 0.190425466,
+          "cpu_12_workers_seconds": 0.037278335,
+          "max_velocity_error": 1.5506857848609406e-05,
+          "converged": 512,
+          "max_iters": 336,
+          "result_hash": "11088445983008910659",
+          "workspace_bytes": 62302208,
+          "gpu_samples_seconds": [
+            0.036369811,
+            0.035419919,
+            0.036375572
+          ]
+        },
+        {
+          "batch": 2048,
+          "gpu_seconds": 0.15117547,
+          "cpu_serial_seconds": 0.780185523,
+          "cpu_12_workers_seconds": 0.156450342,
+          "max_velocity_error": 1.5506857848609406e-05,
+          "converged": 2048,
+          "max_iters": 354,
+          "result_hash": "9027968491430604692",
+          "workspace_bytes": 249208832,
+          "gpu_samples_seconds": [
+            0.151857387,
+            0.149743779,
+            0.15117547
+          ]
+        }
+      ]
+    },
+    "cached_contact_products_rejected": {
+      "scope": "cold frozen 3D SubADMM; excludes collision, integration and rollout",
+      "cases": [
+        {
+          "batch": 32,
+          "gpu_seconds": 0.00655171,
+          "cpu_serial_seconds": 0.011312843,
+          "cpu_12_workers_seconds": 0.003158569,
+          "max_velocity_error": 1.6013394600047567e-07,
+          "converged": 32,
+          "max_iters": 325,
+          "result_hash": "3029753378661208971",
+          "workspace_bytes": 5466752,
+          "gpu_samples_seconds": [
+            0.006714918,
+            0.00655171,
+            0.006495284
+          ]
+        },
+        {
+          "batch": 128,
+          "gpu_seconds": 0.015081192,
+          "cpu_serial_seconds": 0.046503422,
+          "cpu_12_workers_seconds": 0.009440319,
+          "max_velocity_error": 1.8885651688121605e-07,
+          "converged": 128,
+          "max_iters": 328,
+          "result_hash": "11121168659382810579",
+          "workspace_bytes": 21867008,
+          "gpu_samples_seconds": [
+            0.015081192,
+            0.014719669,
+            0.015632682
+          ]
+        },
+        {
+          "batch": 512,
+          "gpu_seconds": 0.048361366,
+          "cpu_serial_seconds": 0.188947048,
+          "cpu_12_workers_seconds": 0.039408476,
+          "max_velocity_error": 1.5506857848609406e-05,
+          "converged": 512,
+          "max_iters": 336,
+          "result_hash": "11088445983008910659",
+          "workspace_bytes": 87468032,
+          "gpu_samples_seconds": [
+            0.049539579,
+            0.048361366,
+            0.048018509
+          ]
+        },
+        {
+          "batch": 2048,
+          "gpu_seconds": 0.201708302,
+          "cpu_serial_seconds": 0.776306206,
+          "cpu_12_workers_seconds": 0.15703867,
+          "max_velocity_error": 1.5506857848609406e-05,
+          "converged": 2048,
+          "max_iters": 354,
+          "result_hash": "9027968491430604692",
+          "workspace_bytes": 349872128,
+          "gpu_samples_seconds": [
+            0.197441533,
+            0.203511644,
+            0.201708302
+          ]
+        }
+      ]
+    },
+    "atomic_accumulation_rejected": {
+      "scope": "cold frozen 3D SubADMM; excludes collision, integration and rollout",
+      "cases": [
+        {
+          "batch": 32,
+          "gpu_seconds": 0.005437267,
+          "cpu_serial_seconds": 0.011196822,
+          "cpu_12_workers_seconds": 0.002948151,
+          "max_velocity_error": 2.3986109663959917e-07,
+          "converged": 32,
+          "max_iters": 325,
+          "result_hash": "9262781962610795863",
+          "workspace_bytes": 3943040,
+          "gpu_samples_seconds": [
+            0.005437267,
+            0.005862159,
+            0.005321268
+          ]
+        },
+        {
+          "batch": 128,
+          "gpu_seconds": 0.012813762,
+          "cpu_serial_seconds": 0.047838445,
+          "cpu_12_workers_seconds": 0.010074545,
+          "max_velocity_error": 2.3986109663959917e-07,
+          "converged": 128,
+          "max_iters": 328,
+          "result_hash": "1483896400483571914",
+          "workspace_bytes": 15772160,
+          "gpu_samples_seconds": [
+            0.012579751,
+            0.013635913,
+            0.012813762
+          ]
+        },
+        {
+          "batch": 512,
+          "gpu_seconds": 0.036768462,
+          "cpu_serial_seconds": 0.189482741,
+          "cpu_12_workers_seconds": 0.038635945,
+          "max_velocity_error": 1.5519430703366715e-05,
+          "converged": 512,
+          "max_iters": 336,
+          "result_hash": "3585220444253299961",
+          "workspace_bytes": 63088640,
+          "gpu_samples_seconds": [
+            0.03764218,
+            0.036768462,
+            0.036704732
+          ]
+        },
+        {
+          "batch": 2048,
+          "gpu_seconds": 0.151674166,
+          "cpu_serial_seconds": 0.783067206,
+          "cpu_12_workers_seconds": 0.156738679,
+          "max_velocity_error": 1.5519430703366715e-05,
+          "converged": 2048,
+          "max_iters": 354,
+          "result_hash": "4839391236132068151",
+          "workspace_bytes": 252354560,
+          "gpu_samples_seconds": [
+            0.153394441,
+            0.150718954,
+            0.151674166
+          ]
+        }
+      ]
+    },
+    "cooperative_gather_without_compact_transfers": {
+      "scope": "cold frozen 3D SubADMM; excludes collision, integration and rollout",
+      "cases": [
+        {
+          "batch": 32,
+          "gpu_seconds": 0.005142981,
+          "cpu_serial_seconds": 0.011282092,
+          "cpu_12_workers_seconds": 0.003955742,
+          "max_velocity_error": 1.6013394600047567e-07,
+          "converged": 32,
+          "max_iters": 325,
+          "result_hash": "3029753378661208971",
+          "workspace_bytes": 3893888,
+          "gpu_samples_seconds": [
+            0.004997697,
+            0.00541744,
+            0.005142981
+          ]
+        },
+        {
+          "batch": 128,
+          "gpu_seconds": 0.012081841,
+          "cpu_serial_seconds": 0.046473095,
+          "cpu_12_workers_seconds": 0.010147141,
+          "max_velocity_error": 1.8885651688121605e-07,
+          "converged": 128,
+          "max_iters": 328,
+          "result_hash": "11121168659382810579",
+          "workspace_bytes": 15575552,
+          "gpu_samples_seconds": [
+            0.012081841,
+            0.012376386,
+            0.011622595
+          ]
+        },
+        {
+          "batch": 512,
+          "gpu_seconds": 0.037030704,
+          "cpu_serial_seconds": 0.19195634,
+          "cpu_12_workers_seconds": 0.041952348,
+          "max_velocity_error": 1.5506857848609406e-05,
+          "converged": 512,
+          "max_iters": 336,
+          "result_hash": "11088445983008910659",
+          "workspace_bytes": 62302208,
+          "gpu_samples_seconds": [
+            0.037030704,
+            0.036479463,
+            0.037763035
+          ]
+        },
+        {
+          "batch": 2048,
+          "gpu_seconds": 0.148736571,
+          "cpu_serial_seconds": 0.78188755,
+          "cpu_12_workers_seconds": 0.158166228,
+          "max_velocity_error": 1.5506857848609406e-05,
+          "converged": 2048,
+          "max_iters": 354,
+          "result_hash": "9027968491430604692",
+          "workspace_bytes": 249208832,
+          "gpu_samples_seconds": [
+            0.148736571,
+            0.146346421,
+            0.150292866
+          ]
+        }
+      ]
+    },
+    "split_kernels_rejected": {
+      "scope": "cold frozen 3D SubADMM; excludes collision, integration and rollout",
+      "cases": [
+        {
+          "batch": 32,
+          "gpu_seconds": 0.005015089,
+          "cpu_serial_seconds": 0.011336392,
+          "cpu_12_workers_seconds": 0.003072344,
+          "max_velocity_error": 1.6013394600047567e-07,
+          "converged": 32,
+          "max_iters": 325,
+          "result_hash": "3029753378661208971",
+          "workspace_bytes": 4033664,
+          "gpu_samples_seconds": [
+            0.005186082,
+            0.005015089,
+            0.004630785
+          ]
+        },
+        {
+          "batch": 128,
+          "gpu_seconds": 0.012173601,
+          "cpu_serial_seconds": 0.046619021,
+          "cpu_12_workers_seconds": 0.01128206,
+          "max_velocity_error": 1.8885651688121605e-07,
+          "converged": 128,
+          "max_iters": 328,
+          "result_hash": "11121168659382810579",
+          "workspace_bytes": 16134656,
+          "gpu_samples_seconds": [
+            0.012173601,
+            0.011992269,
+            0.012527469
+          ]
+        },
+        {
+          "batch": 512,
+          "gpu_seconds": 0.039038343,
+          "cpu_serial_seconds": 0.190038734,
+          "cpu_12_workers_seconds": 0.040195666,
+          "max_velocity_error": 1.5506857848609406e-05,
+          "converged": 512,
+          "max_iters": 336,
+          "result_hash": "11088445983008910659",
+          "workspace_bytes": 64538624,
+          "gpu_samples_seconds": [
+            0.039253018,
+            0.038892368,
+            0.039038343
+          ]
+        },
+        {
+          "batch": 2048,
+          "gpu_seconds": 0.161494145,
+          "cpu_serial_seconds": 0.780233487,
+          "cpu_12_workers_seconds": 0.158673834,
+          "max_velocity_error": 1.5506857848609406e-05,
+          "converged": 2048,
+          "max_iters": 354,
+          "result_hash": "9027968491430604692",
+          "workspace_bytes": 258154496,
+          "gpu_samples_seconds": [
+            0.161724408,
+            0.161494145,
+            0.159367332
+          ]
+        }
+      ]
+    },
+    "compact_transfers": {
+      "scope": "cold frozen 3D SubADMM; excludes collision, integration and rollout",
+      "cases": [
+        {
+          "batch": 32,
+          "gpu_seconds": 0.004664642,
+          "cpu_serial_seconds": 0.011151464,
+          "cpu_12_workers_seconds": 0.003284318,
+          "max_velocity_error": 1.6013394600047567e-07,
+          "converged": 32,
+          "max_iters": 325,
+          "result_hash": "3029753378661208971",
+          "workspace_bytes": 3893888,
+          "gpu_samples_seconds": [
+            0.004664642,
+            0.004572668,
+            0.004709668
+          ]
+        },
+        {
+          "batch": 128,
+          "gpu_seconds": 0.005864143,
+          "cpu_serial_seconds": 0.046356444,
+          "cpu_12_workers_seconds": 0.009843198,
+          "max_velocity_error": 1.8885651688121605e-07,
+          "converged": 128,
+          "max_iters": 328,
+          "result_hash": "11121168659382810579",
+          "workspace_bytes": 15575552,
+          "gpu_samples_seconds": [
+            0.005864143,
+            0.005870035,
+            0.005861188
+          ]
+        },
+        {
+          "batch": 512,
+          "gpu_seconds": 0.010364495,
+          "cpu_serial_seconds": 0.190009452,
+          "cpu_12_workers_seconds": 0.039009903,
+          "max_velocity_error": 1.5506857848609406e-05,
+          "converged": 512,
+          "max_iters": 336,
+          "result_hash": "11088445983008910659",
+          "workspace_bytes": 62302208,
+          "gpu_samples_seconds": [
+            0.010132616,
+            0.010364495,
+            0.010402917
+          ]
+        },
+        {
+          "batch": 2048,
+          "gpu_seconds": 0.045876013,
+          "cpu_serial_seconds": 0.778609915,
+          "cpu_12_workers_seconds": 0.16063537,
+          "max_velocity_error": 1.5506857848609406e-05,
+          "converged": 2048,
+          "max_iters": 354,
+          "result_hash": "9027968491430604692",
+          "workspace_bytes": 249208832,
+          "gpu_samples_seconds": [
+            0.046755879,
+            0.045876013,
+            0.045534866
+          ]
+        }
+      ]
+    },
+    "split_kernels_compact_transfers_rejected": {
+      "scope": "cold frozen 3D SubADMM; excludes collision, integration and rollout",
+      "cases": [
+        {
+          "batch": 32,
+          "gpu_seconds": 0.004104269,
+          "cpu_serial_seconds": 0.011206663,
+          "cpu_12_workers_seconds": 0.002667078,
+          "max_velocity_error": 1.6013394600047567e-07,
+          "converged": 32,
+          "max_iters": 325,
+          "result_hash": "3029753378661208971",
+          "workspace_bytes": 4033664,
+          "gpu_samples_seconds": [
+            0.004104269,
+            0.004262408,
+            0.004103367
+          ]
+        },
+        {
+          "batch": 128,
+          "gpu_seconds": 0.005196376,
+          "cpu_serial_seconds": 0.046587805,
+          "cpu_12_workers_seconds": 0.009756988,
+          "max_velocity_error": 1.8885651688121605e-07,
+          "converged": 128,
+          "max_iters": 328,
+          "result_hash": "11121168659382810579",
+          "workspace_bytes": 16134656,
+          "gpu_samples_seconds": [
+            0.005361579,
+            0.005196376,
+            0.005195464
+          ]
+        },
+        {
+          "batch": 512,
+          "gpu_seconds": 0.011596772,
+          "cpu_serial_seconds": 0.189120179,
+          "cpu_12_workers_seconds": 0.041114063,
+          "max_velocity_error": 1.5506857848609406e-05,
+          "converged": 512,
+          "max_iters": 336,
+          "result_hash": "11088445983008910659",
+          "workspace_bytes": 64538624,
+          "gpu_samples_seconds": [
+            0.011296202,
+            0.011596772,
+            0.011951583
+          ]
+        },
+        {
+          "batch": 2048,
+          "gpu_seconds": 0.046161876,
+          "cpu_serial_seconds": 0.781212744,
+          "cpu_12_workers_seconds": 0.157517461,
+          "max_velocity_error": 1.5506857848609406e-05,
+          "converged": 2048,
+          "max_iters": 354,
+          "result_hash": "9027968491430604692",
+          "workspace_bytes": 258154496,
+          "gpu_samples_seconds": [
+            0.047186848,
+            0.044950133,
+            0.046161876
+          ]
+        }
+      ]
+    },
+    "retained": {
+      "scope": "cold frozen 3D SubADMM; excludes collision, integration and rollout",
+      "contacts_per_link": 1,
+      "cases": [
+        {
+          "batch": 32,
+          "gpu_seconds": 0.004965715,
+          "cpu_serial_seconds": 0.011207541,
+          "cpu_12_workers_seconds": 0.002863111,
+          "max_velocity_error": 1.6013394600047567e-07,
+          "converged": 32,
+          "max_iters": 325,
+          "result_hash": "3029753378661208971",
+          "workspace_bytes": 3893888,
+          "gpu_samples_seconds": [
+            0.004965715,
+            0.00501087,
+            0.004534129
+          ]
+        },
+        {
+          "batch": 128,
+          "gpu_seconds": 0.005926541,
+          "cpu_serial_seconds": 0.046308258,
+          "cpu_12_workers_seconds": 0.010253689,
+          "max_velocity_error": 1.8885651688121605e-07,
+          "converged": 128,
+          "max_iters": 328,
+          "result_hash": "11121168659382810579",
+          "workspace_bytes": 15575552,
+          "gpu_samples_seconds": [
+            0.005750859,
+            0.006559346,
+            0.005926541
+          ]
+        },
+        {
+          "batch": 512,
+          "gpu_seconds": 0.010879951,
+          "cpu_serial_seconds": 0.190776734,
+          "cpu_12_workers_seconds": 0.041129861,
+          "max_velocity_error": 1.5506857848609406e-05,
+          "converged": 512,
+          "max_iters": 336,
+          "result_hash": "11088445983008910659",
+          "workspace_bytes": 62302208,
+          "gpu_samples_seconds": [
+            0.010879951,
+            0.011248529,
+            0.010830228
+          ]
+        },
+        {
+          "batch": 2048,
+          "gpu_seconds": 0.046833488,
+          "cpu_serial_seconds": 0.780878075,
+          "cpu_12_workers_seconds": 0.157784539,
+          "max_velocity_error": 1.5506857848609406e-05,
+          "converged": 2048,
+          "max_iters": 354,
+          "result_hash": "9027968491430604692",
+          "workspace_bytes": 249208832,
+          "gpu_samples_seconds": [
+            0.046726357,
+            0.048872702,
+            0.046833488
+          ]
+        }
+      ]
+    }
+  },
+  "dense_trials": {
+    "baseline": {
+      "scope": "cold frozen 3D SubADMM; excludes collision, integration and rollout",
+      "contacts_per_link": 8,
+      "cases": [
+        {
+          "batch": 32,
+          "gpu_seconds": 0.008009099,
+          "cpu_serial_seconds": 0.063917763,
+          "cpu_12_workers_seconds": 0.01566598,
+          "max_velocity_error": 3.628526949511139e-07,
+          "converged": 32,
+          "max_iters": 326,
+          "result_hash": "395977769167073542",
+          "workspace_bytes": 3893888,
+          "gpu_samples_seconds": [
+            0.00819494,
+            0.007546955,
+            0.008009099
+          ]
+        },
+        {
+          "batch": 128,
+          "gpu_seconds": 0.026562069,
+          "cpu_serial_seconds": 0.266069139,
+          "cpu_12_workers_seconds": 0.054904876,
+          "max_velocity_error": 3.628526949511139e-07,
+          "converged": 128,
+          "max_iters": 326,
+          "result_hash": "13864636984889283446",
+          "workspace_bytes": 15575552,
+          "gpu_samples_seconds": [
+            0.025781001,
+            0.026562069,
+            0.02674808
+          ]
+        },
+        {
+          "batch": 512,
+          "gpu_seconds": 0.066355562,
+          "cpu_serial_seconds": 1.086887252,
+          "cpu_12_workers_seconds": 0.210673222,
+          "max_velocity_error": 5.824787079495848e-07,
+          "converged": 512,
+          "max_iters": 327,
+          "result_hash": "17702283366620807052",
+          "workspace_bytes": 62302208,
+          "gpu_samples_seconds": [
+            0.066722126,
+            0.066355562,
+            0.065869321
+          ]
+        },
+        {
+          "batch": 2048,
+          "gpu_seconds": 0.256190782,
+          "cpu_serial_seconds": 4.404711282,
+          "cpu_12_workers_seconds": 0.851567211,
+          "max_velocity_error": 1.6274986925977723e-06,
+          "converged": 2048,
+          "max_iters": 329,
+          "result_hash": "4815403121704648258",
+          "workspace_bytes": 249208832,
+          "gpu_samples_seconds": [
+            0.258612797,
+            0.256190782,
+            0.25477883
+          ]
+        }
+      ]
+    },
+    "compact_transfers": {
+      "scope": "cold frozen 3D SubADMM; excludes collision, integration and rollout",
+      "contacts_per_link": 8,
+      "cases": [
+        {
+          "batch": 32,
+          "gpu_seconds": 0.006588723,
+          "cpu_serial_seconds": 0.063432875,
+          "cpu_12_workers_seconds": 0.014404108,
+          "max_velocity_error": 3.628526949511139e-07,
+          "converged": 32,
+          "max_iters": 326,
+          "result_hash": "395977769167073542",
+          "workspace_bytes": 3893888,
+          "gpu_samples_seconds": [
+            0.006853344,
+            0.006588723,
+            0.006559188
+          ]
+        },
+        {
+          "batch": 128,
+          "gpu_seconds": 0.013817979,
+          "cpu_serial_seconds": 0.264164008,
+          "cpu_12_workers_seconds": 0.058612095,
+          "max_velocity_error": 3.628526949511139e-07,
+          "converged": 128,
+          "max_iters": 326,
+          "result_hash": "13864636984889283446",
+          "workspace_bytes": 15575552,
+          "gpu_samples_seconds": [
+            0.013209989,
+            0.013882791,
+            0.013817979
+          ]
+        },
+        {
+          "batch": 512,
+          "gpu_seconds": 0.033026705,
+          "cpu_serial_seconds": 1.089905167,
+          "cpu_12_workers_seconds": 0.212980847,
+          "max_velocity_error": 5.824787079495848e-07,
+          "converged": 512,
+          "max_iters": 327,
+          "result_hash": "17702283366620807052",
+          "workspace_bytes": 62302208,
+          "gpu_samples_seconds": [
+            0.033026705,
+            0.032673005,
+            0.033758828
+          ]
+        },
+        {
+          "batch": 2048,
+          "gpu_seconds": 0.11605553,
+          "cpu_serial_seconds": 4.370414371,
+          "cpu_12_workers_seconds": 0.847976522,
+          "max_velocity_error": 1.6274986925977723e-06,
+          "converged": 2048,
+          "max_iters": 329,
+          "result_hash": "4815403121704648258",
+          "workspace_bytes": 249208832,
+          "gpu_samples_seconds": [
+            0.11671392,
+            0.11605553,
+            0.113530216
+          ]
+        }
+      ]
+    },
+    "split_kernels_compact_transfers_rejected": {
+      "scope": "cold frozen 3D SubADMM; excludes collision, integration and rollout",
+      "contacts_per_link": 8,
+      "cases": [
+        {
+          "batch": 32,
+          "gpu_seconds": 0.005858296,
+          "cpu_serial_seconds": 0.063150193,
+          "cpu_12_workers_seconds": 0.015849223,
+          "max_velocity_error": 3.628526949511139e-07,
+          "converged": 32,
+          "max_iters": 326,
+          "result_hash": "395977769167073542",
+          "workspace_bytes": 4033664,
+          "gpu_samples_seconds": [
+            0.005679168,
+            0.006034129,
+            0.005858296
+          ]
+        },
+        {
+          "batch": 128,
+          "gpu_seconds": 0.010549694,
+          "cpu_serial_seconds": 0.267487769,
+          "cpu_12_workers_seconds": 0.057398137,
+          "max_velocity_error": 3.628526949511139e-07,
+          "converged": 128,
+          "max_iters": 326,
+          "result_hash": "13864636984889283446",
+          "workspace_bytes": 16134656,
+          "gpu_samples_seconds": [
+            0.010549694,
+            0.010028617,
+            0.010787434
+          ]
+        },
+        {
+          "batch": 512,
+          "gpu_seconds": 0.031773816,
+          "cpu_serial_seconds": 1.081889193,
+          "cpu_12_workers_seconds": 0.218458972,
+          "max_velocity_error": 5.824787079495848e-07,
+          "converged": 512,
+          "max_iters": 327,
+          "result_hash": "17702283366620807052",
+          "workspace_bytes": 64538624,
+          "gpu_samples_seconds": [
+            0.033144831,
+            0.031773816,
+            0.031547507
+          ]
+        },
+        {
+          "batch": 2048,
+          "gpu_seconds": 0.123358531,
+          "cpu_serial_seconds": 4.390307627,
+          "cpu_12_workers_seconds": 0.859598698,
+          "max_velocity_error": 1.6274986925977723e-06,
+          "converged": 2048,
+          "max_iters": 329,
+          "result_hash": "4815403121704648258",
+          "workspace_bytes": 258154496,
+          "gpu_samples_seconds": [
+            0.123358531,
+            0.121840881,
+            0.123433709
+          ]
+        }
+      ]
+    },
+    "atomic_compact_transfers_rejected": {
+      "scope": "cold frozen 3D SubADMM; excludes collision, integration and rollout",
+      "contacts_per_link": 8,
+      "cases": [
+        {
+          "batch": 32,
+          "gpu_seconds": 0.005651157,
+          "cpu_serial_seconds": 0.063728908,
+          "cpu_12_workers_seconds": 0.016251071,
+          "max_velocity_error": 5.146402623136689e-07,
+          "converged": 32,
+          "max_iters": 326,
+          "result_hash": "3497268665846457580",
+          "workspace_bytes": 3943040,
+          "gpu_samples_seconds": [
+            0.00650432,
+            0.005643712,
+            0.005651157
+          ]
+        },
+        {
+          "batch": 128,
+          "gpu_seconds": 0.010767812,
+          "cpu_serial_seconds": 0.265881117,
+          "cpu_12_workers_seconds": 0.055325828,
+          "max_velocity_error": 4.269088483228119e-07,
+          "converged": 128,
+          "max_iters": 326,
+          "result_hash": "8183831198914636539",
+          "workspace_bytes": 15772160,
+          "gpu_samples_seconds": [
+            0.010721443,
+            0.011421708,
+            0.010767812
+          ]
+        },
+        {
+          "batch": 512,
+          "gpu_seconds": 0.026343894,
+          "cpu_serial_seconds": 1.080479435,
+          "cpu_12_workers_seconds": 0.214524415,
+          "max_velocity_error": 6.498266923542207e-07,
+          "converged": 512,
+          "max_iters": 327,
+          "result_hash": "3198585890940802138",
+          "workspace_bytes": 63088640,
+          "gpu_samples_seconds": [
+            0.026343894,
+            0.026185464,
+            0.026358782
+          ]
+        },
+        {
+          "batch": 2048,
+          "gpu_seconds": 0.097934289,
+          "cpu_serial_seconds": 4.379139533,
+          "cpu_12_workers_seconds": 0.869802054,
+          "max_velocity_error": 0.0004165010788975416,
+          "converged": 2048,
+          "max_iters": 329,
+          "result_hash": "16805300485928376351",
+          "workspace_bytes": 252354560,
+          "gpu_samples_seconds": [
+            0.097934289,
+            0.101012956,
+            0.096757455
+          ]
+        }
+      ]
+    },
+    "cooperative_compact_transfers": {
+      "scope": "cold frozen 3D SubADMM; excludes collision, integration and rollout",
+      "contacts_per_link": 8,
+      "cases": [
+        {
+          "batch": 32,
+          "gpu_seconds": 0.006247623,
+          "cpu_serial_seconds": 0.063561596,
+          "cpu_12_workers_seconds": 0.014800654,
+          "max_velocity_error": 3.628526949511139e-07,
+          "converged": 32,
+          "max_iters": 326,
+          "result_hash": "395977769167073542",
+          "workspace_bytes": 3893888,
+          "gpu_samples_seconds": [
+            0.006247623,
+            0.006171969,
+            0.006396414
+          ]
+        },
+        {
+          "batch": 128,
+          "gpu_seconds": 0.01268841,
+          "cpu_serial_seconds": 0.266008562,
+          "cpu_12_workers_seconds": 0.054264698,
+          "max_velocity_error": 3.628526949511139e-07,
+          "converged": 128,
+          "max_iters": 326,
+          "result_hash": "13864636984889283446",
+          "workspace_bytes": 15575552,
+          "gpu_samples_seconds": [
+            0.012134523,
+            0.01268841,
+            0.012748253
+          ]
+        },
+        {
+          "batch": 512,
+          "gpu_seconds": 0.028715793,
+          "cpu_serial_seconds": 1.087034049,
+          "cpu_12_workers_seconds": 0.210557948,
+          "max_velocity_error": 5.824787079495848e-07,
+          "converged": 512,
+          "max_iters": 327,
+          "result_hash": "17702283366620807052",
+          "workspace_bytes": 62302208,
+          "gpu_samples_seconds": [
+            0.028715793,
+            0.028464798,
+            0.029664526
+          ]
+        },
+        {
+          "batch": 2048,
+          "gpu_seconds": 0.103031323,
+          "cpu_serial_seconds": 4.427552575,
+          "cpu_12_workers_seconds": 0.862182917,
+          "max_velocity_error": 1.6274986925977723e-06,
+          "converged": 2048,
+          "max_iters": 329,
+          "result_hash": "4815403121704648258",
+          "workspace_bytes": 249208832,
+          "gpu_samples_seconds": [
+            0.103031323,
+            0.10688323,
+            0.099130419
+          ]
+        }
+      ]
+    },
+    "retained": {
+      "scope": "cold frozen 3D SubADMM; excludes collision, integration and rollout",
+      "contacts_per_link": 8,
+      "cases": [
+        {
+          "batch": 32,
+          "gpu_seconds": 0.006266653,
+          "cpu_serial_seconds": 0.064435533,
+          "cpu_12_workers_seconds": 0.014944282,
+          "max_velocity_error": 3.628526949511139e-07,
+          "converged": 32,
+          "max_iters": 326,
+          "result_hash": "395977769167073542",
+          "workspace_bytes": 3893888,
+          "gpu_samples_seconds": [
+            0.006266653,
+            0.00614299,
+            0.006396839
+          ]
+        },
+        {
+          "batch": 128,
+          "gpu_seconds": 0.012522055,
+          "cpu_serial_seconds": 0.268009476,
+          "cpu_12_workers_seconds": 0.055118414,
+          "max_velocity_error": 3.628526949511139e-07,
+          "converged": 128,
+          "max_iters": 326,
+          "result_hash": "13864636984889283446",
+          "workspace_bytes": 15575552,
+          "gpu_samples_seconds": [
+            0.012391218,
+            0.012611564,
+            0.012522055
+          ]
+        },
+        {
+          "batch": 512,
+          "gpu_seconds": 0.028777073,
+          "cpu_serial_seconds": 1.089135385,
+          "cpu_12_workers_seconds": 0.218965051,
+          "max_velocity_error": 5.824787079495848e-07,
+          "converged": 512,
+          "max_iters": 327,
+          "result_hash": "17702283366620807052",
+          "workspace_bytes": 62302208,
+          "gpu_samples_seconds": [
+            0.027642269,
+            0.029060278,
+            0.028777073
+          ]
+        },
+        {
+          "batch": 2048,
+          "gpu_seconds": 0.100148958,
+          "cpu_serial_seconds": 4.406766076,
+          "cpu_12_workers_seconds": 0.860217074,
+          "max_velocity_error": 1.6274986925977723e-06,
+          "converged": 2048,
+          "max_iters": 329,
+          "result_hash": "4815403121704648258",
+          "workspace_bytes": 249208832,
+          "gpu_samples_seconds": [
+            0.100148958,
+            0.099729272,
+            0.100383314
+          ]
+        }
+      ]
+    }
+  },
+  "quality": {
+    "all_final_fingerprints_match_baseline": true,
+    "all_final_graphs_converged": true,
+    "tolerances_and_beta_equations_unchanged": true,
+    "limitations": "Existing 137-contact FP32 residual floor remains; these synthetic cases do not qualify end-to-end simulation."
+  },
+  "resources": {
+    "registers_per_thread": 56,
+    "shared_bytes_per_block": 1784,
+    "stack_bytes": 0,
+    "local_bytes": 0,
+    "cuobjdump": "\nFatbin ptx code:\n================\narch = sm_120\ncode version = [9,0]\nhost = linux\ncompile_size = 64bit\ncompressed\nptxasOptions = \n\nFatbin elf code:\n================\narch = sm_120\ncode version = [1,8]\nhost = linux\ncompile_size = 64bit\n\nResource usage:\n Common:\n  GLOBAL:28 CONSTANT[4]:224\n Function _ZN13stacking_core11cuda_detail53_GLOBAL__N__c5686c22_20_constraint_solver_cu_bbcf37355solveENS0_17constraint_view_tE:\n  REG:56 STACK:0 SHARED:1784 LOCAL:0 CONSTANT[0]:960 TEXTURE:0 SURFACE:0 SAMPLER:0\n"
+  },
+  "validation": {
+    "ctest": "Internal ctest changing into directory: /home/inrol-excavator/workspace/stacking/stacking-core/build-cuda\nTest project /home/inrol-excavator/workspace/stacking/stacking-core/build-cuda\n    Start  2: stacking-core-python-test\n1/7 Test  #2: stacking-core-python-test ...................   Passed    0.15 sec\n    Start  7: stacking-core.cuda-simulation-bindings\n2/7 Test  #7: stacking-core.cuda-simulation-bindings ......   Passed    0.20 sec\n    Start 23: stacking-core.simulation-regression\n3/7 Test #23: stacking-core.simulation-regression .........   Passed    0.00 sec\n    Start 24: stacking-core.simulation\n4/7 Test #24: stacking-core.simulation ....................   Passed    0.00 sec\n    Start 25: stacking-core.constraint-solver\n5/7 Test #25: stacking-core.constraint-solver .............   Passed    0.00 sec\n    Start 26: stacking-core.simulation-stability\n6/7 Test #26: stacking-core.simulation-stability ..........   Passed    0.00 sec\n    Start 46: stacking-core.cuda-simulation-constraints\n7/7 Test #46: stacking-core.cuda-simulation-constraints ...   Passed    0.21 sec\n\n100% tests passed, 0 tests failed out of 7\n\nTotal Test time (real) =   0.57 sec\n",
+    "sanitizers": {
+      "memcheck": {
+        "log": "========= COMPUTE-SANITIZER\nCUDA 3D SubADMM checks passed; workspace bytes=15697236\n========= ERROR SUMMARY: 0 errors\n",
+        "sha256": "105881b8ed0c0b2f32ae01c68e272793d449da90fabd0a975768d8ca17f75a5a"
+      },
+      "racecheck": {
+        "log": "========= COMPUTE-SANITIZER\nCUDA 3D SubADMM checks passed; workspace bytes=15697236\n========= RACECHECK SUMMARY: 0 hazards displayed (0 errors, 0 warnings)\n",
+        "sha256": "268d3f20c7ea277c8d2f05674de736aa846f32ae28cd29ca12a59a0d4b26acf5"
+      },
+      "initcheck": {
+        "log": "========= COMPUTE-SANITIZER\nCUDA 3D SubADMM checks passed; workspace bytes=15697236\n========= ERROR SUMMARY: 0 errors\n",
+        "sha256": "105881b8ed0c0b2f32ae01c68e272793d449da90fabd0a975768d8ca17f75a5a"
+      },
+      "synccheck": {
+        "log": "========= COMPUTE-SANITIZER\nCUDA 3D SubADMM checks passed; workspace bytes=15697236\n========= ERROR SUMMARY: 0 errors\n",
+        "sha256": "105881b8ed0c0b2f32ae01c68e272793d449da90fabd0a975768d8ca17f75a5a"
+      }
+    }
+  },
+  "source_sha256": {
+    "benchmarks/cuda_simulation.cpp": "c261f56d364f2d021176320c010209f411398ae6ced3c9adc0bdcf1a5280dfa2",
+    "src/simulation/cuda/constraint.cuh": "9d65263296843abbedf8c581a91204efd8cccaf8def9ad6cbed7aa901f40c427",
+    "src/simulation/cuda/constraint_solver.cpp": "3ca2bb4b5c17402db0bdd4fb922a675d634692f665987b23387e6e6be7d48aff",
+    "src/simulation/cuda/constraint_solver.cu": "8e52a7711b38b878311ca8fc5594efc70eb58f9243a51acaeb8d57fcb47c2d6c",
+    "test/cuda/simulation_test.cpp": "40b87574451a58a7f22509100cb7fe35bee2963734a9c2242f528cd115a1e709"
+  },
+  "benchmark_binary_sha256": "4506ebe531b99ffa7d4e95ee83c1e52758519677d578c96e0d1fac418d0c2379",
+  "test_binary_sha256": "b39993112ccd27714da00f6f532f040a077d92bdbd0c63d609f12bf6edebc377",
+  "profile": {
+    "baseline": "Generating SQLite file /tmp/subadmm-baseline-profile.sqlite from /tmp/subadmm-baseline-profile.nsys-rep\nProcessing [/tmp/subadmm-baseline-profile.sqlite] with [/opt/nvidia/nsight-systems/2025.3.2/host-linux-x64/reports/cuda_gpu_kern_sum.py]... \nTime (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name\n100.0,177410537,16,11088158.6,7013004.0,4269329,27096109,9132445.9,stacking_core::cuda_detail::<unnamed>::solve(stacking_core::cuda_detail::constraint_view_t)\n\nProcessing [/tmp/subadmm-baseline-profile.sqlite] with [/opt/nvidia/nsight-systems/2025.3.2/host-linux-x64/reports/cuda_gpu_mem_size_sum.py]... \nTotal (MB),Count,Avg (MB),Med (MB),Min (MB),Max (MB),StdDev (MB),Operation\n1323.922,64,20.686,1.753,0.003,218.104,53.161,[CUDA memcpy Host-to-Device]\n1279.357,48,26.653,2.408,0.003,218.104,60.323,[CUDA memcpy Device-to-Host]\n\n",
+    "retained": "Generating SQLite file /tmp/subadmm-retained-profile.sqlite from /tmp/subadmm-retained-profile.nsys-rep\nProcessing [/tmp/subadmm-retained-profile.sqlite] with [/opt/nvidia/nsight-systems/2025.3.2/host-linux-x64/reports/cuda_gpu_kern_sum.py]... \nTime (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name\n100.0,187172071,16,11698254.4,6826761.0,4322799,29047305,10158477.2,stacking_core::cuda_detail::<unnamed>::solve(stacking_core::cuda_detail::constraint_view_t)\n\nProcessing [/tmp/subadmm-retained-profile.sqlite] with [/opt/nvidia/nsight-systems/2025.3.2/host-linux-x64/reports/cuda_gpu_mem_size_sum.py]... \nTotal (MB),Count,Avg (MB),Med (MB),Min (MB),Max (MB),StdDev (MB),Operation\n134.564,64,2.103,0.195,0.003,13.631,4.087,[CUDA memcpy Host-to-Device]\n133.215,48,2.775,0.459,0.003,13.631,4.532,[CUDA memcpy Device-to-Host]\n\n"
+  },
+  "profile_interpretation": "Across all sparse sizes and warmups, combined H2D/D2H traffic fell from 2603.279 MB to 267.779 MB. Kernel totals were 177.411 ms baseline and 187.172 ms retained in separate traces. Sparse end-to-end gains primarily remove host staging and transfers; these traces do not demonstrate faster sparse kernels."
+}

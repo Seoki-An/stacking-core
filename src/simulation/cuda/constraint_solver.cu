@@ -1,4 +1,5 @@
 #include "constraint.cuh"
+#include "contact.cuh"
 #include <cfloat>
 #include <cmath>
 #include <cub/block/block_reduce.cuh>
@@ -17,20 +18,20 @@ struct max_metrics_t {
 };
 // A warp owns each body's factor/RHS. Dynamically indexed triangular work is
 // in shared memory, not a per-thread 36-element local array.
-__device__ void factorize(constraint_body_t &b,
-                          constraint_contact_t const *contacts,
-                          int const *adjacency, float beta, float *matrix,
-                          int *failed) {
+template <int Dim>
+__device__ void
+factorize(constraint_body_t &b, constraint_contact_tile_t *contacts,
+          int const *adjacency, float beta, float *matrix, int *failed) {
   unsigned lane = threadIdx.x & 31;
   for (int k = lane; k < 36; k += 32) {
     int r = k / 6, col = k % 6;
     float value = b.mass[k];
     for (int i = 0; i < b.count; ++i) {
       int ref = adjacency[b.offset + i];
-      auto const &c = contacts[ref / 2];
+      auto c = contact_at(contacts, ref / 2);
       float sum = 0;
-      for (int a = 0; a < 3; ++a)
-        sum += c.jac[ref % 2][6 * a + r] * c.jac[ref % 2][6 * a + col];
+      for (int a = 0; a < Dim; ++a)
+        sum += c.jac(ref % 2, 6 * a + r) * c.jac(ref % 2, 6 * a + col);
       value += beta * sum;
     }
     matrix[k] = value;
@@ -59,23 +60,45 @@ __device__ void factorize(constraint_body_t &b,
     b.lower[k] = matrix[k];
   __syncwarp();
 }
+// Keep the three-row dot product and incidence summation order unchanged.
+template <int Dim>
+__device__ float rhs_term(constraint_contact_ref_t c, int side, int a) {
+  float sum = 0;
+  for (int r = 0; r < Dim; ++r)
+    sum += c.jac(side, 6 * r + a) * (c.auxiliary(side, r) + 2 * c.impulse(r));
+  return sum;
+}
+template <int Dim>
 __device__ void velocity(constraint_body_t &b,
-                         constraint_contact_t const *contacts,
+                         constraint_contact_tile_t *contacts,
                          int const *adjacency, float *rhs, int *failed) {
   unsigned lane = threadIdx.x & 31;
-  if (lane < 6) {
-    float value = b.momentum[lane];
-    for (int i = 0; i < b.count; ++i) {
-      int ref = adjacency[b.offset + i];
-      auto const &c = contacts[ref / 2];
+  float value = lane < 6 ? b.momentum[lane] : 0;
+  if (b.count <= 4) {
+    if (lane < 6)
+      for (int i = 0; i < b.count; ++i) {
+        int ref = adjacency[b.offset + i];
+        value += rhs_term<Dim>(contact_at(contacts, ref / 2), ref % 2, lane);
+      }
+  } else {
+    // Four groups of eight lanes evaluate four incidences concurrently.
+    // The first six lanes then accumulate them in the original input order.
+    unsigned component = lane % 8, slot = lane / 8;
+    for (int i = 0; i < b.count; i += 4) {
       float sum = 0;
-      for (int r = 0; r < 3; ++r)
-        sum += c.jac[ref % 2][6 * r + lane] *
-               (c.auxiliary[ref % 2][r] + 2 * c.impulse[r]);
-      value += sum;
+      if (component < 6 && i + slot < b.count) {
+        int ref = adjacency[b.offset + i + slot];
+        sum = rhs_term<Dim>(contact_at(contacts, ref / 2), ref % 2, component);
+      }
+      for (int group = 0; group < 4; ++group) {
+        float term = __shfl_sync(0xffffffff, sum, group * 8 + component);
+        if (lane < 6 && i + group < b.count)
+          value += term;
+      }
     }
-    rhs[lane] = value;
   }
+  if (lane < 6)
+    rhs[lane] = value;
   __syncwarp();
   if (lane == 0) {
     for (int r = 0; r < 6; ++r) {
@@ -99,12 +122,12 @@ __device__ void velocity(constraint_body_t &b,
   }
   __syncwarp();
 }
-__global__ void solve(constraint_view_t v) {
+template <int Dim> __global__ void solve(constraint_view_t v) {
   auto &job = v.jobs[blockIdx.x];
-  if (job.status)
+  if (job.status || job.dim != Dim)
     return;
   auto *bodies = v.bodies + blockIdx.x * v.body_capacity;
-  auto *contacts = v.contacts + blockIdx.x * v.contact_capacity;
+  auto *contacts = v.contacts + blockIdx.x * v.contact_tiles;
   auto *adjacency = v.adjacency + blockIdx.x * v.incidence_capacity;
   using Reduce = cub::BlockReduce<metrics_t, 128>;
   __shared__ typename Reduce::TempStorage scratch;
@@ -115,37 +138,38 @@ __global__ void solve(constraint_view_t v) {
     failed = 0;
   __syncthreads();
   for (int k = threadIdx.x; k < job.contacts; k += blockDim.x) {
-    auto &c = contacts[k];
+    auto c = contact_at(contacts, k);
     int sides = c.second < 0 ? 1 : 2;
     float scale = 0;
-    for (int r = 0; r < 3; ++r) {
+    for (int r = 0; r < Dim; ++r) {
       float sum = 0;
       for (int side = 0; side < sides; ++side) {
         float norm = 0;
         for (int a = 0; a < 6; ++a)
-          norm += c.jac[side][6 * r + a] * c.jac[side][6 * r + a];
+          norm += c.jac(side, 6 * r + a) * c.jac(side, 6 * r + a);
         sum += norm / job.scale_reference;
       }
       scale += 1.f / sqrtf(sum);
     }
-    c.scale = scale / 3;
+    c.scale = scale / Dim;
     if (!(c.scale > 0) || !isfinite(c.scale))
       atomicExch(&failed, 1);
     for (int side = 0; side < sides; ++side) {
-      for (int a = 0; a < 18; ++a)
-        c.jac[side][a] *= c.scale;
+      for (int a = 0; a < 6 * Dim; ++a)
+        c.jac(side, a) *= c.scale;
       if (job.warm_beta > 0 && job.beta != job.warm_beta)
-        for (int r = 0; r < 3; ++r)
-          c.auxiliary[side][r] = (job.beta / job.warm_beta) *
-                                     (c.auxiliary[side][r] + c.impulse[r]) -
-                                 c.impulse[r];
+        for (int r = 0; r < Dim; ++r)
+          c.auxiliary(side, r) = (job.beta / job.warm_beta) *
+                                     (c.auxiliary(side, r) + c.impulse(r)) -
+                                 c.impulse(r);
     }
   }
   __syncthreads();
   for (int n = warp; n < job.bodies; n += 4) {
-    factorize(bodies[n], contacts, adjacency, job.beta, matrix[warp], &failed);
+    factorize<Dim>(bodies[n], contacts, adjacency, job.beta, matrix[warp],
+                   &failed);
     if (!bodies[n].count)
-      velocity(bodies[n], contacts, adjacency, rhs[warp], &failed);
+      velocity<Dim>(bodies[n], contacts, adjacency, rhs[warp], &failed);
   }
   __syncthreads();
   if (threadIdx.x == 0) {
@@ -163,56 +187,61 @@ __global__ void solve(constraint_view_t v) {
     metrics_t metric;
     // Projection precedes the velocity update, matching CPU SubADMM.
     for (int k = threadIdx.x; k < job.contacts; k += blockDim.x) {
-      auto &c = contacts[k];
-      float next[3];
+      auto c = contact_at(contacts, k);
+      float next[Dim];
       int sides = c.second < 0 ? 1 : 2;
-      for (int r = 0; r < 3; ++r) {
-        float value = -job.beta * (c.scale * c.error[r]);
+      for (int r = 0; r < Dim; ++r) {
+        float value = -job.beta * (c.scale * c.error(r));
         for (int side = 0; side < sides; ++side)
-          value -= c.auxiliary[side][r];
+          value -= c.auxiliary(side, r);
         next[r] = value / sides;
         if (!isfinite(next[r]))
           atomicExch(&failed, 1);
       }
-      // Radial Coulomb projection: preserve positive normal, clamp tangents.
-      if (next[2] <= 0)
-        next[0] = next[1] = next[2] = 0;
-      else {
-        float tangent = hypotf(next[0], next[1]);
-        if (!isfinite(tangent))
-          atomicExch(&failed, 1);
-        float limit = c.friction * next[2];
-        if (tangent > limit) {
-          next[0] = limit * next[0] / tangent;
-          next[1] = limit * next[1] / tangent;
+      if constexpr (Dim == 4) {
+        project_limit(next, c.friction, c.torsion, job.projection_iters,
+                      job.projection_tol, job.friction_ratio);
+      } else {
+        // Radial Coulomb projection: preserve positive normal, clamp tangents.
+        if (next[2] <= 0)
+          next[0] = next[1] = next[2] = 0;
+        else {
+          float tangent = hypotf(next[0], next[1]);
+          if (!isfinite(tangent))
+            atomicExch(&failed, 1);
+          float limit = c.friction * next[2];
+          if (tangent > limit) {
+            next[0] = limit * next[0] / tangent;
+            next[1] = limit * next[1] / tangent;
+          }
         }
       }
-      for (int r = 0; r < 3; ++r) {
-        float residual = ((c.impulse[r] - next[r]) / job.beta) / c.scale;
+      for (int r = 0; r < Dim; ++r) {
+        float residual = ((c.impulse(r) - next[r]) / job.beta) / c.scale;
         if (!isfinite(next[r]) || !isfinite(c.scale * next[r]) ||
             !isfinite(residual))
           atomicExch(&failed, 1);
         metric.primal = fmaxf(metric.primal, fabsf(residual));
-        metric.primal_scale = fmaxf(metric.primal_scale, fabsf(c.error[r]));
-        c.impulse[r] = next[r];
+        metric.primal_scale = fmaxf(metric.primal_scale, fabsf(c.error(r)));
+        c.impulse(r) = next[r];
       }
     }
     __syncthreads();
     for (int n = warp; n < job.bodies; n += 4)
       if (bodies[n].count)
-        velocity(bodies[n], contacts, adjacency, rhs[warp], &failed);
+        velocity<Dim>(bodies[n], contacts, adjacency, rhs[warp], &failed);
     __syncthreads();
     for (int k = threadIdx.x; k < job.contacts; k += blockDim.x) {
-      auto &c = contacts[k];
+      auto c = contact_at(contacts, k);
       for (int side = 0; side < (c.second < 0 ? 1 : 2); ++side) {
         auto const &b = bodies[side ? c.second : c.first];
-        for (int r = 0; r < 3; ++r) {
+        for (int r = 0; r < Dim; ++r) {
           float jv = 0;
           for (int a = 0; a < 6; ++a)
-            jv += c.jac[side][6 * r + a] * b.velocity[a];
-          c.auxiliary[side][r] = job.beta * jv - c.impulse[r];
+            jv += c.jac(side, 6 * r + a) * b.velocity[a];
+          c.auxiliary(side, r) = job.beta * jv - c.impulse(r);
           float physical = jv / c.scale;
-          if (!isfinite(physical) || !isfinite(c.auxiliary[side][r]))
+          if (!isfinite(physical) || !isfinite(c.auxiliary(side, r)))
             atomicExch(&failed, 1);
           metric.primal_scale = fmaxf(metric.primal_scale, fabsf(physical));
         }
@@ -229,10 +258,10 @@ __global__ void solve(constraint_view_t v) {
         float residual = mv - b.momentum[lane];
         for (int i = 0; i < b.count; ++i) {
           int ref = adjacency[b.offset + i];
-          auto const &c = contacts[ref / 2];
+          auto c = contact_at(contacts, ref / 2);
           float jt = 0;
-          for (int r = 0; r < 3; ++r)
-            jt += c.jac[ref % 2][6 * r + lane] * c.impulse[r];
+          for (int r = 0; r < Dim; ++r)
+            jt += c.jac(ref % 2, 6 * r + lane) * c.impulse(r);
           residual -= jt;
         }
         if (!isfinite(residual))
@@ -287,25 +316,29 @@ __global__ void solve(constraint_view_t v) {
       return;
     if (job.beta != previous_beta) {
       for (int k = threadIdx.x; k < job.contacts; k += blockDim.x) {
-        auto &c = contacts[k];
+        auto c = contact_at(contacts, k);
         for (int side = 0; side < (c.second < 0 ? 1 : 2); ++side)
-          for (int r = 0; r < 3; ++r)
-            c.auxiliary[side][r] = (job.beta / previous_beta) *
-                                       (c.auxiliary[side][r] + c.impulse[r]) -
-                                   c.impulse[r];
+          for (int r = 0; r < Dim; ++r)
+            c.auxiliary(side, r) = (job.beta / previous_beta) *
+                                       (c.auxiliary(side, r) + c.impulse(r)) -
+                                   c.impulse(r);
       }
       __syncthreads();
       for (int n = warp; n < job.bodies; n += 4)
         if (bodies[n].count)
-          factorize(bodies[n], contacts, adjacency, job.beta, matrix[warp],
-                    &failed);
+          factorize<Dim>(bodies[n], contacts, adjacency, job.beta, matrix[warp],
+                         &failed);
       __syncthreads();
     }
   }
 }
 } // namespace
-void solve_constraints(constraint_view_t view, cudaStream_t stream) {
-  if (view.batch)
-    solve<<<view.batch, 128, 0, stream>>>(view);
+void solve_constraints(constraint_view_t view, cudaStream_t stream, int dim) {
+  if (view.batch) {
+    if (dim == 0 || dim == 3)
+      solve<3><<<view.batch, 128, 0, stream>>>(view);
+    if (dim == 0 || dim == 4)
+      solve<4><<<view.batch, 128, 0, stream>>>(view);
+  }
 }
 } // namespace stacking_core::cuda_detail

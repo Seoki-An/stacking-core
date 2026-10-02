@@ -346,6 +346,48 @@ void batches(CudaConstraintSolver &gpu) {
   require(threw);
   parity(gpu, single());
 }
+// Reusing a workspace must not retain padding or strides from the prior batch.
+void changing_shapes() {
+  auto cap = cuda_capacity_t::small(3);
+  cap.bodies = 16;
+  cap.contacts = 65; // Deliberately not a multiple of the 32-contact tile.
+  cap.incidences = 130;
+  CudaConstraintSolver gpu(cap);
+  for (int count : {1, 33, 65, 31, 32, 1}) {
+    auto dense = single();
+    dense.request_id = 1;
+    dense.contacts.resize(count, dense.contacts[0]);
+    for (int k = 0; k < count; ++k) {
+      auto &c = dense.contacts[k];
+      c.friction = .3 + .01 * (k % 7);
+      c.error = Vector3(.001 * (k % 3), -.001 * (k % 4), -.002);
+      double arm = .01 * (k % 5 + 1);
+      c.jac[0].rightCols<3>() << 0, arm, -arm, -arm, 0, arm, arm, -arm, 0;
+    }
+    dense.config.max_iters = 7;
+    auto free = chain(count % 7 + 1, false);
+    free.request_id = 2;
+    free.contacts.clear();
+    std::vector<cuda_constraint_problem_t> jobs{chain(4, false), dense, free};
+    auto batch = gpu.solve(jobs);
+    for (std::size_t i = 0; i < jobs.size(); ++i) {
+      auto one = gpu.solve(std::span(&jobs[i], 1))[0];
+      require(one.status == batch[i].status &&
+              one.solver.iters == batch[i].solver.iters &&
+              one.velocities == batch[i].velocities &&
+              one.impulses == batch[i].impulses &&
+              one.row_scales == batch[i].row_scales);
+      require(one.beta == batch[i].beta &&
+              one.solver.primal_residual == batch[i].solver.primal_residual &&
+              one.solver.dual_residual == batch[i].solver.dual_residual);
+      for (std::size_t k = 0; k < one.state.size(); ++k)
+        require(one.state[k].impulse == batch[i].state[k].impulse &&
+                one.state[k].auxiliary == batch[i].state[k].auxiliary);
+      check(jobs[i], batch[i]);
+    }
+    parity(gpu, dense);
+  }
+}
 } // namespace
 int main() {
   if (cuda_devices().empty())
@@ -356,6 +398,7 @@ int main() {
     warm_pair(gpu);
     general(gpu);
     batches(gpu);
+    changing_shapes();
     std::cout << "CUDA 3D SubADMM checks passed; workspace bytes="
               << gpu.allocated_bytes() << '\n';
   } catch (std::exception const &e) {

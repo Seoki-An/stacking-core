@@ -1,5 +1,5 @@
 #include "../../cuda/runtime.hpp"
-#include "../validation.hpp"
+#include "config.hpp"
 #include "constraint.cuh"
 #include <Eigen/Cholesky>
 #include <algorithm>
@@ -10,35 +10,6 @@
 
 namespace stacking_core {
 using namespace cuda_detail;
-namespace {
-float scalar(double x) {
-  float value = static_cast<float>(x);
-  if (!std::isfinite(x) || !std::isfinite(value))
-    throw std::invalid_argument("CUDA simulation input is not finite FP32");
-  return value;
-}
-float positive(double x) {
-  auto value = scalar(x);
-  if (!(value > 0))
-    throw std::invalid_argument(
-        "CUDA simulation positive value underflows FP32");
-  return value;
-}
-constraint_config_t pack(simulation_solver_config_t const &c) {
-  simulation_detail::validate_solver_config(c);
-  return {scalar(c.tol_abs),
-          scalar(c.tol_rel),
-          positive(c.beta_min),
-          positive(c.beta_max),
-          scalar(c.stagnation_tol),
-          scalar(c.stagnation_min_metric),
-          scalar(c.stagnation_headroom),
-          scalar(c.stagnation_max_metric),
-          c.max_iters,
-          c.beta_update_interval,
-          c.stagnation_window};
-}
-} // namespace
 class CudaConstraintSolver::Impl {
 public:
   int device;
@@ -48,11 +19,11 @@ public:
   struct Storage {
     Buffer<constraint_job_t> jobs;
     Buffer<constraint_body_t> bodies;
-    Buffer<constraint_contact_t> contacts;
+    Buffer<constraint_contact_tile_t> contacts;
     Buffer<int> adjacency;
     explicit Storage(cuda_capacity_t c)
         : jobs(c.batch), bodies(checked_product(c.batch, c.bodies)),
-          contacts(checked_product(c.batch, c.contacts)),
+          contacts(checked_product(c.batch, (c.contacts + 31) / 32)),
           adjacency(checked_product(c.batch, c.incidences)) {}
     std::size_t bytes() const {
       return jobs.bytes() + bodies.bytes() + contacts.bytes() +
@@ -100,14 +71,31 @@ std::vector<cuda_constraint_result_t> CudaConstraintSolver::solve(
     throw std::length_error("CUDA simulation batch capacity exceeded");
   if (problems.empty())
     return {};
+  // Capacity is an admission limit. Transfer only the rectangular envelope
+  // used by this batch; rejected jobs never dereference its storage.
+  std::size_t body_stride = 1, contact_count = 1, incidence_stride = 1;
+  for (auto const &p : problems) {
+    if (p.nodes.size() > cap.bodies || p.contacts.size() > cap.contacts)
+      continue;
+    std::size_t incidences = 0;
+    for (auto const &c : p.contacts)
+      incidences += c.second == UINT32_MAX ? 1 : 2;
+    if (incidences > cap.incidences)
+      continue;
+    body_stride = std::max(body_stride, p.nodes.size());
+    contact_count = std::max(contact_count, p.contacts.size());
+    incidence_stride = std::max(incidence_stride, incidences);
+  }
   std::set<std::uint64_t> ids;
   std::vector<cuda_constraint_result_t> results(problems.size());
   std::vector<constraint_job_t> jobs(problems.size());
   std::vector<constraint_body_t> bodies(
-      checked_product(problems.size(), cap.bodies));
-  std::vector<constraint_contact_t> contacts(
-      checked_product(problems.size(), cap.contacts));
-  std::vector<int> adjacency(checked_product(problems.size(), cap.incidences));
+      checked_product(problems.size(), body_stride));
+  auto contact_tiles = (contact_count + 31) / 32;
+  std::vector<constraint_contact_tile_t> contacts(
+      checked_product(problems.size(), contact_tiles));
+  std::vector<int> adjacency(
+      checked_product(problems.size(), incidence_stride));
   for (std::size_t j = 0; j < problems.size(); ++j) {
     auto const &p = problems[j];
     auto &out = results[j];
@@ -115,7 +103,7 @@ std::vector<cuda_constraint_result_t> CudaConstraintSolver::solve(
     if (!ids.insert(p.request_id).second)
       throw std::invalid_argument("duplicate CUDA simulation request ID");
     out.job.request_id = p.request_id;
-    job.config = pack(p.config);
+    job.config = pack_constraint_config(p.config);
     if (!std::isfinite(p.dynamics_scale) || p.dynamics_scale <= 0 ||
         !std::isfinite(p.warm_beta) || p.warm_beta < 0)
       throw std::invalid_argument("invalid CUDA simulation scale or warm beta");
@@ -153,9 +141,9 @@ std::vector<cuda_constraint_result_t> CudaConstraintSolver::solve(
     out.job.body_count = job.bodies;
     out.job.contact_count = job.contacts;
     out.job.incidence_count = incidences;
-    auto *b = bodies.data() + j * cap.bodies;
-    auto *c = contacts.data() + j * cap.contacts;
-    auto *adj = adjacency.data() + j * cap.incidences;
+    auto *b = bodies.data() + j * body_stride;
+    auto *c = contacts.data() + j * contact_tiles;
+    auto *adj = adjacency.data() + j * incidence_stride;
     for (std::size_t n = 0; n < p.nodes.size(); ++n) {
       auto const &node = p.nodes[n];
       if (!node.mass.allFinite() ||
@@ -171,7 +159,7 @@ std::vector<cuda_constraint_result_t> CudaConstraintSolver::solve(
     }
     for (std::size_t k = 0; k < p.contacts.size(); ++k) {
       auto const &input = p.contacts[k];
-      auto &contact = c[k];
+      auto contact = contact_at(c, k);
       if (input.first >= p.nodes.size() ||
           (input.second != UINT32_MAX &&
            (input.second >= p.nodes.size() || input.first == input.second)) ||
@@ -185,19 +173,19 @@ std::vector<cuda_constraint_result_t> CudaConstraintSolver::solve(
         ++b[side ? contact.second : contact.first].count;
         for (int r = 0; r < 3; ++r)
           for (int a = 0; a < 6; ++a)
-            contact.jac[side][6 * r + a] = scalar(input.jac[side](r, a));
+            contact.jac(side, 6 * r + a) = scalar(input.jac[side](r, a));
       }
       for (int r = 0; r < 3; ++r) {
-        contact.error[r] = scalar(input.error[r]);
+        contact.error(r) = scalar(input.error[r]);
         double norm = 0;
         for (int side = 0; side < sides; ++side)
           norm += input.jac[side].row(r).squaredNorm();
         if (!(norm > 0) || !std::isfinite(norm))
           throw std::invalid_argument("degenerate CUDA contact row");
         if (!p.warm_start.empty()) {
-          contact.impulse[r] = scalar(p.warm_start[k].impulse[r]);
+          contact.impulse(r) = scalar(p.warm_start[k].impulse[r]);
           for (int side = 0; side < sides; ++side)
-            contact.auxiliary[side][r] =
+            contact.auxiliary(side, r) =
                 scalar(p.warm_start[k].auxiliary[side][r]);
         }
       }
@@ -208,11 +196,13 @@ std::vector<cuda_constraint_result_t> CudaConstraintSolver::solve(
       offset += b[n].count;
       b[n].count = 0;
     }
-    for (int k = 0; k < job.contacts; ++k)
-      for (int side = 0; side < (c[k].second < 0 ? 1 : 2); ++side) {
-        auto &node = b[side ? c[k].second : c[k].first];
+    for (int k = 0; k < job.contacts; ++k) {
+      auto contact = contact_at(c, k);
+      for (int side = 0; side < (contact.second < 0 ? 1 : 2); ++side) {
+        auto &node = b[side ? contact.second : contact.first];
         adj[node.offset + node.count++] = 2 * k + side;
       }
+    }
     out.job.status = cuda_status_e::ready;
     job.status = 0;
   }
@@ -226,8 +216,8 @@ std::vector<cuda_constraint_result_t> CudaConstraintSolver::solve(
     s.contacts.upload(contacts, stream);
     s.adjacency.upload(adjacency, stream);
     solve_constraints({s.jobs.get(), s.bodies.get(), s.contacts.get(),
-                       s.adjacency.get(), problems.size(), cap.bodies,
-                       cap.contacts, cap.incidences},
+                       s.adjacency.get(), problems.size(), body_stride,
+                       contact_tiles, incidence_stride},
                       stream);
     check(cudaGetLastError(), "CUDA simulation constraint launch");
     jobs = s.jobs.download(stream, problems.size());
@@ -255,18 +245,18 @@ std::vector<cuda_constraint_result_t> CudaConstraintSolver::solve(
     for (int n = 0; n < job.bodies; ++n) {
       Vector6 velocity;
       for (int r = 0; r < 6; ++r)
-        velocity[r] = bodies[j * cap.bodies + n].velocity[r];
+        velocity[r] = bodies[j * body_stride + n].velocity[r];
       out.velocities.push_back(velocity);
     }
     for (int k = 0; k < job.contacts; ++k) {
-      auto const &c = contacts[j * cap.contacts + k];
+      auto c = contact_at(contacts.data() + j * contact_tiles, k);
       cuda_constraint_state_t state;
       Vector3 impulse;
       for (int r = 0; r < 3; ++r) {
-        state.impulse[r] = c.impulse[r];
-        impulse[r] = c.scale * c.impulse[r];
+        state.impulse[r] = c.impulse(r);
+        impulse[r] = c.scale * c.impulse(r);
         for (int side = 0; side < 2; ++side)
-          state.auxiliary[side][r] = c.auxiliary[side][r];
+          state.auxiliary[side][r] = c.auxiliary(side, r);
       }
       out.state.push_back(state);
       out.impulses.push_back(impulse);

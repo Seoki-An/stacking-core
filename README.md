@@ -9,9 +9,10 @@ and its measured CPU reference. Optional [CUDA batch preparation](docs/gpu-desig
 [batched force graph ADMM](docs/gpu-design.md#implemented-gpu-force-graphs-step-4),
 and [experimental batched pose generation](docs/gpu-design.md#experimental-batched-gpu-posegen-step-5)
 are available with `STACKING_CORE_ENABLE_CUDA=ON`. The
-[CUDA simulation foundation](docs/gpu-design.md#implemented-cuda-simulation-constraints-step-7)
-adds batched FP32 3D SubADMM constraint solves. Complete GPU simulation rollouts
-and the 4D contact model remain planned.
+[experimental CUDA simulation](docs/gpu-design.md#experimental-resident-simulation-rollouts)
+adds batched FP32 scene rollouts with 3D/4D SubADMM contacts, integration,
+warm starts, and device-side stopping metrics. Application qualification is
+still pending.
 
 ## Build
 

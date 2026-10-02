@@ -1,6 +1,7 @@
 #include <stacking_core/simulation/simulator.hpp>
 
 #include "constraint_solver.hpp"
+#include "validation.hpp"
 
 #include <stacking_core/collision.hpp>
 #include <stacking_core/contact.hpp>
@@ -27,35 +28,6 @@ using simulation_detail::factor_id_t;
 using simulation_detail::factor_kind_e;
 using simulation_detail::matrix_x6_t;
 using simulation_detail::vector_x_t;
-
-void validate_config(simulation_config_t const& config) {
-  if (!config.gravity.allFinite() ||
-      !std::isfinite(config.damping) ||
-      config.damping < 0.0 ||
-      !std::isfinite(config.contact.error_reduction_ratio) ||
-      config.contact.error_reduction_ratio < 0.0 ||
-      config.contact.error_reduction_ratio > 1.0 ||
-      !std::isfinite(config.contact.detection_margin) ||
-      config.contact.detection_margin < 0.0 ||
-      !std::isfinite(config.contact.patch_eps) ||
-      config.contact.patch_eps <= 0.0 ||
-      !std::isfinite(config.contact.patch_damping) ||
-      config.contact.patch_damping < 0.0 ||
-      config.contact.projection.max_iters <= 0 ||
-      !std::isfinite(config.contact.projection.tol) ||
-      config.contact.projection.tol <= 0.0 ||
-      !std::isfinite(config.contact.projection.friction_ratio_thresh) ||
-      config.contact.projection.friction_ratio_thresh < 0.0) {
-    throw std::invalid_argument("invalid simulation configuration");
-  }
-  for (auto const& [id, ratio] : config.contact.body_error_reduction_ratio) {
-    (void)id;
-    if (!std::isfinite(ratio) || ratio < 0.0 || ratio > 1.0) {
-      throw std::invalid_argument(
-        "invalid per-body error reduction ratio");
-    }
-  }
-}
 
 // diffsim's pair rule: the larger of the two bodies' ratios.
 Scalar contact_error_reduction_ratio(
@@ -323,7 +295,7 @@ constraint_factor_t make_contact_factor(
 class Simulator::Impl {
 public:
   explicit Impl(simulation_config_t config): config_(std::move(config)) {
-    validate_config(config_);
+    simulation_detail::validate_simulation_config(config_);
   }
 
   simulation_result_t step(SceneSnapshot const& scene, Scalar dt) {

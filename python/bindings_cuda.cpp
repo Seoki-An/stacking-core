@@ -18,12 +18,17 @@ void bind_cuda(nb::module_& module) {
     result["posegen_experimental"] = false;
     result["simulation_solve"] = false;
     result["simulation_constraints_3d"] = false;
+    result["simulation_experimental"] = false;
+    result["simulation_contacts_4d"] = false;
     nb::list devices;
     result["error"] = nb::none();
 #ifdef STACKING_CORE_ENABLE_CUDA
     result["compiled"] = true;
     result["posegen_solve"] = true;
     result["simulation_constraints_3d"] = true;
+    result["simulation_solve"] = true;
+    result["simulation_experimental"] = true;
+    result["simulation_contacts_4d"] = true;
     result["posegen_experimental"] = true;
     result["batch_preparation"] = true;
     result["geometry_queries"] = true;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stacking_core/scene.hpp>
+#include <stacking_core/contact/types.hpp>
 #include <stacking_core/transform.hpp>
 
 #include <nanobind/eigen/dense.h>
@@ -20,6 +21,20 @@
 namespace stacking_core::python {
 
 namespace nb = nanobind;
+
+inline nb::dict contact_dict(contact_t const &contact) {
+  nb::dict value;
+  value["entity_first"] = contact.feature.pair.first.entity.value();
+  value["geometry_first"] = contact.feature.pair.first.geometry.value();
+  value["entity_second"] = contact.feature.pair.second.entity.value();
+  value["geometry_second"] = contact.feature.pair.second.geometry.value();
+  value["gap"] = contact.feature.gap;
+  value["point_first"] = contact.feature.point_first;
+  value["point_second"] = contact.feature.point_second;
+  value["normal"] = contact.feature.normal;
+  value["friction"] = contact.friction;
+  return value;
+}
 
 using pose_vector_t = Eigen::Matrix<Scalar, 7, 1>;
 using array_t =

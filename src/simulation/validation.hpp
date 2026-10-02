@@ -24,4 +24,31 @@ inline void validate_solver_config(simulation_solver_config_t const &config) {
   }
 }
 
+inline void validate_simulation_config(simulation_config_t const &config) {
+  if (!config.gravity.allFinite() || !std::isfinite(config.damping) ||
+      config.damping < 0.0 ||
+      !std::isfinite(config.contact.error_reduction_ratio) ||
+      config.contact.error_reduction_ratio < 0.0 ||
+      config.contact.error_reduction_ratio > 1.0 ||
+      !std::isfinite(config.contact.detection_margin) ||
+      config.contact.detection_margin < 0.0 ||
+      !std::isfinite(config.contact.patch_eps) ||
+      config.contact.patch_eps <= 0.0 ||
+      !std::isfinite(config.contact.patch_damping) ||
+      config.contact.patch_damping < 0.0 ||
+      config.contact.projection.max_iters <= 0 ||
+      !std::isfinite(config.contact.projection.tol) ||
+      config.contact.projection.tol <= 0.0 ||
+      !std::isfinite(config.contact.projection.friction_ratio_thresh) ||
+      config.contact.projection.friction_ratio_thresh < 0.0) {
+    throw std::invalid_argument("invalid simulation configuration");
+  }
+  for (auto const &[id, ratio] : config.contact.body_error_reduction_ratio) {
+    (void)id;
+    if (!std::isfinite(ratio) || ratio < 0.0 || ratio > 1.0) {
+      throw std::invalid_argument("invalid per-body error reduction ratio");
+    }
+  }
+}
+
 } // namespace stacking_core::simulation_detail

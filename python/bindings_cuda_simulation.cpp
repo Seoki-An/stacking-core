@@ -1,10 +1,120 @@
 #include "bindings_common.hpp"
 #ifdef STACKING_CORE_ENABLE_CUDA
 #include <nanobind/stl/array.h>
+#include <nanobind/stl/map.h>
 #include <nanobind/stl/vector.h>
 #include <stacking_core/simulation/cuda_constraint_solver.hpp>
+#include <stacking_core/simulation/cuda_simulator.hpp>
 namespace stacking_core::python {
 void bind_cuda_simulation(nb::module_ &module) {
+  nb::class_<cuda_simulation_phase_t>(module, "CudaSimulationPhase")
+      .def(nb::init<>())
+      .def_rw("dt", &cuda_simulation_phase_t::dt)
+      .def_rw("steps", &cuda_simulation_phase_t::steps)
+      .def_rw("reset_motion", &cuda_simulation_phase_t::reset_motion)
+      .def_rw("continue_previous", &cuda_simulation_phase_t::continue_previous)
+      .def_rw("min_steps", &cuda_simulation_phase_t::min_steps)
+      .def_rw("quiet_steps", &cuda_simulation_phase_t::quiet_steps)
+      .def_rw("energy_threshold", &cuda_simulation_phase_t::energy_threshold)
+      .def_rw("motion_limit", &cuda_simulation_phase_t::motion_limit)
+      .def_rw("sample_stride", &cuda_simulation_phase_t::sample_stride)
+      .def_prop_rw(
+          "mobility",
+          [](cuda_simulation_phase_t const &p) {
+            std::map<std::uint64_t, mobility_e> out;
+            for (auto const &[id, role] : p.mobility)
+              out[id.value()] = role;
+            return out;
+          },
+          [](cuda_simulation_phase_t &p,
+             std::map<std::uint64_t, mobility_e> const &roles) {
+            p.mobility.clear();
+            for (auto const &[id, role] : roles)
+              p.mobility[EntityId{id}] = role;
+          })
+      .def_prop_rw(
+          "monitored",
+          [](cuda_simulation_phase_t const &p) {
+            return python_entity_ids(p.monitored);
+          },
+          [](cuda_simulation_phase_t &p,
+             std::vector<std::uint64_t> const &ids) {
+            p.monitored = entity_ids(ids);
+          });
+  nb::class_<cuda_simulation_problem_t>(module, "CudaSimulationProblem")
+      .def(nb::init<>())
+      .def_rw("request_id", &cuda_simulation_problem_t::request_id)
+      .def_rw("config", &cuda_simulation_problem_t::config)
+      .def_rw("phases", &cuda_simulation_problem_t::phases)
+      .def_prop_rw(
+          "scene",
+          [](cuda_simulation_problem_t const &p) -> nb::object {
+            return p.scene ? nb::cast(python_scene_snapshot_t{p.scene})
+                           : nb::none();
+          },
+          [](cuda_simulation_problem_t &p, python_scene_snapshot_t const &s) {
+            p.scene = s.value;
+          });
+  nb::enum_<cuda_simulation_status_e>(module, "CudaSimulationStatus")
+      .value("complete", cuda_simulation_status_e::complete)
+      .value("quiet", cuda_simulation_status_e::quiet)
+      .value("motion_limit", cuda_simulation_status_e::motion_limit)
+      .value("capacity_overflow", cuda_simulation_status_e::capacity_overflow)
+      .value("geometry_failure", cuda_simulation_status_e::geometry_failure)
+      .value("numerical_failure", cuda_simulation_status_e::numerical_failure)
+      .value("invalid_job", cuda_simulation_status_e::invalid_job);
+  nb::class_<cuda_simulation_phase_result_t>(module,
+                                             "CudaSimulationPhaseResult")
+      .def_ro("status", &cuda_simulation_phase_result_t::status)
+      .def_ro("steps", &cuda_simulation_phase_result_t::steps)
+      .def_ro("quiet_steps", &cuda_simulation_phase_result_t::quiet_steps)
+      .def_ro("max_energy", &cuda_simulation_phase_result_t::max_energy)
+      .def_ro("max_motion_integral",
+              &cuda_simulation_phase_result_t::max_motion_integral)
+      .def_ro("solver", &cuda_simulation_phase_result_t::solver)
+      .def_ro("unconverged_steps",
+              &cuda_simulation_phase_result_t::unconverged_steps)
+      .def_prop_ro("motion_integrals",
+                   [](cuda_simulation_phase_result_t const &p) {
+                     std::map<std::uint64_t, double> out;
+                     for (auto const &[id, value] : p.motion_integrals)
+                       out[id.value()] = value;
+                     return out;
+                   });
+  nb::class_<cuda_simulation_sample_t>(module, "CudaSimulationSample")
+      .def_ro("phase", &cuda_simulation_sample_t::phase)
+      .def_ro("step", &cuda_simulation_sample_t::step)
+      .def_ro("time", &cuda_simulation_sample_t::time)
+      .def_prop_ro("snapshot", [](cuda_simulation_sample_t const &s) {
+        return python_scene_snapshot_t{s.snapshot};
+      });
+  nb::class_<cuda_simulation_result_t>(module, "CudaSimulationResult")
+      .def_ro("job", &cuda_simulation_result_t::job)
+      .def_ro("status", &cuda_simulation_result_t::status)
+      .def_ro("phases", &cuda_simulation_result_t::phases)
+      .def_ro("samples", &cuda_simulation_result_t::samples)
+      .def_prop_ro("snapshot",
+                   [](cuda_simulation_result_t const &r) -> nb::object {
+                     return r.snapshot
+                                ? nb::cast(python_scene_snapshot_t{r.snapshot})
+                                : nb::none();
+                   })
+      .def_prop_ro("contacts", [](cuda_simulation_result_t const &r) {
+        nb::list out;
+        for (auto const &c : r.contacts)
+          out.append(contact_dict(c));
+        return out;
+      });
+  nb::class_<CudaSimulator>(module, "CudaSimulator")
+      .def(nb::init<cuda_capacity_t, int>(), nb::arg("capacity"),
+           nb::arg("device") = 0)
+      .def(
+          "run",
+          [](CudaSimulator &self,
+             std::vector<cuda_simulation_problem_t> const &p) {
+            return self.run(p);
+          },
+          nb::arg("problems"), nb::call_guard<nb::gil_scoped_release>());
   nb::class_<cuda_constraint_node_t>(module, "CudaConstraintNode")
       .def(nb::init<>())
       .def_rw("mass", &cuda_constraint_node_t::mass)

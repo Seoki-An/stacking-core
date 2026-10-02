@@ -1,0 +1,663 @@
+{
+  "scene": {
+    "fixture": "/home/inrol-excavator/workspace/stacking/stacking-core/benchmarks/scenes/excavator-recorded22.json",
+    "fixture_sha256": "71f3d05f23cf6e4dc0d6b89ce65de78141d80e8af32ba011e02e78c884262971",
+    "stones": 22,
+    "bodies": 23,
+    "dsf_components": 56,
+    "nodes_per_component": {
+      "48": 2,
+      "16": 21,
+      "24": 16,
+      "12": 16,
+      "20": 1
+    },
+    "sharpnesses": {
+      "14.0": 4,
+      "10.0": 7,
+      "11.0": 5,
+      "12.0": 3,
+      "16.0": 7,
+      "18.0": 1,
+      "20.0": 1,
+      "8.0": 10,
+      "17.0": 2,
+      "7.0": 2,
+      "6.0": 3,
+      "9.0": 3,
+      "15.0": 4,
+      "13.0": 3,
+      "19.0": 1
+    },
+    "model_sha256": {
+      "model_5.obj": "a27d420ab80e3eb841081e25ae024b5a37d20b9cbb758c096ac8b5a9f0bca0a3",
+      "model_18.obj": "a5634e7cceb3a27de8d6e4dd7b4affe12a39b58c6d2a09552d86070871e455e5",
+      "model_12.obj": "e4b1b582c439c5bfb9426325c85c7b2c4cab1bbf1b61b61e6c603b312616902e",
+      "model_4.obj": "ebeb379bb213d2142e57bf6f164a5677588ee61bad53f8c4765f7ee8f58a8acb",
+      "model_7.obj": "20461ddf5b91fea24290b6d218d8d4f9170af0842a4ffa23d2420201e6620c84",
+      "model_3.obj": "97271b3ce5e908e4f1232b3239d4d167bd28b26526c225fd95f47d10f7128b47",
+      "model_2.obj": "e02990a2e6830820fe7f1f8ff6850924cdd5816e1e14279817057927a736398c",
+      "model_17.obj": "801274b31290221e41a83006d794bd67993fdea5d29337988be089d458ec0136",
+      "model_1.obj": "ae7477e904c1e62e3645a0de2e4f3b0800b11f8b418169cc0a0e6c5263a0b02f",
+      "model_10.obj": "b58bd436fd36ae51d4df979c4002b8213073e66ef1126becfc3c6cfb90478588",
+      "model_13.obj": "a2402f2a0c6caab4d5352929fbadf1a5e7d3b122b563aa8e4820091bf16a61f2",
+      "model_40.obj": "8b3a03e6cb94f9db7466cf855b71ac19688744c9dce0034ca78238c20f35e62c",
+      "model_37.obj": "5ea8262a43ca98b244d4fc5edead2ac17dcad126c56b441c3fafd1bfbd1d83fe",
+      "model_21.obj": "9a1a93f9a33c52dd6e988293c3ceb82b48bb3f35c9c3de97791c45986557c56f",
+      "model_46.obj": "759f9db9ca043fa2023d7eaa8c919c3194dd9db35ed12a21c742c1dd1fd31442",
+      "model_58.obj": "7a247beb669565b0ff505952b26f720eaa3044ec6b462e808569cf908edcd13e",
+      "model_44.obj": "00b14034da261eed4413c45d41f1706275418cd46072c9f55a373cd72c33876b",
+      "model_51.obj": "658695bf3b5fcdf89e01dc228230fa7cfb3878d9274e6f42d9cd98cc2c0850b9",
+      "model_47.obj": "edb385195698cd7530c8197d5f1011dac52461e5a74a86e09d25ae596d1e5113",
+      "model_50.obj": "d7e7e50cd7aceca4e889e12530c5197ad7b23651052088931cca4709e55d0d1f",
+      "model_20.obj": "42812add5dd8b2f3d1ae276fcb3d4a2f3346d9ac8197fc662f8b14215ce734ca",
+      "model_54.obj": "44366d5657e1aca903e0b0750251b4c11f3243238c90e82333c65d1fe818803b"
+    },
+    "profile_sha256": "1364baa0eb0d76f0afb416bce9f2b4d5cb2f0076868ffa6d277a7b4198e7cacf",
+    "simulation_profile_yaml": "# Independently resolved excavator SI profile; see docs/excavator-planning.md.\nunits: si\nintegration:\n  dt: 0.01\n  gravity: [0.0, 0.0, -9.81]\n  damping: 0.0\nground:\n  z: 0.0\n  friction: 5.0\nscene:\n  frame_id: 1\nphysics:\n  settling:\n    contact:\n      model: single_point\n      error_reduction_ratio: 0.2\n      detection_margin: 0.01\n    solver:\n      constraint_scale_reference: 0.001\n      beta_init: 0.1\n      beta_update_interval: 50\n      max_iters: 2000\n      stagnation_window: 0\n      tol_abs: 0.001\n      tol_rel: 0.0001\n  structural:\n    contact:\n      model: limit_surface_4d\n      error_reduction_ratio: 0.2\n      detection_margin: 0.01\n    solver:\n      constraint_scale_reference: 0.001\n      beta_init: 0.1\n      beta_update_interval: 50\n      max_iters: 2000\n      stagnation_window: 0\n      tol_abs: 0.0001\n      tol_rel: 1.0e-05\nphases:\n  settling:\n    dt: 0.01\n    steps: 400\n    sample_count: 64\n  short_structural:\n    energy_threshold: 0.00001\n    velocity_integral_threshold: 0.2\n    min_time: 0.5\n    max_time: 4.0\n    extra_steps: 20\n    final_extra_steps: 40\n    freeze_radius: 1.5\n  structural:\n    energy_threshold: 0.00001\n    velocity_integral_threshold: 0.2\n    min_time: 3.0\n    max_time: 15.0\n    extra_steps: 150\n    final_extra_steps: 300\nvalidation:\n  contact_gap_tolerance: 0.02\n  minimum_support_count: 1\n  support_chain_z_tolerance: 0.05\n",
+    "potential_pairs": 1543,
+    "zero_initial_motion": true,
+    "all_stones_dynamic": true
+  },
+  "steps": 100,
+  "dt": 0.01,
+  "warmups": 1,
+  "repeats": 3,
+  "core_commit": "764af09349f945104a8c668d9f5d165f610e300a",
+  "apps_commit": "380f2a9c096b9586bb38612ae81f94545c0f2646",
+  "source_sha256": {
+    "src/simulation/cuda/CMakeLists.txt": "e0ba8abf222144b0bf0c1e3bbb3ee729558ff11e8ae7f5002810085bda0e58cc",
+    "src/simulation/cuda/simulator.cuh": "6361d0ce382a9162cad59ecb76471c0a2191abe4a8eba011a5370a1f2d456a72",
+    "src/simulation/cuda/constraint_solver.cpp": "d7f517efbf5622af528333e5230a1262e9b7b8a21361ee4c939f4cca9d90f6c7",
+    "src/simulation/cuda/constraint_solver.cu": "e36d573da3ca76154504efa84900f204566d3c2fd3e93da43f84fc17226b2464",
+    "src/simulation/cuda/constraint.cuh": "645f512ead56ea37dd6219725ebadf87caea477e51ab48b2de29dfe8c621e354",
+    "src/simulation/cuda/config.hpp": "192e5d09ec9070fb64093307ff14f06bef5fea447facb8a46f46dd8048260c87",
+    "src/simulation/cuda/simulator.cu": "e253212d640cf8a80aa4de0e516e515af91aa87b19c9bfeadc379448e0e64d7e",
+    "src/simulation/cuda/simulator.cpp": "da9ef24cca8c80f71b88bcee0d9066a7b3e1431c809c73f87f2a91ba5372b731",
+    "src/simulation/cuda/contact.cuh": "8f07ff747bc42e9739eca796ae541d8e5f754b6b7874fbaadca8fb2d47f62fb2"
+  },
+  "cpu_workers": 12,
+  "config": "Excavator structural profile; only contact dimension changes between 3D/4D",
+  "scope": "Independent repetitions of the exact recorded scene; fixed duration, no early stopping or acceptance policy. GPU includes allocations, transfers, full physics and results; CPU uses step_n with warm state cleared before timing. Initial scene/solver creation excluded.",
+  "cpu_convergence_scope": "Final step only; GPU unconverged_steps covers all timesteps",
+  "benchmark_sha256": "a9897b6fb4bcdca41ec2b5966b8329915570349ce9af14d3c66d3e77405447fa",
+  "binary_sha256": "db474f2c1819c252fcc72080fae54c1534a6badb6f6c2bcac2759f78b0bad645",
+  "results": [
+    {
+      "dimension": 3,
+      "batch": 32,
+      "gpu_seconds": 0.9325169129297137,
+      "cpu_12_seconds": 2.2450997290434316,
+      "gpu_samples": [
+        0.9325169129297137,
+        0.932194601977244,
+        0.9419570029713213
+      ],
+      "cpu_samples": [
+        2.2439060129690915,
+        2.2450997290434316,
+        2.2474349959520623
+      ],
+      "statuses": {
+        "CudaSimulationStatus.complete": 32
+      },
+      "gpu_step_counts": {
+        "100": 32
+      },
+      "gpu_unconverged_steps": 64,
+      "cpu_final_converged": 32,
+      "gpu_final_contacts": {
+        "75": 32
+      },
+      "cpu_final_contacts": {
+        "75": 32
+      },
+      "gpu_final_iters": {
+        "87": 32
+      },
+      "cpu_final_iters": {
+        "90": 32
+      },
+      "state_errors": {
+        "position_m": {
+          "max": 0.00029269835905077515,
+          "median": 4.8980088605774006e-05
+        },
+        "orientation_rad": {
+          "max": 0.0006612638903597645,
+          "median": 0.0001851341793919123
+        },
+        "linear_m_s": {
+          "max": 0.00220511975716301,
+          "median": 0.00039081974506493183
+        },
+        "angular_rad_s": {
+          "max": 0.005663696184071601,
+          "median": 0.0010934863324561775
+        }
+      },
+      "compared_scenes": 32,
+      "gpu_max_energy": 3.543583631515503,
+      "gpu_max_motion_integral": 0.6880500316619873,
+      "cpu_max_initial_displacement_m": 0.6011460212797022,
+      "gpu_max_initial_displacement_m": 0.6009314165525828,
+      "cpu_12_over_gpu": 2.407569983894384
+    },
+    {
+      "dimension": 3,
+      "batch": 128,
+      "gpu_seconds": 2.022484173066914,
+      "cpu_12_seconds": 8.435537292039953,
+      "gpu_samples": [
+        2.0240082079544663,
+        1.9956520630512387,
+        2.022484173066914
+      ],
+      "cpu_samples": [
+        8.435537292039953,
+        8.4215202688938,
+        8.474762958940119
+      ],
+      "statuses": {
+        "CudaSimulationStatus.complete": 128
+      },
+      "gpu_step_counts": {
+        "100": 128
+      },
+      "gpu_unconverged_steps": 256,
+      "cpu_final_converged": 128,
+      "gpu_final_contacts": {
+        "75": 128
+      },
+      "cpu_final_contacts": {
+        "75": 128
+      },
+      "gpu_final_iters": {
+        "87": 128
+      },
+      "cpu_final_iters": {
+        "90": 128
+      },
+      "state_errors": {
+        "position_m": {
+          "max": 0.00029269835905077515,
+          "median": 4.8980088605774006e-05
+        },
+        "orientation_rad": {
+          "max": 0.0006612638903597645,
+          "median": 0.0001851341793919123
+        },
+        "linear_m_s": {
+          "max": 0.00220511975716301,
+          "median": 0.00039081974506493183
+        },
+        "angular_rad_s": {
+          "max": 0.005663696184071601,
+          "median": 0.0010934863324561775
+        }
+      },
+      "compared_scenes": 128,
+      "gpu_max_energy": 3.543583631515503,
+      "gpu_max_motion_integral": 0.6880500316619873,
+      "cpu_max_initial_displacement_m": 0.6011460212797022,
+      "gpu_max_initial_displacement_m": 0.6009314165525828,
+      "cpu_12_over_gpu": 4.170879260453359
+    },
+    {
+      "dimension": 3,
+      "batch": 512,
+      "gpu_seconds": 6.3637675740756094,
+      "cpu_12_seconds": 33.28656127292197,
+      "gpu_samples": [
+        6.3637675740756094,
+        6.377497619017959,
+        6.360328031005338
+      ],
+      "cpu_samples": [
+        33.23396841599606,
+        33.28656127292197,
+        33.3030211069854
+      ],
+      "statuses": {
+        "CudaSimulationStatus.complete": 512
+      },
+      "gpu_step_counts": {
+        "100": 512
+      },
+      "gpu_unconverged_steps": 1024,
+      "cpu_final_converged": 512,
+      "gpu_final_contacts": {
+        "75": 512
+      },
+      "cpu_final_contacts": {
+        "75": 512
+      },
+      "gpu_final_iters": {
+        "87": 512
+      },
+      "cpu_final_iters": {
+        "90": 512
+      },
+      "state_errors": {
+        "position_m": {
+          "max": 0.00029269835905077515,
+          "median": 4.8980088605774006e-05
+        },
+        "orientation_rad": {
+          "max": 0.0006612638903597645,
+          "median": 0.0001851341793919123
+        },
+        "linear_m_s": {
+          "max": 0.00220511975716301,
+          "median": 0.00039081974506493183
+        },
+        "angular_rad_s": {
+          "max": 0.005663696184071601,
+          "median": 0.0010934863324561775
+        }
+      },
+      "compared_scenes": 512,
+      "gpu_max_energy": 3.543583631515503,
+      "gpu_max_motion_integral": 0.6880500316619873,
+      "cpu_max_initial_displacement_m": 0.6011460212797022,
+      "gpu_max_initial_displacement_m": 0.6009314165525828,
+      "cpu_12_over_gpu": 5.230637493506686
+    },
+    {
+      "dimension": 4,
+      "batch": 32,
+      "gpu_seconds": 1.0740731790428981,
+      "cpu_12_seconds": 2.7071410599164665,
+      "gpu_samples": [
+        1.0705882620532066,
+        1.0740731790428981,
+        1.0816886440152302
+      ],
+      "cpu_samples": [
+        2.7071410599164665,
+        2.7073220359161496,
+        2.703918813029304
+      ],
+      "statuses": {
+        "CudaSimulationStatus.complete": 32
+      },
+      "gpu_step_counts": {
+        "100": 32
+      },
+      "gpu_unconverged_steps": 32,
+      "cpu_final_converged": 32,
+      "gpu_final_contacts": {
+        "74": 32
+      },
+      "cpu_final_contacts": {
+        "74": 32
+      },
+      "gpu_final_iters": {
+        "217": 32
+      },
+      "cpu_final_iters": {
+        "212": 32
+      },
+      "state_errors": {
+        "position_m": {
+          "max": 0.00022292698456127233,
+          "median": 1.671119291198281e-05
+        },
+        "orientation_rad": {
+          "max": 0.00030564337943922513,
+          "median": 7.327191445149323e-05
+        },
+        "linear_m_s": {
+          "max": 0.0006363574008644955,
+          "median": 7.622203578518547e-05
+        },
+        "angular_rad_s": {
+          "max": 0.0014109315145289327,
+          "median": 0.00020392396784973602
+        }
+      },
+      "compared_scenes": 32,
+      "gpu_max_energy": 2.959068775177002,
+      "gpu_max_motion_integral": 0.6575109958648682,
+      "cpu_max_initial_displacement_m": 0.5757525365760181,
+      "gpu_max_initial_displacement_m": 0.5757101898901984,
+      "cpu_12_over_gpu": 2.5204437767720704
+    },
+    {
+      "dimension": 4,
+      "batch": 128,
+      "gpu_seconds": 2.244240444037132,
+      "cpu_12_seconds": 10.11051236197818,
+      "gpu_samples": [
+        2.2448306719306856,
+        2.2418831730028614,
+        2.244240444037132
+      ],
+      "cpu_samples": [
+        10.08032949292101,
+        10.115170820965432,
+        10.11051236197818
+      ],
+      "statuses": {
+        "CudaSimulationStatus.complete": 128
+      },
+      "gpu_step_counts": {
+        "100": 128
+      },
+      "gpu_unconverged_steps": 128,
+      "cpu_final_converged": 128,
+      "gpu_final_contacts": {
+        "74": 128
+      },
+      "cpu_final_contacts": {
+        "74": 128
+      },
+      "gpu_final_iters": {
+        "217": 128
+      },
+      "cpu_final_iters": {
+        "212": 128
+      },
+      "state_errors": {
+        "position_m": {
+          "max": 0.00022292698456127233,
+          "median": 1.671119291198281e-05
+        },
+        "orientation_rad": {
+          "max": 0.00030564337943922513,
+          "median": 7.327191445149323e-05
+        },
+        "linear_m_s": {
+          "max": 0.0006363574008644955,
+          "median": 7.622203578518547e-05
+        },
+        "angular_rad_s": {
+          "max": 0.0014109315145289327,
+          "median": 0.00020392396784973602
+        }
+      },
+      "compared_scenes": 128,
+      "gpu_max_energy": 2.959068775177002,
+      "gpu_max_motion_integral": 0.6575109958648682,
+      "cpu_max_initial_displacement_m": 0.5757525365760181,
+      "gpu_max_initial_displacement_m": 0.5757101898901984,
+      "cpu_12_over_gpu": 4.505093199278829
+    },
+    {
+      "dimension": 4,
+      "batch": 512,
+      "gpu_seconds": 6.9154037029948086,
+      "cpu_12_seconds": 39.77380161394831,
+      "gpu_samples": [
+        6.940613599959761,
+        6.9154037029948086,
+        6.9059322730172426
+      ],
+      "cpu_samples": [
+        39.750969393062405,
+        39.77380161394831,
+        39.845036746002734
+      ],
+      "statuses": {
+        "CudaSimulationStatus.complete": 512
+      },
+      "gpu_step_counts": {
+        "100": 512
+      },
+      "gpu_unconverged_steps": 512,
+      "cpu_final_converged": 512,
+      "gpu_final_contacts": {
+        "74": 512
+      },
+      "cpu_final_contacts": {
+        "74": 512
+      },
+      "gpu_final_iters": {
+        "217": 512
+      },
+      "cpu_final_iters": {
+        "212": 512
+      },
+      "state_errors": {
+        "position_m": {
+          "max": 0.00022292698456127233,
+          "median": 1.671119291198281e-05
+        },
+        "orientation_rad": {
+          "max": 0.00030564337943922513,
+          "median": 7.327191445149323e-05
+        },
+        "linear_m_s": {
+          "max": 0.0006363574008644955,
+          "median": 7.622203578518547e-05
+        },
+        "angular_rad_s": {
+          "max": 0.0014109315145289327,
+          "median": 0.00020392396784973602
+        }
+      },
+      "compared_scenes": 512,
+      "gpu_max_energy": 2.959068775177002,
+      "gpu_max_motion_integral": 0.6575109958648682,
+      "cpu_max_initial_displacement_m": 0.5757525365760181,
+      "gpu_max_initial_displacement_m": 0.5757101898901984,
+      "cpu_12_over_gpu": 5.751479352785106
+    }
+  ],
+  "hardware": {
+    "gpu": "NVIDIA GeForce RTX 5060 Ti, 16 GB",
+    "cpu": "AMD Ryzen 9 9900X, 12 cores",
+    "cuda": "13.0",
+    "architecture": "sm_120",
+    "precision": "GPU FP32, CPU FP64"
+  },
+  "date": "2026-10-02",
+  "validation": {
+    "ctest": "Internal ctest changing into directory: /home/inrol-excavator/workspace/stacking/stacking-core/build-cuda\nTest project /home/inrol-excavator/workspace/stacking/stacking-core/build-cuda\n    Start  2: stacking-core-python-test\n1/8 Test  #2: stacking-core-python-test ...................   Passed    0.16 sec\n    Start  7: stacking-core.cuda-simulation-bindings\n2/8 Test  #7: stacking-core.cuda-simulation-bindings ......   Passed    0.22 sec\n    Start 23: stacking-core.simulation-regression\n3/8 Test #23: stacking-core.simulation-regression .........   Passed    0.00 sec\n    Start 24: stacking-core.simulation\n4/8 Test #24: stacking-core.simulation ....................   Passed    0.00 sec\n    Start 25: stacking-core.constraint-solver\n5/8 Test #25: stacking-core.constraint-solver .............   Passed    0.00 sec\n    Start 26: stacking-core.simulation-stability\n6/8 Test #26: stacking-core.simulation-stability ..........   Passed    0.00 sec\n    Start 46: stacking-core.cuda-simulation-constraints\n7/8 Test #46: stacking-core.cuda-simulation-constraints ...   Passed    0.20 sec\n    Start 47: stacking-core.cuda-simulator\n8/8 Test #47: stacking-core.cuda-simulator ................   Passed    0.22 sec\n\n100% tests passed, 0 tests failed out of 8\n\nTotal Test time (real) =   0.81 sec\n",
+    "memcheck": "========= COMPUTE-SANITIZER\nCUDA scene simulation checks passed\n========= ERROR SUMMARY: 0 errors\n",
+    "racecheck": "========= COMPUTE-SANITIZER\nCUDA scene simulation checks passed\n========= RACECHECK SUMMARY: 0 hazards displayed (0 errors, 0 warnings)\n",
+    "initcheck": "========= COMPUTE-SANITIZER\nCUDA scene simulation checks passed\n========= ERROR SUMMARY: 0 errors\n",
+    "synccheck": "========= COMPUTE-SANITIZER\nCUDA scene simulation checks passed\n========= ERROR SUMMARY: 0 errors\n"
+  },
+  "broad_phase_fix": {
+    "cause": "Geometry-local bounding volumes omitted body_from_geometry when transformed to the scene frame.",
+    "first_step_cpu_contacts": 82,
+    "before_gpu_contacts": 79,
+    "after_gpu_contacts": 82,
+    "first_step_contact_identities_match_after_fix": true,
+    "pre_fix_100_step_results": [
+      {
+        "dimension": 3,
+        "batch": 1,
+        "gpu_seconds": 0.5030093810055405,
+        "cpu_12_seconds": 0.6691449549980462,
+        "gpu_samples": [
+          0.5030093810055405
+        ],
+        "cpu_samples": [
+          0.6691449549980462
+        ],
+        "statuses": {
+          "CudaSimulationStatus.complete": 1
+        },
+        "gpu_step_counts": {
+          "100": 1
+        },
+        "gpu_unconverged_steps": 1,
+        "cpu_final_converged": 1,
+        "gpu_final_contacts": {
+          "66": 1
+        },
+        "cpu_final_contacts": {
+          "75": 1
+        },
+        "gpu_final_iters": {
+          "190": 1
+        },
+        "cpu_final_iters": {
+          "90": 1
+        },
+        "state_errors": {
+          "position_m": {
+            "max": 0.6239553395482886,
+            "median": 0.03423259718499141
+          },
+          "orientation_rad": {
+            "max": 1.1877736956425669,
+            "median": 0.14845994637928683
+          },
+          "linear_m_s": {
+            "max": 0.9960863694064315,
+            "median": 0.08419309449584791
+          },
+          "angular_rad_s": {
+            "max": 3.588795038868782,
+            "median": 0.39152426869655876
+          }
+        },
+        "compared_scenes": 1,
+        "gpu_max_energy": 3.3240203857421875,
+        "gpu_max_motion_integral": 1.0435065031051636,
+        "cpu_12_over_gpu": 1.3302832516968024
+      },
+      {
+        "dimension": 4,
+        "batch": 1,
+        "gpu_seconds": 1.0620857829926535,
+        "cpu_12_seconds": 0.832630280056037,
+        "gpu_samples": [
+          1.0620857829926535
+        ],
+        "cpu_samples": [
+          0.832630280056037
+        ],
+        "statuses": {
+          "CudaSimulationStatus.complete": 1
+        },
+        "gpu_step_counts": {
+          "100": 1
+        },
+        "gpu_unconverged_steps": 1,
+        "cpu_final_converged": 1,
+        "gpu_final_contacts": {
+          "62": 1
+        },
+        "cpu_final_contacts": {
+          "74": 1
+        },
+        "gpu_final_iters": {
+          "322": 1
+        },
+        "cpu_final_iters": {
+          "212": 1
+        },
+        "state_errors": {
+          "position_m": {
+            "max": 0.6607300286853875,
+            "median": 0.03901683884614685
+          },
+          "orientation_rad": {
+            "max": 1.2555440010582555,
+            "median": 0.14394386459514585
+          },
+          "linear_m_s": {
+            "max": 1.4830421231042208,
+            "median": 0.11365851336929494
+          },
+          "angular_rad_s": {
+            "max": 3.1497298761203196,
+            "median": 0.30258921484231094
+          }
+        },
+        "compared_scenes": 1,
+        "gpu_max_energy": 2.8370256423950195,
+        "gpu_max_motion_integral": 1.0378888845443726,
+        "cpu_12_over_gpu": 0.7839576551998685
+      }
+    ]
+  },
+  "long_horizon_check": {
+    "requested_steps": 400,
+    "monolithic_results": [
+      {
+        "dimension": 3,
+        "batch": 1,
+        "gpu_seconds": 0.8897813649382442,
+        "cpu_12_seconds": 1.8760318089043722,
+        "gpu_samples": [
+          0.8897813649382442
+        ],
+        "cpu_samples": [
+          1.8760318089043722
+        ],
+        "statuses": {
+          "CudaSimulationStatus.geometry_failure": 1
+        },
+        "gpu_step_counts": {
+          "138": 1
+        },
+        "gpu_unconverged_steps": 2,
+        "cpu_final_converged": 1,
+        "gpu_final_contacts": {
+          "0": 1
+        },
+        "cpu_final_contacts": {
+          "63": 1
+        },
+        "gpu_final_iters": {
+          "0": 1
+        },
+        "cpu_final_iters": {
+          "99": 1
+        },
+        "state_errors": {},
+        "compared_scenes": 0,
+        "gpu_max_energy": 24.84162139892578,
+        "gpu_max_motion_integral": 1.9891351461410522,
+        "cpu_max_initial_displacement_m": 4.31456547590422,
+        "gpu_max_initial_displacement_m": null
+      },
+      {
+        "dimension": 4,
+        "batch": 1,
+        "gpu_seconds": 2.050945591996424,
+        "cpu_12_seconds": 2.1628939730580896,
+        "gpu_samples": [
+          2.050945591996424
+        ],
+        "cpu_samples": [
+          2.1628939730580896
+        ],
+        "statuses": {
+          "CudaSimulationStatus.geometry_failure": 1
+        },
+        "gpu_step_counts": {
+          "330": 1
+        },
+        "gpu_unconverged_steps": 1,
+        "cpu_final_converged": 1,
+        "gpu_final_contacts": {
+          "0": 1
+        },
+        "cpu_final_contacts": {
+          "49": 1
+        },
+        "gpu_final_iters": {
+          "0": 1
+        },
+        "cpu_final_iters": {
+          "122": 1
+        },
+        "state_errors": {},
+        "compared_scenes": 0,
+        "gpu_max_energy": 4.824357032775879,
+        "gpu_max_motion_integral": 5.522505760192871,
+        "cpu_max_initial_displacement_m": 4.343160607180054,
+        "gpu_max_initial_displacement_m": null
+      }
+    ],
+    "trajectory_report": "cuda-simulation-recorded22-trace.json",
+    "continued_and_monolithic_failure_steps_agree": true
+  },
+  "test_source_sha256": "2438d81377eb4b6fb0da5995a5c532806155bfbcfab15161a5a9f917910e2ad7"
+}
