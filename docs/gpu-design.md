@@ -14,9 +14,10 @@ making data contiguous, preserving numerical behavior, and executing the whole
 evaluation pipeline with bounded storage. Hundreds of jobs are a throughput
 target, not an established speedup or a requirement to wait for a full batch.
 
-The full GPU solvers below remain a design proposal. Step 1 profiling,
-Step 2 CUDA storage/batch preparation, and Step 3 geometry queries are implemented; no GPU posegen or
-simulation solve is available yet. The original design is based on the local
+The implementation now includes experimental batched GPU posegen and the first
+simulation component: frozen 3D SubADMM constraint solves. Complete GPU simulation
+rollouts remain planned. Later sections record implemented stages and measured
+limitations separately from the original proposal. The original design is based on the local
 stacking-core checkout at `65b81bd`, stacking-apps, and
 `~/workspace/learn_cuda/cuDSF_legacy`. Capacity examples and kernel assignments
 below are proposed starting points; performance and production precision still
@@ -565,6 +566,85 @@ those reductions and per-environment active masks into native/device execution;
 return final state, metrics, and requested trajectory samples. Preserve phase
 transitions and explicit velocity resets, and clear warm state between unrelated
 branches. Do not copy every body pose and velocity to Python at every timestep.
+
+## Implemented CUDA simulation constraints (Step 7)
+
+The optional exported target `stacking-core::simulation-cuda` now provides
+[`CudaConstraintSolver`](../include/stacking_core/simulation/cuda_constraint_solver.hpp).
+It solves batches of frozen 3D hard-contact graphs in FP32, independently of
+posegen. It is the constraint-solve foundation for simulation, not a timestep or
+rollout API. CPU simulation remains available with its existing behavior.
+
+Each input supplies effective body dynamics matrices and momenta, contact
+Jacobians, contact errors, friction, solver configuration and dynamics scale.
+Jacobians already include the timestep and map frame-linear/body-angular
+velocities to contact tangents and normal. Static or kinematic velocity terms
+must already be included in the contact error, matching CPU assembly. The
+projector preserves positive normal impulse and clamps the tangent magnitude;
+it does not use posegen's cone projector. Only 3D hard contacts are represented
+by this API; it cannot silently accept 4D or arbitrary soft factors.
+
+One 128-thread block owns an environment throughout its solve. Contacts are
+projected in parallel; four warps process bodies using ordered incidence
+gathers and cached 6×6 Cholesky factors. Triangular scratch is in shared memory.
+Each complete sweep updates auxiliaries, computes unscaled residuals, checks
+convergence/stagnation and adapts beta on-device. The CPU two-sweep guard and
+beta conversion order are preserved. Environments stop independently, with no
+host polling between sweeps. This initial implementation favors correctness;
+body/contact storage and dispatch can be optimized after rollout workloads exist.
+
+Warm multipliers, auxiliaries and beta are explicit input/output state. Callers
+must preserve contact order, dynamic-side order, frames and row scaling when
+reusing them. Reordered batch slots never inherit state from another request.
+The frozen API has no contact-identity matcher yet. Capacity failures reject a
+whole job; numerical failures return no partial state. Convergence, iteration
+limit and stagnation are distinct statuses. Invalid configurations, nonsymmetric
+or non-positive-definite dynamics, and malformed contacts are rejected.
+
+Python exposes `CudaConstraintNode`, `CudaConstraintContact`,
+`CudaConstraintState`, `CudaConstraintProblem`, `CudaConstraintResult`,
+`CudaConstraintStatus`, and `CudaConstraintSolver`. Use
+`cuda_capabilities()['simulation_constraints_3d']` to detect this component.
+`simulation_solve` stays false until a complete GPU simulator is available.
+
+The [initial benchmark](../benchmarks/results/cuda-simulation-constraints.json)
+uses distinct frozen graphs with four, eight or sixteen dynamic bodies, one
+warmup and three timed cold solves per backend. CPU workers are reused; GPU
+time includes host packing, transfers, device solve and result download, but
+neither backend includes collision detection or integration.
+
+| Graphs | GPU (ms) | Serial CPU (ms) | 12 CPU workers (ms) |
+| --- | ---: | ---: | ---: |
+| 32 | 5.47 | 11.18 | 3.20 |
+| 128 | 14.43 | 46.09 | 9.55 |
+| 512 | 46.33 | 188.31 | 36.78 |
+
+All these GPU graphs converge; maximum velocity difference from CPU is
+1.56e-5. The 512-slot workspace uses 62,302,208 bytes. The GPU beats serial CPU
+here but remains slower than twelve workers. These are foundation measurements,
+not an application simulation speedup or a rollout-quality qualification.
+
+CUDA 13 / sm_120 reports 48 registers per thread, 1,784 bytes of shared memory
+per block and zero stack/local allocation. All four Compute Sanitizer modes
+pass. Tests cover analytical separation/sliding/moving pairs, general SPD
+dynamics and angular Jacobians, adaptive and warm beta changes, free bodies,
+stagnation, iteration caps, mixed/reordered batches, capacity isolation and
+numerical failures. Seven selected CUDA-build tests and five CPU-only tests
+pass; an installed CMake consumer links the new target successfully.
+
+An intentionally difficult 137-contact, single-body fixture reaches an FP32
+momentum residual floor near 2e-5 at a requested tolerance of 1e-6, while CPU
+FP64 converges. GPU correctly reports the iteration limit, and the returned
+velocity remains within 3e-5 of CPU. Solver tolerances are not relaxed to hide
+this limitation. Reported residuals are independently checked against the
+returned velocities and physical contact multipliers.
+
+Next, assemble dynamics and 3D contacts from canonical scene snapshots, integrate
+body states, and execute resident multi-step phases with per-environment stopping
+metrics. That requires static/kinematic motion, contact identity matching, and
+supported DSF/plane interactions. Then implement 4D patch/limit-surface contacts
+and qualify the consumer's settling and structural-validation workflows. No
+stacking-apps simulation backend has been switched to CUDA in this stage.
 
 ## Implemented CUDA infrastructure (Step 2)
 

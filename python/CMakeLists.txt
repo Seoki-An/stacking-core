@@ -17,6 +17,7 @@ nanobind_add_module(
   bindings_cuda.cpp
   bindings_cuda_force.cpp
   bindings_cuda_posegen.cpp
+  bindings_cuda_simulation.cpp
   bindings_simulation.cpp
   bindings_scene.cpp
   bindings_kinematics.cpp
@@ -36,7 +37,7 @@ target_link_libraries(
     stacking-core-planner-excavator
 )
 if(STACKING_CORE_ENABLE_CUDA)
-  target_link_libraries(stacking-core-python PRIVATE stacking-core-posegen-cuda)
+  target_link_libraries(stacking-core-python PRIVATE stacking-core-posegen-cuda stacking-core-simulation-cuda)
   target_compile_definitions(stacking-core-python PRIVATE STACKING_CORE_ENABLE_CUDA=1)
 endif()
 set(
@@ -128,4 +129,12 @@ if(BUILD_TESTING AND STACKING_CORE_ENABLE_CUDA)
       "PYTHONPATH=${stacking_core_python_path}"
       "OPENBLAS_NUM_THREADS=1" "OMP_NUM_THREADS=1" "MKL_NUM_THREADS=1"
       "${Python_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/benchmarks/test_cuda_posegen.py")
+endif()
+
+if(BUILD_TESTING AND STACKING_CORE_ENABLE_CUDA)
+  configure_file(test_cuda_simulation.py "${PROJECT_BINARY_DIR}/python/test_cuda_simulation.py" COPYONLY)
+  add_test(NAME stacking-core.cuda-simulation-bindings
+    COMMAND "${CMAKE_COMMAND}" -E env "PYTHONPATH=${stacking_core_python_path}"
+      "${Python_EXECUTABLE}" "${PROJECT_BINARY_DIR}/python/test_cuda_simulation.py")
+  set_tests_properties(stacking-core.cuda-simulation-bindings PROPERTIES SKIP_RETURN_CODE 77)
 endif()

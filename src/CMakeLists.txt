@@ -5,6 +5,7 @@ add_subdirectory(planner)
 if(STACKING_CORE_ENABLE_CUDA)
   add_subdirectory(cuda)
   add_subdirectory(posegen/cuda)
+  add_subdirectory(simulation/cuda)
 endif()
 
 # Convenience target for consumers that want every stacking-core module.

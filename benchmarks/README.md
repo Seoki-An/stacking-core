@@ -666,3 +666,21 @@ pipeline falls from 9.25 to 8.89 seconds. Dense, empty and mixed-frontier GPU
 records match exactly, and all four posegen CUDA sanitizer checks pass. The DSF
 variants were reverted; their register/timing/output evidence is included so
 lower register counts are not mistaken for established acceleration.
+
+## CUDA simulation constraint foundation
+
+Build and run the optional frozen 3D SubADMM benchmark:
+
+```sh
+cmake --build build-cuda --target stacking-core-cuda-simulation-benchmark -j 6
+build-cuda/test/cuda/stacking-core-cuda-simulation-benchmark
+ctest --test-dir build-cuda -R cuda-simulation --output-on-failure
+```
+
+It compares 32/128/512 independent contact graphs on GPU, serial CPU and twelve
+reused CPU workers. One warmup precedes three measured cold solves. GPU times
+include packing and transfers; fixture/workspace construction is excluded.
+Collision, integration, warm contact matching and complete rollouts are outside
+this benchmark. The [initial report](results/cuda-simulation-constraints.json)
+records medians, CPU velocity differences, capacities, resources and validation.
+The GPU is faster than serial CPU here, but slower than twelve workers.

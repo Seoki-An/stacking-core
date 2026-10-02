@@ -22,3 +22,11 @@ add_executable(stacking-core-cuda-posegen-test posegen_test.cpp)
 target_link_libraries(stacking-core-cuda-posegen-test PRIVATE stacking-core-posegen-cuda)
 add_test(NAME stacking-core.cuda-posegen COMMAND stacking-core-cuda-posegen-test)
 set_tests_properties(stacking-core.cuda-posegen PROPERTIES SKIP_RETURN_CODE 77)
+
+add_executable(stacking-core-cuda-simulation-test simulation_test.cpp)
+target_link_libraries(stacking-core-cuda-simulation-test PRIVATE stacking-core-simulation-cuda)
+add_test(NAME stacking-core.cuda-simulation-constraints COMMAND stacking-core-cuda-simulation-test)
+set_tests_properties(stacking-core.cuda-simulation-constraints PROPERTIES SKIP_RETURN_CODE 77)
+
+add_executable(stacking-core-cuda-simulation-benchmark EXCLUDE_FROM_ALL ../../benchmarks/cuda_simulation.cpp)
+target_link_libraries(stacking-core-cuda-simulation-benchmark PRIVATE stacking-core-simulation-cuda Threads::Threads)

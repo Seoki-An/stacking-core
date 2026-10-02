@@ -1,0 +1,78 @@
+{
+  "scope": "cold frozen 3D SubADMM; excludes collision, integration and rollout",
+  "cases": [
+    {
+      "batch": 32,
+      "gpu_seconds": 0.00546772,
+      "cpu_serial_seconds": 0.0111828,
+      "cpu_12_workers_seconds": 0.00319514,
+      "max_velocity_error": 1.60134e-07,
+      "converged": 32,
+      "max_iters": 325,
+      "workspace_bytes": 3893888
+    },
+    {
+      "batch": 128,
+      "gpu_seconds": 0.014428,
+      "cpu_serial_seconds": 0.0460942,
+      "cpu_12_workers_seconds": 0.00954503,
+      "max_velocity_error": 1.88857e-07,
+      "converged": 128,
+      "max_iters": 328,
+      "workspace_bytes": 15575552
+    },
+    {
+      "batch": 512,
+      "gpu_seconds": 0.046334,
+      "cpu_serial_seconds": 0.188308,
+      "cpu_12_workers_seconds": 0.0367763,
+      "max_velocity_error": 1.55069e-05,
+      "converged": 512,
+      "max_iters": 336,
+      "workspace_bytes": 62302208
+    }
+  ],
+  "device": "RTX 5060 Ti 16 GB",
+  "cpu": "AMD Ryzen 9 9900X 12-Core Processor",
+  "toolchain": "CUDA 13, sm_120, Release",
+  "method": "One warmup and three measured cold solves; report median. Persistent twelve-worker CPU threads. GPU includes packing, validation, transfers, kernel and downloads. Construction and explicit CPU warm reset are outside timing. All backends run sequentially.",
+  "implementation": "One 128-thread block per independent graph. Device-resident SubADMM iterations, row scaling, radial Coulomb projections, ordered body gathers, cached Cholesky factors, residual and beta updates. Explicit warm state; no scene assembly or integration.",
+  "resource_usage": "\nFatbin ptx code:\n================\narch = sm_120\ncode version = [9,0]\nhost = linux\ncompile_size = 64bit\ncompressed\nptxasOptions = \n\nFatbin elf code:\n================\narch = sm_120\ncode version = [1,8]\nhost = linux\ncompile_size = 64bit\n\nResource usage:\n Common:\n  GLOBAL:28 CONSTANT[4]:224\n Function _ZN13stacking_core11cuda_detail53_GLOBAL__N__c5686c22_20_constraint_solver_cu_bbcf37355solveENS0_17constraint_view_tE:\n  REG:48 STACK:0 SHARED:1784 LOCAL:0 CONSTANT[0]:960 TEXTURE:0 SURFACE:0 SAMPLER:0\n",
+  "precision_limit": "137 identical contacts on one body at abs/rel tolerance 1e-6 can hit an FP32 momentum residual floor about 2e-5; reports iteration_limit instead of relaxing tolerance. CPU converges; velocity difference bounded by 3e-5 in test.",
+  "source_sha256": {
+    "src/simulation/cuda/constraint_solver.cpp": "5d54a71ccc7fcdcd8cc81a0ab0734e2fa99dc71148fedaa40d225942a163b75a",
+    "src/simulation/cuda/constraint_solver.cu": "4d8fcf58b2063fe662f35180db2dcbb83fd9888f679a38a8b1e64cd400a76d86",
+    "src/simulation/cuda/constraint.cuh": "63fb3c91b022ff66a528b4053f7a07993c248226fdb4f066a2fc28a9542a5972",
+    "src/simulation/validation.hpp": "6d33ad182a151626f5919a7fc69a0f6e1337efa8366e43a7cb9701407790d214",
+    "include/stacking_core/simulation/cuda_constraint_solver.hpp": "d23992aa256e517bf61efe6d1f6278da6249fe1094685ec27cd13e5075bd07ae",
+    "test/cuda/simulation_test.cpp": "6cb63273ecff8b3194206979506bd5509646fbedf9b029725a07ba50ff19d6c4",
+    "benchmarks/cuda_simulation.cpp": "d23aef634c4756829647d8e204dd3c8f2aec6bc1efe98eec88617ee4cb6c8be1",
+    "python/bindings_cuda_simulation.cpp": "4a1bb8b5b8b1edbcfbd13d518995e1bb243a90a86af94b57c84f7054cd294c23",
+    "python/test_cuda_simulation.py": "9f406b8a9a062f0decf624e35b7cbbf470d1641a1b7df6ac48762e1c1a955136"
+  },
+  "base_revision": "ebf0c1d1d44052827d14adeb33636b5fe7e224ac",
+  "benchmark_binary_sha256": "2c1e737040d036cdc9dc6240b15e6f9c70b7cc77a97f8c9b4b5b378e50331899",
+  "validation": {
+    "cuda_tests": "Internal ctest changing into directory: /home/inrol-excavator/workspace/stacking/stacking-core/build-cuda\nTest project /home/inrol-excavator/workspace/stacking/stacking-core/build-cuda\n    Start  2: stacking-core-python-test\n1/7 Test  #2: stacking-core-python-test ...................   Passed    0.18 sec\n    Start  7: stacking-core.cuda-simulation-bindings\n2/7 Test  #7: stacking-core.cuda-simulation-bindings ......   Passed    0.23 sec\n    Start 23: stacking-core.simulation-regression\n3/7 Test #23: stacking-core.simulation-regression .........   Passed    0.00 sec\n    Start 24: stacking-core.simulation\n4/7 Test #24: stacking-core.simulation ....................   Passed    0.00 sec\n    Start 25: stacking-core.constraint-solver\n5/7 Test #25: stacking-core.constraint-solver .............   Passed    0.00 sec\n    Start 26: stacking-core.simulation-stability\n6/7 Test #26: stacking-core.simulation-stability ..........   Passed    0.00 sec\n    Start 46: stacking-core.cuda-simulation-constraints\n7/7 Test #46: stacking-core.cuda-simulation-constraints ...   Passed    0.21 sec\n\n100% tests passed, 0 tests failed out of 7\n\nTotal Test time (real) =   0.63 sec\n",
+    "cpu_only_tests": "Internal ctest changing into directory: /home/inrol-excavator/workspace/stacking/stacking-core/build-python\nTest project /home/inrol-excavator/workspace/stacking/stacking-core/build-python\n    Start  2: stacking-core-python-test\n1/5 Test  #2: stacking-core-python-test .............   Passed    0.16 sec\n    Start 18: stacking-core.simulation-regression\n2/5 Test #18: stacking-core.simulation-regression ...   Passed    0.00 sec\n    Start 19: stacking-core.simulation\n3/5 Test #19: stacking-core.simulation ..............   Passed    0.00 sec\n    Start 20: stacking-core.constraint-solver\n4/5 Test #20: stacking-core.constraint-solver .......   Passed    0.00 sec\n    Start 21: stacking-core.simulation-stability\n5/5 Test #21: stacking-core.simulation-stability ....   Passed    0.00 sec\n\n100% tests passed, 0 tests failed out of 5\n\nTotal Test time (real) =   0.17 sec\n",
+    "installed_consumer": "Configured, built and linked stacking-core::simulation-cuda from a temporary install; ran host-only consumer path.",
+    "sanitizers": {
+      "memcheck": {
+        "sha256": "105881b8ed0c0b2f32ae01c68e272793d449da90fabd0a975768d8ca17f75a5a",
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      "racecheck": {
+        "sha256": "268d3f20c7ea277c8d2f05674de736aa846f32ae28cd29ca12a59a0d4b26acf5",
+        "summary": "========= RACECHECK SUMMARY: 0 hazards displayed (0 errors, 0 warnings)"
+      },
+      "initcheck": {
+        "sha256": "105881b8ed0c0b2f32ae01c68e272793d449da90fabd0a975768d8ca17f75a5a",
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      },
+      "synccheck": {
+        "sha256": "105881b8ed0c0b2f32ae01c68e272793d449da90fabd0a975768d8ca17f75a5a",
+        "summary": "========= ERROR SUMMARY: 0 errors"
+      }
+    }
+  }
+}

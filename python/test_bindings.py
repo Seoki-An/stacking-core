@@ -23,6 +23,7 @@ class SimulationBindingsTest(unittest.TestCase):
         self.assertEqual(info['posegen_solve'], info['compiled'])
         self.assertEqual(info['posegen_experimental'], info['compiled'])
         self.assertFalse(info['simulation_solve'])
+        self.assertEqual(info['simulation_constraints_3d'], info['compiled'])
         self.assertEqual(info['compiled'], hasattr(stacking_core, 'CudaContext'))
         self.assertEqual(info['batch_preparation'], info['compiled'])
         if not info['compiled']:

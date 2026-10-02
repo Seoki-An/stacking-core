@@ -44,6 +44,8 @@ if hasattr(_native, "CudaContext"):
                    "CudaDirectionConfig", "CudaQuery", "CudaQueryResult",
                    "CudaPair", "CudaPairBatch", "CudaBody",
                    "CudaGeometryInstance", "CudaBatchSnapshot",
+                   "CudaConstraintNode", "CudaConstraintContact", "CudaConstraintState",
+                   "CudaConstraintProblem", "CudaConstraintStatus", "CudaConstraintResult", "CudaConstraintSolver",
                    "CudaForceNode", "CudaForceContact", "CudaForceState",
                    "CudaForceProblem", "CudaForceStatus", "CudaForceResult", "CudaForceSolver", "CudaPosegenStatus", "CudaPosegenResult", "CudaPoseGenerator"]
     __all__ += _cuda_names
