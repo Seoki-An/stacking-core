@@ -24,6 +24,7 @@ struct simulation_progress_t {
   // 0 running, 1 completed, 2 quiet, 3 motion limit, 4 capacity,
   // 5 geometry failure, 6 numerical failure, 7 unavailable.
   int status = 0;
+  int failed_pair = -1;
   unsigned steps = 0, elapsed_steps = 0, quiet_steps = 0, unconverged_steps = 0,
            samples = 0;
   float energy = 0, motion_integral = 0;

@@ -400,6 +400,29 @@ CudaSimulator::run(std::span<cuda_simulation_problem_t const> problems) {
                             (j * sample_capacity + sample) * cap.bodies)});
         }
         times[j] += p.steps * phases[j].config.dt;
+        if (p.status == 5 && p.failed_pair >= 0) {
+          auto q = pairs[j][p.failed_pair];
+          auto const &a = problems[j].scene->body(q.first);
+          auto const &b = problems[j].scene->body(q.second);
+          auto const &ga = a.model().geometry(std::size_t(q.geometry_first));
+          auto const &gb = b.model().geometry(std::size_t(q.geometry_second));
+          auto &failure = results[j].geometry_failure.emplace();
+          failure.phase = phase_index;
+          failure.step = p.steps + 1;
+          failure.pair = {{a.id(), ga.id()}, {b.id(), gb.id()}};
+          failure.direction_query = ga.type() == geometry_type_e::dsf_vert &&
+                                    gb.type() == geometry_type_e::dsf_vert;
+          if (failure.direction_query) {
+            check(cudaMemcpyAsync(&failure.query,
+                                  query_results.get() + j * pair_capacity +
+                                      p.failed_pair,
+                                  sizeof(cuda_query_result_t),
+                                  cudaMemcpyDeviceToHost, stream),
+                  "download failed simulation query");
+            check(cudaStreamSynchronize(stream),
+                  "wait for failed simulation query");
+          }
+        }
       }
     }
     final_bodies.resize(checked_product(batch, cap.bodies));
@@ -416,6 +439,25 @@ CudaSimulator::run(std::span<cuda_simulation_problem_t const> problems) {
     auto &out = results[j];
     out.job = packed[j];
     out.status = status(progress[j].status);
+    if (out.geometry_failure) {
+      auto &failure = *out.geometry_failure;
+      auto q = pairs[j][progress[j].failed_pair];
+      std::copy_n(final_bodies[j * cap.bodies + q.first].frame_from_body.value,
+                  7, failure.pose_first.begin());
+      std::copy_n(final_bodies[j * cap.bodies + q.second].frame_from_body.value,
+                  7, failure.pose_second.begin());
+      failure.snapshot =
+          snapshot(*problems[j].scene, final_bodies.data() + j * cap.bodies);
+      if (!failure.direction_query) {
+        auto const &f =
+            final_features[j * pair_capacity + progress[j].failed_pair];
+        failure.query.status = cuda_query_status_e::nonfinite;
+        failure.query.gap = f.gap;
+        std::copy_n(f.first, 3, failure.query.point_first);
+        std::copy_n(f.second, 3, failure.query.point_second);
+        std::copy_n(f.normal, 3, failure.query.normal);
+      }
+    }
     if (progress[j].status >= 4)
       continue;
     out.snapshot =

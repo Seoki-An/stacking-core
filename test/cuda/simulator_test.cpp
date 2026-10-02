@@ -1,3 +1,4 @@
+#include <fstream>
 #include <iostream>
 #include <source_location>
 #include <stacking_core/simulation/cuda_simulator.hpp>
@@ -97,8 +98,75 @@ void parity(CudaSimulator &gpu, cuda_simulation_problem_t p,
     require(std::abs(result.contacts[i].feature.gap -
                      expected.contacts[i].feature.gap) < tol);
 }
+void separated_pair_and_failure_diagnostic() {
+  std::ifstream input(SIMULATION_FAILED_PAIR);
+  std::vector<BodyInstance> bodies;
+  for (unsigned i = 0; i < 2; ++i) {
+    int count, sharpness;
+    double epsilon, pose[7];
+    input >> count >> sharpness >> epsilon;
+    for (auto &x : pose)
+      input >> x;
+    Matrix3X nodes(3, count);
+    for (int n = 0; n < count; ++n)
+      for (int r = 0; r < 3; ++r)
+        input >> nodes(r, n);
+    require(bool(input));
+    auto model = std::make_shared<BodyModel>(
+        body_model_config_t{.id = BodyModelId{i + 1},
+                            .inertial = inertial_t{},
+                            .geometries = {dsf_vert_geometry_config_t{
+                                .properties = {.id = GeometryId{1}},
+                                .nodes = nodes,
+                                .sharpness = sharpness,
+                                .epsilon = epsilon}}});
+    bodies.emplace_back(body_instance_config_t{
+        .id = EntityId{i + 1},
+        .model = model,
+        .frame_from_body = {Vector3(pose[0], pose[1], pose[2]),
+                            Quaternion(pose[6], pose[3], pose[4], pose[5])}});
+  }
+  cuda_simulation_problem_t p;
+  p.scene = std::make_shared<SceneSnapshot>(
+      scene_snapshot_config_t{FrameId{1}, std::move(bodies)});
+  p.phases = {{.steps = 1}, {.steps = 1}};
+  p.config.contact.detection_margin = .01;
+  CudaSimulator gpu(cuda_capacity_t::small(2));
+  auto neighbor = p;
+  neighbor.request_id = 1;
+  neighbor.scene = scene(1, 10, false, false);
+  auto out = gpu.run(std::vector{p, neighbor});
+  // The recorded unconverged query is safely separated from the margin.
+  require(out[0].status == cuda_simulation_status_e::complete &&
+          out[0].snapshot && !out[0].geometry_failure &&
+          out[0].contacts.empty());
+  Simulator cpu(p.config);
+  auto reference = cpu.step_n(*p.scene, .01, 2);
+  close(*out[0].snapshot, *reference.snapshot, 1e-6);
+  // Enlarging the contact margin includes this same pair. Direction
+  // convergence must still be required, and the failure remains diagnosable.
+  p.config.contact.detection_margin = .3;
+  out = gpu.run(std::vector{p, neighbor});
+  require(out[0].status == cuda_simulation_status_e::geometry_failure);
+  require(!out[0].snapshot && out[0].geometry_failure.has_value());
+  auto const &f = *out[0].geometry_failure;
+  require(f.phase == 0 && f.step == 1 && f.direction_query);
+  require(f.pair.first.entity == EntityId{1} &&
+          f.pair.second.entity == EntityId{2});
+  require(f.query.status == cuda_query_status_e::success &&
+          f.query.termination == cuda_termination_e::iteration_limit);
+  require(f.query.iters == 50 && f.query.residual > 1e-6 && f.query.gap > .2);
+  close(*f.snapshot, *p.scene, 1e-6);
+  require(f.pose_first[0] ==
+          float(p.scene->body(0).frameFromBody().position.x()));
+  require(out[1].status == cuda_simulation_status_e::complete &&
+          !out[1].geometry_failure);
+  auto valid = gpu.run(std::span(&neighbor, 1));
+  require(valid[0].snapshot && !valid[0].geometry_failure);
+}
 void run() {
   check_simulation_math();
+  separated_pair_and_failure_diagnostic();
   auto cap = cuda_capacity_t::small(4);
   cap.pairs = 64;
   CudaSimulator gpu(cap);

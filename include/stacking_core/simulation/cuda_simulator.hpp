@@ -1,4 +1,6 @@
 #pragma once
+#include <array>
+#include <optional>
 #include <span>
 #include <stacking_core/cuda/context.hpp>
 #include <stacking_core/simulation/types.hpp>
@@ -55,6 +57,18 @@ struct cuda_simulation_phase_result_t {
   std::size_t unconverged_steps = 0;
   std::map<EntityId, Scalar> motion_integrals;
 };
+struct cuda_simulation_geometry_failure_t {
+  std::size_t phase = 0,
+              step = 0; // Zero-based phase, one-based attempted step.
+  collision_pair_t pair;
+  bool direction_query = false; // False for analytical plane contacts.
+  cuda_query_result_t query;
+  // Exact device poses for bit-preserving replay. Snapshot construction
+  // normalizes quaternions in FP64 and may change the subsequent FP32 rounding.
+  std::array<float, 7> pose_first{}, pose_second{};
+  // State entering the failed timestep, for diagnosis; not a completed result.
+  std::shared_ptr<SceneSnapshot const> snapshot;
+};
 struct cuda_simulation_result_t {
   cuda_job_t job;
   cuda_simulation_status_e status = cuda_simulation_status_e::invalid_job;
@@ -63,6 +77,7 @@ struct cuda_simulation_result_t {
       contacts; // Features immediately before the final integration.
   std::vector<cuda_simulation_phase_result_t> phases;
   std::vector<cuda_simulation_sample_t> samples;
+  std::optional<cuda_simulation_geometry_failure_t> geometry_failure;
 };
 class CudaSimulator {
 public:

@@ -844,10 +844,37 @@ For 512 scenes × 100 steps, measured GPU/12-worker CPU medians are 6.364/33.287
 for 3D (5.23×) and 6.915/39.774 s for 4D (5.75×). These apply only to completed
 one-second rollouts. The longer
 [trajectory diagnostic](../benchmarks/results/cuda-simulation-recorded22-trace.json)
-hits `geometry_failure` at step 139 for 3D and step 331 for 4D; CPU completes
-400 steps. No four-second GPU speedup or completion claim follows from the
-100-step benchmark. Investigating these geometry failures is the next
-correctness task before consumer rollout qualification.
+originally hit `geometry_failure` at step 139 for 3D and step 331 for 4D; CPU
+completed 400 steps. No four-second GPU speedup claim follows from the
+100-step benchmark.
+
+The [isolated-query diagnosis](../benchmarks/results/cuda-simulation-geometry-diagnosis.json)
+identifies both failures as finite DSF queries for separated components of
+stones 40 and 47. Direction residuals plateau at 1.092e-6 and 1.115e-6 against
+a 1e-6 tolerance, even with 1,000 diagnostic iterations. CPU confirms gaps of
+0.277 m and 0.793 m, far beyond the 0.01 m contact margin. CPU/GPU gap errors
+are below 7e-8 m. The simulator now filters finite nonconverged queries whose
+projected support separation exceeds the contact margin plus an FP32 rounding
+allowance. The allowance accounts for witness coordinates, body/local
+translations and geometry bounds. Possible contacts retain strict convergence
+checks; query tolerance, precision and iteration limits are unchanged.
+
+The [post-fix validation](../benchmarks/results/cuda-simulation-separation.json)
+completes both 400-step rollouts. All step-100 error metrics remain identical,
+and GPU poses exactly match the pre-fix trajectory through its last successful
+steps (138 / 330). Long-horizon agreement remains unqualified: maximum position
+errors at step 400 are 0.318 m (3D) and 1.457 m (4D). The 4D error is already
+0.567 m at step 330, before the first separation bypass. This fixes false
+geometry failures without resolving the existing trajectory divergence.
+
+Failed rollouts now optionally return `geometry_failure` diagnostics: the pair,
+zero-based phase, one-based attempted step within the phase, query status,
+termination, iterations, residuals, and a snapshot entering the failed step.
+The normal successful-result snapshot remains absent on failure. Exact FP32
+poses for the pair are also retained because canonical snapshot normalization
+can alter low bits and change query termination. The isolated query fixtures
+retain reproducibility of the original search plateaus after the simulator's
+separation check is applied.
 
 ## Implemented CUDA infrastructure (Step 2)
 

@@ -2,6 +2,7 @@
 #ifdef STACKING_CORE_ENABLE_CUDA
 #include <nanobind/stl/array.h>
 #include <nanobind/stl/map.h>
+#include <nanobind/stl/optional.h>
 #include <nanobind/stl/vector.h>
 #include <stacking_core/simulation/cuda_constraint_solver.hpp>
 #include <stacking_core/simulation/cuda_simulator.hpp>
@@ -88,11 +89,31 @@ void bind_cuda_simulation(nb::module_ &module) {
       .def_prop_ro("snapshot", [](cuda_simulation_sample_t const &s) {
         return python_scene_snapshot_t{s.snapshot};
       });
+  nb::class_<cuda_simulation_geometry_failure_t>(
+      module, "CudaSimulationGeometryFailure")
+      .def_ro("phase", &cuda_simulation_geometry_failure_t::phase)
+      .def_ro("step", &cuda_simulation_geometry_failure_t::step)
+      .def_ro("direction_query",
+              &cuda_simulation_geometry_failure_t::direction_query)
+      .def_ro("query", &cuda_simulation_geometry_failure_t::query)
+      .def_ro("pose_first", &cuda_simulation_geometry_failure_t::pose_first)
+      .def_ro("pose_second", &cuda_simulation_geometry_failure_t::pose_second)
+      .def_prop_ro(
+          "pair",
+          [](cuda_simulation_geometry_failure_t const &f) {
+            return std::array<std::uint64_t, 4>{
+                f.pair.first.entity.value(), f.pair.first.geometry.value(),
+                f.pair.second.entity.value(), f.pair.second.geometry.value()};
+          })
+      .def_prop_ro("snapshot", [](cuda_simulation_geometry_failure_t const &f) {
+        return python_scene_snapshot_t{f.snapshot};
+      });
   nb::class_<cuda_simulation_result_t>(module, "CudaSimulationResult")
       .def_ro("job", &cuda_simulation_result_t::job)
       .def_ro("status", &cuda_simulation_result_t::status)
       .def_ro("phases", &cuda_simulation_result_t::phases)
       .def_ro("samples", &cuda_simulation_result_t::samples)
+      .def_ro("geometry_failure", &cuda_simulation_result_t::geometry_failure)
       .def_prop_ro("snapshot",
                    [](cuda_simulation_result_t const &r) -> nb::object {
                      return r.snapshot

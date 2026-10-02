@@ -1,6 +1,7 @@
 #include "../../cuda/bounds.cuh"
 #include "../../cuda/support.cuh"
 #include "contact.cuh"
+#include "separation.cuh"
 #include "simulator.cuh"
 #include <cfloat>
 
@@ -336,11 +337,30 @@ __global__ void assemble(simulation_view_t v) {
     }
     if (v.query_active[index]) {
       auto const &result = v.query_results[index];
+      if (result.termination != cuda_termination_e::converged) {
+        float scale = 0;
+        for (int side = 0; side < 2; ++side) {
+          auto const &body = bodies[side ? q.second : q.first];
+          auto const &g =
+              v.scene.models[body.model]
+                  .geometries[side ? q.geometry_second : q.geometry_first];
+          for (int a = 0; a < 3; ++a)
+            scale += fabsf(body.frame_from_body.value[a]) +
+                     fabsf(g.body_from_geometry.value[a]) +
+                     fabsf(g.bounds.min[a]) + fabsf(g.bounds.max[a]);
+        }
+        if (support_separated(result, cfg.margin, scale)) {
+          warm.valid = 0;
+          f.active = 0;
+          continue;
+        }
+      }
       // Simulation consumes witnesses, not implicit pose derivatives.
       if ((result.status != cuda_query_status_e::success &&
            result.status != cuda_query_status_e::ill_conditioned) ||
           result.termination != cuda_termination_e::converged) {
         v.progress[j].status = 5;
+        v.progress[j].failed_pair = k;
         job.status = 5;
         return;
       }
@@ -352,6 +372,7 @@ __global__ void assemble(simulation_view_t v) {
     if (!isfinite(f.gap) || !finite(load(f.first)) || !finite(load(f.second)) ||
         !finite(load(f.normal))) {
       v.progress[j].status = 5;
+      v.progress[j].failed_pair = k;
       job.status = 5;
       return;
     }

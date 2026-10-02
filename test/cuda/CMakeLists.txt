@@ -33,6 +33,11 @@ target_link_libraries(stacking-core-cuda-simulation-benchmark PRIVATE stacking-c
 
 add_executable(stacking-core-cuda-simulator-test simulator_test.cpp simulation_math_test.cu)
 target_link_libraries(stacking-core-cuda-simulator-test PRIVATE stacking-core-simulation-cuda CUDA::cudart)
+target_compile_definitions(stacking-core-cuda-simulator-test PRIVATE
+  SIMULATION_FAILED_PAIR="${PROJECT_SOURCE_DIR}/benchmarks/data/simulation-failed-pair-3d.txt")
 set_target_properties(stacking-core-cuda-simulator-test PROPERTIES CUDA_STANDARD 20 CUDA_STANDARD_REQUIRED ON)
 add_test(NAME stacking-core.cuda-simulator COMMAND stacking-core-cuda-simulator-test)
 set_tests_properties(stacking-core.cuda-simulator PROPERTIES SKIP_RETURN_CODE 77)
+
+add_executable(stacking-core-cuda-contact-diagnosis EXCLUDE_FROM_ALL ../../benchmarks/cuda_contact_diagnosis.cpp)
+target_link_libraries(stacking-core-cuda-contact-diagnosis PRIVATE stacking-core-cuda CUDA::cudart)

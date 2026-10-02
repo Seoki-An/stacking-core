@@ -15,10 +15,13 @@ from cuda_simulation_apps import ROOT, compare, load_scene, sha256
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--checkpoints", type=int, nargs="+", default=[1, 10, 100, 400])
     args = parser.parse_args()
+    if args.checkpoints != sorted(set(args.checkpoints)) or args.checkpoints[0] < 1:
+        parser.error("checkpoints must be strictly increasing positive steps")
     scene, entities, config, dt, metadata = load_scene(
         ROOT.parent / "stacking-apps", ROOT / "benchmarks/scenes/excavator-recorded22.json")
-    checkpoints = [1, 10, 100, 400]
+    checkpoints = args.checkpoints
     report = dict(checkpoints=checkpoints, dt=dt, scene=metadata,
                   script_sha256=sha256(Path(__file__)),
                   scope="Untimed single-scene diagnostic; CPU all-step convergence counted. "
@@ -67,12 +70,13 @@ def main():
                        gpu_unconverged_steps=sum(p.unconverged_steps for p in result.phases[:index+1]),
                        cpu_displacement=max(float(np.linalg.norm(state.body_pose(e)[:3] - scene.body_pose(e)[:3])) for e in entities))
             if sample:
+                row["gpu_poses"] = {str(e): sample.snapshot.body_pose(e).tolist() for e in entities}
                 row["errors"] = {k: dict(max=max(v), median=statistics.median(v))
                                  for k, v in compare(sample.snapshot, state, entities).items()}
                 row["gpu_displacement"] = max(float(np.linalg.norm(sample.snapshot.body_pose(e)[:3] - scene.body_pose(e)[:3])) for e in entities)
                 row["gpu_motion_integral"] = result.phases[index].max_motion_integral
             report["results"].append(row)
-            print(json.dumps(row), flush=True)
+            print(json.dumps({k: v for k, v in row.items() if k != "gpu_poses"}), flush=True)
     args.output.write_text(json.dumps(report, indent=2) + "\n")
 
 

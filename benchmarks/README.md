@@ -756,15 +756,92 @@ PYTHONPATH=build-cuda/python OPENBLAS_NUM_THREADS=1 python benchmarks/cuda_simul
 
 At 100 steps, CPU and GPU each have two unconverged steps for 3D and one for 4D.
 Maximum position differences are 0.293 mm (3D) and 0.223 mm (4D), unchanged
-across measured batch sizes. However, the attempted 400-step GPU rollout fails
+across measured batch sizes. Before the separation fix, the attempted 400-step GPU rollout failed
 with `geometry_failure` at step 139 (3D) and step 331 (4D). Last successful
 poses and phase progress are preserved in the diagnostic report. CPU reaches
 400 steps, with maximum displacement over 4 m in both models. These results
-qualify neither a stable stack nor reliable four-second GPU rollout completion.
-The failure must be investigated without treating missing geometry as a valid
-contact-free step or silently retrying on CPU.
+did not qualify a stable stack or reliable four-second GPU rollout completion.
+The original report is retained as a baseline for the diagnosis and fix below.
 
-Measured medians for 100 steps per scene on the RTX 5060 Ti and Ryzen 9 9900X:
+The [query diagnosis](results/cuda-simulation-geometry-diagnosis.json) now isolates
+both failures. These are finite, far-separated DSF pairs involving stones 40
+and 47, rejected because direction convergence is checked before separation:
+
+| Model / failed step | DSF components (stone:component) | GPU residual | CPU gap (m) |
+| --- | --- | ---: | ---: |
+| 3D / 139 | 40:1 – 47:2 | 1.09205e-6 | 0.277127839 |
+| 4D / 331 | 40:2 – 47:2 | 1.11471e-6 | 0.792687762 |
+
+Both queries report `success` for finite evaluation and `iteration_limit` for
+direction termination. The required residual is 1e-6; increasing the diagnostic
+iteration cap from 50 to 200 or 1,000 leaves the exact-device-pose result
+unchanged. CPU default direction searches reach residuals below 6e-10, and
+CPU/GPU gaps differ by less than 7e-8 m. CPU support evaluations at the GPU
+normals confirm projected separation far above the 0.01 m contact margin.
+These are FP32-sensitive search plateaus on pairs that need no contact factor,
+not SubADMM failures or evidence of missing physical contact.
+
+```sh
+cmake --build build-cuda --target stacking-core-python stacking-core-cuda-contact-diagnosis -j 6
+PYTHONPATH=build-cuda/python OPENBLAS_NUM_THREADS=1 python benchmarks/cuda_simulation_diagnose.py \
+  --output /tmp/cuda-simulation-geometry-diagnosis.json
+# Isolated replay needs no stacking-apps checkout:
+build-cuda/test/cuda/stacking-core-cuda-contact-diagnosis benchmarks/data/simulation-failed-pair-3d.txt
+build-cuda/test/cuda/stacking-core-cuda-contact-diagnosis benchmarks/data/simulation-failed-pair-4d.txt
+```
+
+The pair fixtures contain original DSF nodes, sharpness and epsilon, canonical
+body poses, then the two exact FP32 device poses. The native diagnostic bypasses
+host pose normalization only when that trailing pose record is present. This
+matters: replaying the 4D case after a normalized snapshot round trip converges
+in 15 iterations, whereas exact device replay reproduces its 50-iteration
+failure. The report includes both replays and hashes; no production tolerance
+or collision-acceptance rule was changed during diagnosis.
+
+The simulator now checks nonconverged queries for projected support separation
+`dot(point_second - point_first, normal) / norm(normal)` before rejecting them.
+The FP32 allowance is `64 * FLT_EPSILON` times the sum of the margin magnitude,
+world witness magnitudes, body/local translations and local geometry bounds.
+This includes input scales that could be hidden by cancellation in world
+coordinates. Finite, safely separated pairs clear their warm contact state;
+possible contacts still require the original direction convergence. Invalid
+queries still fail. Converged queries use the existing path. No tolerances,
+iteration caps, precision settings or CPU fallback policies changed.
+
+The [post-fix trajectory report](results/cuda-simulation-separation.json) records
+both 400-step rollouts completing. Maximum CPU/GPU position differences are:
+
+| Step | 3D | 4D |
+| --- | ---: | ---: |
+| 100 | 0.293 mm | 0.223 mm |
+| 400 | 0.318 m | 1.457 m |
+
+All reported error metrics at step 100 are identical to the baseline. GPU poses
+are also exactly equal to the saved pre-fix last successful poses at steps 138
+(3D) and 330 (4D). At step 330 the 4D maximum position difference is already
+0.567 m, so the long-horizon disagreement predates this correction. Both CPU
+and GPU move stones more than 4 m during this collapsing trajectory. Completion
+does not establish long-horizon accuracy or application acceptance parity.
+
+```sh
+PYTHONPATH=build-cuda/python OPENBLAS_NUM_THREADS=1 python benchmarks/cuda_simulation_trace.py \
+  --checkpoints 1 10 100 138 139 200 300 330 331 400 \
+  --output /tmp/cuda-simulation-separation-trace.json
+```
+
+Regression coverage includes the recorded separated pair, the same pair with
+an enlarged margin that must still fail convergence, tangential witness error,
+near-margin rounding, large input scales, invalid results, and mixed-batch
+failure isolation. Eight selected CUDA-build tests and five CPU-build tests
+pass; memcheck, racecheck, initcheck and synccheck report no errors. Monolithic
+400-step runs also complete for all slots at batch sizes 1 and 32 in both
+models, with the same final error metrics as the continued-phase trace. These
+single cold runs validate completion; they are not a new throughput benchmark.
+The query diagnostic script now records successful rollout
+completion as well as any remaining failures; isolated fixtures still reproduce
+the original query plateaus independently of simulation filtering.
+
+Pre-fix measured medians for 100 steps per scene on the RTX 5060 Ti and Ryzen 9 9900X:
 
 | Contacts | Scenes | GPU (s) | CPU, 12 workers (s) | Speedup |
 | --- | ---: | ---: | ---: | ---: |

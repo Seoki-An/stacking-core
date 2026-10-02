@@ -1,10 +1,45 @@
 #include "../../src/simulation/cuda/contact.cuh"
+#include "../../src/simulation/cuda/separation.cuh"
 #include <cmath>
 #include <stacking_core/contact/limit_surface_4d.hpp>
 #include <stdexcept>
 #include <string>
 #include <vector>
 namespace {
+__global__ void separation_checks(int *passed) {
+  using namespace stacking_core;
+  using cuda_detail::support_separated;
+  cuda_query_result_t q;
+  q.termination = cuda_termination_e::iteration_limit;
+  q.normal[0] = 1;
+  q.point_second[0] = .25f;
+  q.gap = .25f;
+  bool ok = support_separated(q, .01f, 1.f);
+  q.normal[0] = 2; // Normalization must not inflate the projection.
+  ok = ok && !support_separated(q, .3f, 1.f);
+  q.normal[0] = 1;
+  q.point_second[0] = .0100001f; // Within rounding allowance of the margin.
+  ok = ok && !support_separated(q, .01f, 1.f);
+  q.point_second[0] = 0;
+  q.point_second[1] = 10;
+  q.gap = 10; // Euclidean witness distance cannot prove separation.
+  ok = ok && !support_separated(q, .01f, 1.f);
+  q.point_second[0] = -.2f;
+  ok = ok && !support_separated(q, .01f, 1.f);
+  q.point_second[0] = .25f;
+  q.point_second[1] = 0;
+  ok = ok && !support_separated(q, .01f, 1e6f);
+  q.status = cuda_query_status_e::nonfinite;
+  ok = ok && !support_separated(q, .01f, 1.f);
+  q.status = cuda_query_status_e::ill_conditioned;
+  ok = ok && support_separated(q, .01f, 1.f);
+  q.normal[0] = 0;
+  ok = ok && !support_separated(q, .01f, 1.f);
+  q.normal[0] = 1;
+  q.point_second[0] = nanf("");
+  ok = ok && !support_separated(q, .01f, 1.f);
+  *passed = ok;
+}
 struct case_t {
   float impulse[4], mu, torsion, ratio, result[4], coefficient;
 };
@@ -26,6 +61,14 @@ void check(cudaError_t error) {
 }
 } // namespace
 void check_simulation_math() {
+  int *passed = nullptr, host_passed = 0;
+  check(cudaMalloc(&passed, sizeof(int)));
+  separation_checks<<<1, 1>>>(passed);
+  check(cudaGetLastError());
+  check(cudaMemcpy(&host_passed, passed, sizeof(int), cudaMemcpyDeviceToHost));
+  check(cudaFree(passed));
+  if (!host_passed)
+    throw std::runtime_error("support separation guard mismatch");
   std::vector<case_t> data;
   for (float mu : {0.f, .1f, .6f, 2.f})
     for (float torsion : {0.f, 1e-16f, .001f, .1f, 1.f})

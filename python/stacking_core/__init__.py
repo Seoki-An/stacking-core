@@ -46,6 +46,7 @@ if hasattr(_native, "CudaContext"):
                    "CudaGeometryInstance", "CudaBatchSnapshot",
                    "CudaSimulator", "CudaSimulationProblem", "CudaSimulationPhase",
                    "CudaSimulationStatus", "CudaSimulationResult", "CudaSimulationPhaseResult", "CudaSimulationSample",
+                   "CudaSimulationGeometryFailure",
                    "CudaConstraintNode", "CudaConstraintContact", "CudaConstraintState",
                    "CudaConstraintProblem", "CudaConstraintStatus", "CudaConstraintResult", "CudaConstraintSolver",
                    "CudaForceNode", "CudaForceContact", "CudaForceState",
