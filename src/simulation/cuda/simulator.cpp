@@ -241,8 +241,9 @@ CudaSimulator::run(std::span<cuda_simulation_problem_t const> problems) {
   Buffer<simulation_progress_t> progress_buffer(batch);
   Buffer<float> motion_integrals(checked_product(batch, cap.bodies));
   Buffer<cuda_query_t> query_buffer(queries.size());
-  Buffer<cuda_query_result_t> query_results(queries.size());
+  Buffer<contact_query_result_t> query_results(queries.size());
   Buffer<unsigned> query_active(queries.size()), count_buffer(batch);
+  Buffer<unsigned> query_indices(queries.size()), query_counts(3 * batch);
   Buffer<simulation_feature_t> features(queries.size());
   Buffer<simulation_warm_t> warm(queries.size());
   std::vector<cuda_body_t> final_bodies;
@@ -264,26 +265,27 @@ CudaSimulator::run(std::span<cuda_simulation_problem_t const> problems) {
           "clear simulation metrics");
     check(cudaMemsetAsync(features.get(), 0, features.bytes(), stream),
           "clear simulation features");
-    simulation_view_t view{scene,
-                           bodies,
-                           {jobs.get(), nodes.get(), contacts.get(),
-                            adjacency.get(), batch, cap.bodies, tiles,
-                            cap.incidences},
-                           phase_buffer.get(),
-                           body_state.get(),
-                           progress_buffer.get(),
-                           motion_integrals.get(),
-                           query_buffer.get(),
-                           query_results.get(),
-                           query_active.get(),
-                           features.get(),
-                           warm.get(),
-                           count_buffer.get(),
-                           nullptr,
-                           nullptr,
-                           pair_capacity,
-                           0,
-                           cap.contacts};
+    simulation_view_t view{
+        scene,
+        bodies,
+        {jobs.get(), nodes.get(), contacts.get(), adjacency.get(), batch,
+         cap.bodies, tiles, cap.incidences},
+        phase_buffer.get(),
+        body_state.get(),
+        progress_buffer.get(),
+        motion_integrals.get(),
+        query_buffer.get(),
+        query_results.get(),
+        query_active.get(),
+        {query_indices.get(), query_counts.get(), pair_capacity, 0, 0},
+        features.get(),
+        warm.get(),
+        count_buffer.get(),
+        nullptr,
+        nullptr,
+        pair_capacity,
+        0,
+        cap.contacts};
     std::vector<int> current_mobility(checked_product(batch, cap.bodies));
     for (std::size_t j = 0; j < batch; ++j)
       for (std::size_t n = 0;
@@ -354,8 +356,8 @@ CudaSimulator::run(std::span<cuda_simulation_problem_t const> problems) {
       simulation_begin(view, stream);
       for (unsigned step = 0; step < steps; ++step) {
         simulation_prepare(view, stream);
-        launch_queries(scene, query_buffer.get(), query_results.get(),
-                       queries.size(), {}, 2, stream, query_active.get());
+        launch_contact_queries(scene, query_buffer.get(), query_results.get(),
+                               view.query_queue, stream);
         simulation_assemble(view, stream);
         solve_constraints(view.constraints, stream, 0);
         simulation_integrate(view, stream);
@@ -413,14 +415,24 @@ CudaSimulator::run(std::span<cuda_simulation_problem_t const> problems) {
           failure.direction_query = ga.type() == geometry_type_e::dsf_vert &&
                                     gb.type() == geometry_type_e::dsf_vert;
           if (failure.direction_query) {
-            check(cudaMemcpyAsync(&failure.query,
-                                  query_results.get() + j * pair_capacity +
-                                      p.failed_pair,
-                                  sizeof(cuda_query_result_t),
-                                  cudaMemcpyDeviceToHost, stream),
+            contact_query_result_t query;
+            check(cudaMemcpyAsync(
+                      &query,
+                      query_results.get() + j * pair_capacity + p.failed_pair,
+                      sizeof(query), cudaMemcpyDeviceToHost, stream),
                   "download failed simulation query");
             check(cudaStreamSynchronize(stream),
                   "wait for failed simulation query");
+            failure.query.status = query.status;
+            failure.query.termination = query.termination;
+            failure.query.iters = query.iters;
+            failure.query.residual = query.residual;
+            failure.query.gap = query.gap;
+            failure.query.geometry_first = query.geometry_first;
+            failure.query.geometry_second = query.geometry_second;
+            std::copy_n(query.point_first, 3, failure.query.point_first);
+            std::copy_n(query.point_second, 3, failure.query.point_second);
+            std::copy_n(query.normal, 3, failure.query.normal);
           }
         }
       }

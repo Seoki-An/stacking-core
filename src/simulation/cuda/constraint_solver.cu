@@ -251,19 +251,39 @@ template <int Dim> __global__ void solve(constraint_view_t v) {
     // ordered momentum sum. Auxiliaries above are not read by this phase.
     for (int n = warp; n < job.bodies; n += 4) {
       auto const &b = bodies[n];
-      if (lane < 6 && b.count) {
-        float mv = 0;
+      float mv = 0;
+      if (lane < 6 && b.count)
         for (int a = 0; a < 6; ++a)
           mv += b.mass[6 * lane + a] * b.velocity[a];
-        float residual = mv - b.momentum[lane];
-        for (int i = 0; i < b.count; ++i) {
-          int ref = adjacency[b.offset + i];
-          auto c = contact_at(contacts, ref / 2);
+      float residual = lane < 6 ? mv - b.momentum[lane] : 0;
+      if (b.count <= 4) {
+        if (lane < 6)
+          for (int i = 0; i < b.count; ++i) {
+            int ref = adjacency[b.offset + i];
+            auto c = contact_at(contacts, ref / 2);
+            float jt = 0;
+            for (int r = 0; r < Dim; ++r)
+              jt += c.jac(ref % 2, 6 * r + lane) * c.impulse(r);
+            residual -= jt;
+          }
+      } else {
+        unsigned component = lane % 8, slot = lane / 8;
+        for (int i = 0; i < b.count; i += 4) {
           float jt = 0;
-          for (int r = 0; r < Dim; ++r)
-            jt += c.jac(ref % 2, 6 * r + lane) * c.impulse(r);
-          residual -= jt;
+          if (component < 6 && i + slot < b.count) {
+            int ref = adjacency[b.offset + i + slot];
+            auto c = contact_at(contacts, ref / 2);
+            for (int r = 0; r < Dim; ++r)
+              jt += c.jac(ref % 2, 6 * r + component) * c.impulse(r);
+          }
+          for (int group = 0; group < 4; ++group) {
+            float term = __shfl_sync(0xffffffff, jt, group * 8 + component);
+            if (lane < 6 && i + group < b.count)
+              residual -= term;
+          }
         }
+      }
+      if (lane < 6 && b.count) {
         if (!isfinite(residual))
           atomicExch(&failed, 1);
         metric.dual = fmaxf(metric.dual, fabsf(residual));

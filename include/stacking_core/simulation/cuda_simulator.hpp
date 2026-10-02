@@ -62,6 +62,8 @@ struct cuda_simulation_geometry_failure_t {
               step = 0; // Zero-based phase, one-based attempted step.
   collision_pair_t pair;
   bool direction_query = false; // False for analytical plane contacts.
+  // Geometry fields only; implicit pose derivatives and linear_residual are
+  // not evaluated by simulation and remain zero in this diagnostic record.
   cuda_query_result_t query;
   // Exact device poses for bit-preserving replay. Snapshot construction
   // normalizes quaternions in FP64 and may change the subsequent FP32 rounding.

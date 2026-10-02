@@ -164,9 +164,56 @@ void separated_pair_and_failure_diagnostic() {
   auto valid = gpu.run(std::span(&neighbor, 1));
   require(valid[0].snapshot && !valid[0].geometry_failure);
 }
+void large_mixed_batch() {
+  // More than one assembly tile, with real contacts late in the pair list.
+  // Eleven separated two-stone stacks keep the CPU reference well conditioned.
+  auto input = scene(22);
+  std::vector<BodyInstance> bodies;
+  for (std::size_t i = 1; i < input->bodyCount(); ++i) {
+    auto const &b = input->body(i);
+    auto pose = b.frameFromBody();
+    pose.position = Vector3(2 * ((i - 1) % 11), 0, .49 + .99 * ((i - 1) / 11));
+    bodies.emplace_back(body_instance_config_t{
+        b.id(), b.modelPtr(), pose, b.motion(), b.mobility()});
+  }
+  bodies.push_back(input->body(0)); // Ground after the DSFs exercises reversal.
+  cuda_simulation_problem_t a;
+  a.scene = std::make_shared<SceneSnapshot>(
+      scene_snapshot_config_t{FrameId{1}, std::move(bodies)});
+  a.phases = {{.dt = .002, .steps = 1}};
+  auto b = a;
+  b.request_id = 1;
+  b.config.contact.model = simulation_contact_model_e::limit_surface_4d;
+  b.phases[0].steps = 4;
+  auto empty = a;
+  empty.request_id = 2;
+  empty.scene = scene(1, 10, false, false);
+  empty.phases[0].steps = 2;
+  auto cap = cuda_capacity_t::small(3);
+  CudaSimulator gpu(cap);
+  parity(gpu, a);
+  parity(gpu, b);
+  auto single_a = gpu.run(std::span(&a, 1))[0];
+  auto single_b = gpu.run(std::span(&b, 1))[0];
+  auto mixed = gpu.run(std::vector{b, empty, a});
+  require(mixed[0].snapshot && mixed[1].snapshot && mixed[2].snapshot);
+  close(*mixed[0].snapshot, *single_b.snapshot, 1e-9);
+  close(*mixed[2].snapshot, *single_a.snapshot, 1e-9);
+  require(mixed[0].contacts.size() == single_b.contacts.size() &&
+          mixed[2].contacts.size() == single_a.contacts.size());
+  require(mixed[0].phases[0].steps == 4 && mixed[2].phases[0].steps == 1);
+  cap.incidences = 1;
+  CudaSimulator limited(cap);
+  auto rejected = limited.run(std::vector{a, empty});
+  require(rejected[0].status == cuda_simulation_status_e::capacity_overflow &&
+          rejected[0].job.resource == cuda_resource_e::incidences &&
+          rejected[0].job.required == 2 && !rejected[0].snapshot);
+  require(rejected[1].status == cuda_simulation_status_e::complete);
+}
 void run() {
   check_simulation_math();
   separated_pair_and_failure_diagnostic();
+  large_mixed_batch();
   auto cap = cuda_capacity_t::small(4);
   cap.pairs = 64;
   CudaSimulator gpu(cap);

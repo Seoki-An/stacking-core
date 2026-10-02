@@ -851,3 +851,100 @@ Pre-fix measured medians for 100 steps per scene on the RTX 5060 Ti and Ryzen 9 
 | 4D | 32 | 1.074 | 2.707 | 2.52× |
 | 4D | 128 | 2.244 | 10.111 | 4.51× |
 | 4D | 512 | 6.915 | 39.774 | 5.75× |
+
+The subsequent [simulation profile](results/cuda-simulation-profile.json) checks
+the separation-fixed implementation at 32 and 512 scenes, 100 steps per scene.
+Two consecutive calls reuse each simulator; every scene completes. Nsight
+Systems times for the second call are diagnostic, not a new throughput claim:
+
+| Model / scenes | Wall time | DSF queries | SubADMM | Graph assembly |
+| --- | ---: | ---: | ---: | ---: |
+| 3D / 32 | 0.933 s | 19.5% | 68.4% | 8.8% |
+| 4D / 32 | 1.067 s | 17.1% | 71.7% | 8.1% |
+| 3D / 512 | 6.373 s | 46.5% | 42.5% | 2.7% |
+| 4D / 512 | 6.918 s | 42.2% | 46.9% | 2.6% |
+
+Percentages are of summed kernel time. Kernels account for more than 99% of
+these wall times. The large `cudaMemcpyAsync` API total includes waiting for
+queued computation; actual device copy time is only 17.4 ms across all eight
+calls, so it must not be interpreted as a PCIe bandwidth bottleneck.
+
+The next experiments should target a simulation-only DSF query specialization
+that omits unused final pose derivatives, active-query compaction, SubADMM
+gathers/triangular solves, then cooperative graph assembly. Directional search
+still needs support derivatives; those cannot simply be removed. Assembly
+currently uses one thread per scene, while collision queries launch across all
+1,543 potential pair slots per scene, including inactive slots. Posegen already
+provides queue and ordered assembly patterns to reuse. Keep independent scene
+convergence and stable contact identities during these experiments.
+
+Per-call buffer reuse and CUDA Graphs remain possible, but the measured host
+and launch costs make them lower priorities for this workload. Heterogeneous
+MCTS branches and early-termination stragglers require a separate profile.
+The report retains the profiling script, command, source hashes, API/kernel
+summaries and compiled resource usage. No acceleration changes were made in
+this review.
+
+### CUDA simulation acceleration
+
+The [sequential acceleration report](results/cuda-simulation-acceleration.json)
+records four retained changes following that profile:
+
+1. A geometry-only DSF query specialization keeps the existing support and
+   direction search, omitting the final implicit pose-derivative calculation.
+   Private simulation query results shrink from 588 to 64 bytes. Public query
+   and posegen derivative behavior is preserved; simulation failure diagnostics
+   contain geometry fields, with unevaluated derivative fields left zero.
+2. Broad-phase survivors enter compact per-scene query queues. Queue order may
+   vary, but each result stays in its original pair slot. Stopped scenes reset
+   their queues on every timestep. No host count download is needed.
+3. SubADMM uses four groups of lanes to gather momentum-residual contributions
+   for bodies with more than four incidences. Subtraction remains in the same
+   incidence order. The equations, convergence checks and beta policy are unchanged.
+4. Contact selection and Jacobian assembly use a 128-thread block per scene.
+   Scans preserve pair/contact order and identify the earliest geometry/capacity
+   failure. Integer body counts and ordered incidence gathers preserve subsequent
+   floating-point summation order. No floating-point atomic scatter is introduced.
+
+Recorded22 has 1,543 potential pairs per scene. At batch 512 the compact result
+layout saves about 395 MiB; queue indices consume about 3 MiB of that saving.
+The specialized query kernel uses 113 registers versus 139 for the general
+contact kernel, with zero reported stack/local allocation. This resource count
+alone is not a measurement of occupancy or achieved speedup.
+
+On the RTX 5060 Ti, with 100 steps per scene:
+
+| Model | Scenes | Baseline warm call | Final warm median | Time reduction |
+| --- | ---: | ---: | ---: | ---: |
+| 3D | 32 | 0.931 s | 0.807 s | 13.3% |
+| 4D | 32 | 1.069 s | 0.916 s | 14.3% |
+| 3D | 512 | 6.345 s | 4.784 s | 24.6% |
+| 4D | 512 | 6.879 s | 5.308 s | 22.8% |
+
+The baseline and each incremental experiment have one cold and one warm call;
+the final confirmation has one cold and three warm calls. Raw samples are
+retained. Timings include native packing, allocation, transfers, all timesteps
+and result construction; state fingerprinting occurs afterward. These are
+identical copies of the recorded scene, not heterogeneous MCTS throughput.
+
+All incremental and final fingerprints match the baseline for the captured
+poses, linear/angular velocities, contact counts, rollout status, iteration counts
+and residuals. This demonstrates preservation of those GPU outputs on this
+workload, not CPU/GPU long-horizon agreement. Native regressions additionally
+cover 12/33/64-node specialized queries with sharpness below 25, multi-tile
+22-stone assembly, mixed 3D/4D jobs, reordering, different phase lengths and
+capacity-failure isolation.
+
+All 47 CUDA-build tests and five selected CPU-build tests pass. The simulator
+passes memcheck, racecheck, initcheck and synccheck; the geometry test also
+passes memcheck and synccheck. Both 400-step recorded rollouts complete with
+final GPU poses exactly matching the pre-optimization report. A final Nsight
+trace attributes the batch-512 collision-query reduction to roughly 2.9 s →
+1.5–1.6 s, and graph assembly to roughly 0.17–0.18 s → 0.07–0.08 s. Separate
+profile runs are diagnostic; the unprofiled wall-time samples remain the
+end-to-end comparison.
+
+```sh
+PYTHONPATH=build-cuda/python OPENBLAS_NUM_THREADS=1 python benchmarks/cuda_simulation_acceleration.py \
+  --batches 32 512 --steps 100 --repeats 4 --output /tmp/cuda-simulation-acceleration.json
+```

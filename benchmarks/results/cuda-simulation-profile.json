@@ -1,0 +1,511 @@
+{
+  "scope": "Nsight Systems CUDA trace of recorded 22-stone scene, 100 steps at dt=0.01; 3D and 4D structural-profile contacts; batches 32 and 512. Two consecutive calls per case on a reused simulator, first cold. Batch slots repeat the same scene. Profiled timings are diagnostic, not a new throughput benchmark.",
+  "core_commit": "8cbece498fd3241c5b4eaa6e0cb1444199fce814",
+  "source_sha256": {
+    "src/simulation/cuda/CMakeLists.txt": "e0ba8abf222144b0bf0c1e3bbb3ee729558ff11e8ae7f5002810085bda0e58cc",
+    "src/simulation/cuda/simulator.cuh": "742ba410141c90b4dd8610225469037dc4b80eeecde8c58d583d84d0e06b2458",
+    "src/simulation/cuda/constraint_solver.cpp": "d7f517efbf5622af528333e5230a1262e9b7b8a21361ee4c939f4cca9d90f6c7",
+    "src/simulation/cuda/constraint_solver.cu": "e36d573da3ca76154504efa84900f204566d3c2fd3e93da43f84fc17226b2464",
+    "src/simulation/cuda/separation.cuh": "475c5f73a7d3fc874e4ec5315ec24b35996d7e7982b2f403ea9f28df367dd763",
+    "src/simulation/cuda/constraint.cuh": "645f512ead56ea37dd6219725ebadf87caea477e51ab48b2de29dfe8c621e354",
+    "src/simulation/cuda/config.hpp": "192e5d09ec9070fb64093307ff14f06bef5fea447facb8a46f46dd8048260c87",
+    "src/simulation/cuda/simulator.cu": "c5a6ba928363152800dd5f5059fda3dd00a6b1e17646b46a32042fc55e583faa",
+    "src/simulation/cuda/simulator.cpp": "ff82b1e594c3acdd7407cd0905a4768377ebe73bdfccf3412c793762c5fb1bd3",
+    "src/simulation/cuda/contact.cuh": "8f07ff747bc42e9739eca796ae541d8e5f754b6b7874fbaadca8fb2d47f62fb2",
+    "src/cuda/pairs.cu": "cf076c5b574f9188801ed13759c071b7978f99af4a8ff3ca7c1fa79fd618301b",
+    "src/cuda/CMakeLists.txt": "7935f93eb3ce9f953211f1e3aa99d01b6e13f34f5167f5850289e5bac4284558",
+    "src/cuda/queries.cu": "7b5da8cfb70eb1b81a07aef72d32a7a26bd3696c6879831bd695668155564eaf",
+    "src/cuda/packing.cpp": "9263d026a1c8b530646ef4706d062361c9302f02b393465b30fe4fc5d247a2c6",
+    "src/cuda/packing.hpp": "ca043e39ff7d0d85e5f78b65e28eb70054c05604204e92fef053d93f396bb157",
+    "src/cuda/support.cuh": "b133f71bdc749ed2838879a558596fa615c38aa6d4d81a13d54198761d96e216",
+    "src/cuda/bounds.cuh": "df93edd9483c7d72f630fda001f2dc8253e16adc116dea7a99ca0324cbc8f6a3",
+    "src/cuda/queries.cuh": "d1a053b007d676b45790593c892421ae799526c52c7091f80d0852dd3402d691",
+    "src/cuda/workspace_access.hpp": "82410c2b2dd3ab73c7d8e072c36a5073938af962511edaa7d8750fbe5e75e9b4",
+    "src/cuda/storage.cu": "26d9a01501c3d19f132dbf6aab873f51f53be09e9ec314856f35710d939a40a3",
+    "src/cuda/math.cuh": "2a9719dd71ca00d984a46c32de7544d78ad92f03784e53e68814e584c0e75217",
+    "src/cuda/runtime.hpp": "e58eb238fd360b8e13ad97c4f39027d6e7bee76a948e9bd107984483561ac584",
+    "src/cuda/storage.cuh": "4fa1a9f3a008ddb1aafaa9cc554b65f5f536a1ff504e38f6f16384ffaaaac6dd",
+    "src/cuda/context.cpp": "1733fbdd4d87a0ac4c1a4ce044af28ee2249800c700a5dc87f2afb6eda6c3146"
+  },
+  "script": "import sys,time,json\nfrom pathlib import Path\nsys.path.insert(0,str(Path.cwd()/'benchmarks'))\nfrom cuda_simulation_apps import ROOT,load_scene\nimport stacking_core as core\nscene,entities,config,dt,metadata=load_scene(ROOT.parent/'stacking-apps',ROOT/'benchmarks/scenes/excavator-recorded22.json')\nfor dim in [3,4]:\n c=config.contact\n c.model=core.ContactModel.SINGLE_POINT if dim==3 else core.ContactModel.LIMIT_SURFACE_4D\n config.contact=c\n for batch in [32,512]:\n  p=core.CudaSimulationProblem()\n  p.scene,p.config=scene,config\n  phase=core.CudaSimulationPhase()\n  phase.dt,phase.steps=dt,100\n  p.phases=[phase]\n  problems=[]\n  for i in range(batch):\n   job=core.CudaSimulationProblem()\n   job.request_id,job.scene,job.config,job.phases=i,scene,config,[phase]\n   problems.append(job)\n  sim=core.CudaSimulator(core.CudaCapacity.small(batch))\n  for repeat in range(2):\n   start=time.perf_counter()\n   out=sim.run(problems)\n   print(json.dumps(dict(dim=dim,batch=batch,repeat=repeat,seconds=time.perf_counter()-start,complete=sum(r.status==core.CudaSimulationStatus.complete for r in out))),flush=True)\n",
+  "command": "PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 PYTHONPATH=build-cuda/python nsys profile --trace=cuda --sample=none --cpuctxsw=none --force-overwrite=true -o /tmp/simulation-acceleration-review python /tmp/profile-simulation.py",
+  "results": [
+    {
+      "dim": 3,
+      "batch": 32,
+      "repeat": 0,
+      "seconds": 0.9460377489449456,
+      "complete": 32,
+      "kernel_seconds": 0.940433878,
+      "kernel_span_seconds": 0.94200946,
+      "kernels": {
+        "solve<(int)3>": {
+          "seconds": 0.640003017,
+          "percent": 68.05401548922082,
+          "launches": 100
+        },
+        "contact_kernel<(bool)0>": {
+          "seconds": 0.184484164,
+          "percent": 19.616920265817985,
+          "launches": 100
+        },
+        "assemble": {
+          "seconds": 0.085631882,
+          "percent": 9.105571800764073,
+          "launches": 100
+        },
+        "features": {
+          "seconds": 0.023060234,
+          "percent": 2.4520845685654895,
+          "launches": 100
+        },
+        "patches": {
+          "seconds": 0.00490575,
+          "percent": 0.5216475198057465,
+          "launches": 100
+        },
+        "integrate": {
+          "seconds": 0.001243039,
+          "percent": 0.13217718215804217,
+          "launches": 100
+        },
+        "dynamics": {
+          "seconds": 0.00098752,
+          "percent": 0.1050068508910097,
+          "launches": 100
+        },
+        "solve<(int)4>": {
+          "seconds": 7.9104e-05,
+          "percent": 0.008411436662429552,
+          "launches": 100
+        },
+        "begin": {
+          "seconds": 3.9168e-05,
+          "percent": 0.0041648861144068655,
+          "launches": 1
+        }
+      }
+    },
+    {
+      "dim": 3,
+      "batch": 32,
+      "repeat": 1,
+      "seconds": 0.932869596988894,
+      "complete": 32,
+      "kernel_seconds": 0.928254097,
+      "kernel_span_seconds": 0.929837614,
+      "kernels": {
+        "solve<(int)3>": {
+          "seconds": 0.63496971,
+          "percent": 68.40473013285283,
+          "launches": 100
+        },
+        "contact_kernel<(bool)0>": {
+          "seconds": 0.180877488,
+          "percent": 19.485773193414733,
+          "launches": 100
+        },
+        "assemble": {
+          "seconds": 0.082023921,
+          "percent": 8.836365092822208,
+          "launches": 100
+        },
+        "features": {
+          "seconds": 0.02337972,
+          "percent": 2.5186767368504275,
+          "launches": 100
+        },
+        "patches": {
+          "seconds": 0.004693147,
+          "percent": 0.5055886114769284,
+          "launches": 100
+        },
+        "integrate": {
+          "seconds": 0.001212863,
+          "percent": 0.13066066758227302,
+          "launches": 100
+        },
+        "dynamics": {
+          "seconds": 0.000981472,
+          "percent": 0.10573311803007318,
+          "launches": 100
+        },
+        "solve<(int)4>": {
+          "seconds": 7.6416e-05,
+          "percent": 0.00823222868037608,
+          "launches": 100
+        },
+        "begin": {
+          "seconds": 3.936e-05,
+          "percent": 0.004240218290143458,
+          "launches": 1
+        }
+      }
+    },
+    {
+      "dim": 3,
+      "batch": 512,
+      "repeat": 0,
+      "seconds": 6.358427488012239,
+      "complete": 512,
+      "kernel_seconds": 6.313179409,
+      "kernel_span_seconds": 6.314741713,
+      "kernels": {
+        "contact_kernel<(bool)0>": {
+          "seconds": 2.931838112,
+          "percent": 46.439961896543025,
+          "launches": 100
+        },
+        "solve<(int)3>": {
+          "seconds": 2.686547595,
+          "percent": 42.55458970752656,
+          "launches": 100
+        },
+        "features": {
+          "seconds": 0.368215253,
+          "percent": 5.8324851733989425,
+          "launches": 100
+        },
+        "assemble": {
+          "seconds": 0.171444142,
+          "percent": 2.7156545203767073,
+          "launches": 100
+        },
+        "patches": {
+          "seconds": 0.117596528,
+          "percent": 1.8627148126402944,
+          "launches": 100
+        },
+        "integrate": {
+          "seconds": 0.031294132,
+          "percent": 0.4956952744822589,
+          "launches": 100
+        },
+        "dynamics": {
+          "seconds": 0.005511935,
+          "percent": 0.08730838525105504,
+          "launches": 100
+        },
+        "begin": {
+          "seconds": 0.000596224,
+          "percent": 0.009444116211081053,
+          "launches": 1
+        },
+        "solve<(int)4>": {
+          "seconds": 0.000135488,
+          "percent": 0.002146113570079282,
+          "launches": 100
+        }
+      }
+    },
+    {
+      "dim": 3,
+      "batch": 512,
+      "repeat": 1,
+      "seconds": 6.3732528779655695,
+      "complete": 512,
+      "kernel_seconds": 6.330945036,
+      "kernel_span_seconds": 6.332677324,
+      "kernels": {
+        "contact_kernel<(bool)0>": {
+          "seconds": 2.945331651,
+          "percent": 46.52278031560532,
+          "launches": 100
+        },
+        "solve<(int)3>": {
+          "seconds": 2.687772812,
+          "percent": 42.45452766871881,
+          "launches": 100
+        },
+        "features": {
+          "seconds": 0.370471723,
+          "percent": 5.851760217366701,
+          "launches": 100
+        },
+        "assemble": {
+          "seconds": 0.171879553,
+          "percent": 2.714911470919932,
+          "launches": 100
+        },
+        "patches": {
+          "seconds": 0.118325751,
+          "percent": 1.8690061330047536,
+          "launches": 100
+        },
+        "integrate": {
+          "seconds": 0.030603992,
+          "percent": 0.48340321746555753,
+          "launches": 100
+        },
+        "dynamics": {
+          "seconds": 0.005817954,
+          "percent": 0.09189708593135858,
+          "launches": 100
+        },
+        "begin": {
+          "seconds": 0.00060528,
+          "percent": 0.009560657951666982,
+          "launches": 1
+        },
+        "solve<(int)4>": {
+          "seconds": 0.00013632,
+          "percent": 0.0021532330359027934,
+          "launches": 100
+        }
+      }
+    },
+    {
+      "dim": 4,
+      "batch": 32,
+      "repeat": 0,
+      "seconds": 1.0611232180381194,
+      "complete": 32,
+      "kernel_seconds": 1.056090744,
+      "kernel_span_seconds": 1.057529562,
+      "kernels": {
+        "solve<(int)4>": {
+          "seconds": 0.757370259,
+          "percent": 71.71450590802641,
+          "launches": 100
+        },
+        "contact_kernel<(bool)0>": {
+          "seconds": 0.179785173,
+          "percent": 17.023648206502983,
+          "launches": 100
+        },
+        "assemble": {
+          "seconds": 0.085942702,
+          "percent": 8.137814149803779,
+          "launches": 100
+        },
+        "features": {
+          "seconds": 0.022473754,
+          "percent": 2.1280135374427633,
+          "launches": 100
+        },
+        "patches": {
+          "seconds": 0.008057639,
+          "percent": 0.7629684329474627,
+          "launches": 100
+        },
+        "integrate": {
+          "seconds": 0.001347233,
+          "percent": 0.12756792043241313,
+          "launches": 100
+        },
+        "dynamics": {
+          "seconds": 0.0009824,
+          "percent": 0.09302230945412017,
+          "launches": 100
+        },
+        "solve<(int)3>": {
+          "seconds": 9.2608e-05,
+          "percent": 0.00876894343844377,
+          "launches": 100
+        },
+        "begin": {
+          "seconds": 3.8976e-05,
+          "percent": 0.0036905919516325198,
+          "launches": 1
+        }
+      }
+    },
+    {
+      "dim": 4,
+      "batch": 32,
+      "repeat": 1,
+      "seconds": 1.0670052110217512,
+      "complete": 32,
+      "kernel_seconds": 1.062981324,
+      "kernel_span_seconds": 1.06438219,
+      "kernels": {
+        "solve<(int)4>": {
+          "seconds": 0.762550835,
+          "percent": 71.73699271879211,
+          "launches": 100
+        },
+        "contact_kernel<(bool)0>": {
+          "seconds": 0.181639539,
+          "percent": 17.087745090053907,
+          "launches": 100
+        },
+        "assemble": {
+          "seconds": 0.086378521,
+          "percent": 8.126061958921115,
+          "launches": 100
+        },
+        "features": {
+          "seconds": 0.022534426,
+          "percent": 2.1199268031542573,
+          "launches": 100
+        },
+        "patches": {
+          "seconds": 0.007360846,
+          "percent": 0.6924718086580418,
+          "launches": 100
+        },
+        "integrate": {
+          "seconds": 0.00139661,
+          "percent": 0.13138612772090436,
+          "launches": 100
+        },
+        "dynamics": {
+          "seconds": 0.000985955,
+          "percent": 0.09275374625490598,
+          "launches": 100
+        },
+        "solve<(int)3>": {
+          "seconds": 9.3952e-05,
+          "percent": 0.008838537223444201,
+          "launches": 100
+        },
+        "begin": {
+          "seconds": 4.064e-05,
+          "percent": 0.003823209221312716,
+          "launches": 1
+        }
+      }
+    },
+    {
+      "dim": 4,
+      "batch": 512,
+      "repeat": 0,
+      "seconds": 6.880487516056746,
+      "complete": 512,
+      "kernel_seconds": 6.840692831,
+      "kernel_span_seconds": 6.842843426,
+      "kernels": {
+        "solve<(int)4>": {
+          "seconds": 3.207916489,
+          "percent": 46.894613868096364,
+          "launches": 100
+        },
+        "contact_kernel<(bool)0>": {
+          "seconds": 2.893748186,
+          "percent": 42.3019752164048,
+          "launches": 100
+        },
+        "features": {
+          "seconds": 0.3665701,
+          "percent": 5.35866920290314,
+          "launches": 100
+        },
+        "assemble": {
+          "seconds": 0.17634795,
+          "percent": 2.577925282667907,
+          "launches": 100
+        },
+        "patches": {
+          "seconds": 0.157849806,
+          "percent": 2.3075119713703747,
+          "launches": 100
+        },
+        "integrate": {
+          "seconds": 0.031264447,
+          "percent": 0.45703626478181797,
+          "launches": 100
+        },
+        "dynamics": {
+          "seconds": 0.006210668,
+          "percent": 0.09079004354434812,
+          "launches": 100
+        },
+        "begin": {
+          "seconds": 0.000605281,
+          "percent": 0.008848241178978908,
+          "launches": 1
+        },
+        "solve<(int)3>": {
+          "seconds": 0.000179904,
+          "percent": 0.0026299090522633644,
+          "launches": 100
+        }
+      }
+    },
+    {
+      "dim": 4,
+      "batch": 512,
+      "repeat": 1,
+      "seconds": 6.917710087029263,
+      "complete": 512,
+      "kernel_seconds": 6.879262958,
+      "kernel_span_seconds": 6.880934449,
+      "kernels": {
+        "solve<(int)4>": {
+          "seconds": 3.228388353,
+          "percent": 46.92927676569854,
+          "launches": 100
+        },
+        "contact_kernel<(bool)0>": {
+          "seconds": 2.906379288,
+          "percent": 42.248410996124626,
+          "launches": 100
+        },
+        "features": {
+          "seconds": 0.370410152,
+          "percent": 5.38444531429409,
+          "launches": 100
+        },
+        "assemble": {
+          "seconds": 0.178797151,
+          "percent": 2.5990742335568675,
+          "launches": 100
+        },
+        "patches": {
+          "seconds": 0.157270378,
+          "percent": 2.286151568273864,
+          "launches": 100
+        },
+        "integrate": {
+          "seconds": 0.031664308,
+          "percent": 0.4602863445302246,
+          "launches": 100
+        },
+        "dynamics": {
+          "seconds": 0.00556635,
+          "percent": 0.08091491826935918,
+          "launches": 100
+        },
+        "begin": {
+          "seconds": 0.000605953,
+          "percent": 0.008808400023367736,
+          "launches": 1
+        },
+        "solve<(int)3>": {
+          "seconds": 0.000181025,
+          "percent": 0.002631459229065859,
+          "launches": 100
+        }
+      }
+    }
+  ],
+  "all_device_memcopies": {
+    "seconds": 0.017378681,
+    "bytes": 349456320
+  },
+  "aggregate_stats": "Generating SQLite file /tmp/simulation-acceleration-review.sqlite from /tmp/simulation-acceleration-review.nsys-rep\nProcessing [/tmp/simulation-acceleration-review.sqlite] with [/opt/nvidia/nsight-systems/2025.3.2/host-linux-x64/reports/cuda_gpu_kern_sum.py]... \nTime (%),Total Time (ns),Instances,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name\n40.9,12404083601,800,15505104.5,14879491.0,1677667,30549673,13703223.1,\"void stacking_core::cuda_detail::<unnamed>::contact_kernel<(bool)0>(stacking_core::cuda_detail::scene_data_t, const stacking_core::cuda_query_t *, stacking_core::cuda_query_result_t *, unsigned long, stacking_core::cuda_direction_config_t, const unsigned int *, const stacking_core::cuda_direction_config_t *)\"\n26.2,7956653264,800,9945816.6,894625.5,608,169411636,18490896.4,void stacking_core::cuda_detail::<unnamed>::solve<(int)4>(stacking_core::cuda_detail::constraint_view_t)\n21.9,6649840623,800,8312300.8,589327.0,768,138492334,16812648.1,void stacking_core::cuda_detail::<unnamed>::solve<(int)3>(stacking_core::cuda_detail::constraint_view_t)\n5.2,1567115362,800,1958894.2,1975262.0,215296,4111466,1735313.9,stacking_core::cuda_detail::<unnamed>::features(stacking_core::cuda_detail::simulation_view_t)\n3.4,1038445822,800,1298057.3,1536512.5,734176,2087877,462857.9,stacking_core::cuda_detail::<unnamed>::assemble(stacking_core::cuda_detail::simulation_view_t)\n1.9,576059845,800,720074.8,715249.0,44064,1871748,676239.4,stacking_core::cuda_detail::<unnamed>::patches(stacking_core::cuda_detail::simulation_view_t)\n0.4,130026624,800,162533.3,135712.0,10272,640417,157091.2,stacking_core::cuda_detail::<unnamed>::integrate(stacking_core::cuda_detail::simulation_view_t)\n0.1,27044254,800,33805.3,32256.0,9632,504897,30607.4,stacking_core::cuda_detail::<unnamed>::dynamics(stacking_core::cuda_detail::simulation_view_t)\n0.0,2570882,8,321360.3,318432.0,38976,605953,301298.6,stacking_core::cuda_detail::<unnamed>::begin(stacking_core::cuda_detail::simulation_view_t)\n0.0,9728,12,810.7,800.0,672,960,124.6,\"stacking_core::cuda_detail::<unnamed>::reset_counts(stacking_core::cuda_job_t *, unsigned long)\"\n\nProcessing [/tmp/simulation-acceleration-review.sqlite] with [/opt/nvidia/nsight-systems/2025.3.2/host-linux-x64/reports/cuda_api_sum.py]... \nTime (%),Total Time (ns),Num Calls,Avg (ns),Med (ns),Min (ns),Max (ns),StdDev (ns),Name\n99.9,30367664213,600,50612773.7,1523.0,1332,6879143041,542828932.6,cudaMemcpyAsync\n0.1,15660314,6420,2439.3,1913.0,1703,2527967,31687.2,cudaLaunchKernel\n0.0,10880129,604,18013.5,1568.0,701,1094143,93103.0,cudaFree\n0.0,3459258,604,5727.2,1252.0,701,128953,15243.1,cudaMalloc\n0.0,1201244,152,7902.9,2114.0,330,166834,24128.9,cudaStreamSynchronize\n0.0,483735,68,7113.8,2740.0,1383,29014,8315.8,cudaMemsetAsync\n0.0,355100,6420,55.3,50.0,50,1142,32.2,cuKernelGetName\n0.0,341935,4,85483.8,63119.0,28153,187544,70401.2,cuLibraryLoadData\n0.0,115549,4,28887.3,12539.0,10370,80101,34167.3,cudaStreamCreateWithFlags\n0.0,29837,4,7459.3,6683.0,5450,11021,2565.2,cudaStreamDestroy\n0.0,4678,4,1169.5,541.0,340,3256,1398.3,cudaGetDeviceProperties_v12000\n0.0,3305,10,330.5,305.0,250,511,79.8,cuLibraryGetKernel\n0.0,772,1,772.0,772.0,772,772,0.0,cuModuleGetLoadingMode\n\nProcessing [/tmp/simulation-acceleration-review.sqlite] with [/opt/nvidia/nsight-systems/2025.3.2/host-linux-x64/reports/cuda_gpu_mem_size_sum.py]... \nTotal (MB),Count,Avg (MB),Med (MB),Min (MB),Max (MB),StdDev (MB),Operation\n341.501,68,5.022,1.049,0.000,44.241,10.914,[CUDA memset]\n194.865,48,4.060,0.042,0.001,44.241,12.271,[CUDA memcpy Device-to-Host]\n154.591,552,0.280,0.000,0.000,31.601,2.690,[CUDA memcpy Host-to-Device]\n\n",
+  "notes": [
+    "cudaMemcpyAsync API duration includes waiting for previously queued kernels; do not interpret it as PCIe transfer time.",
+    "Kernel times are grouped between begin kernels, in the same order as script calls. All jobs completed 100 steps.",
+    "No solver code or tolerances changed. No speedup estimate is established for proposed optimizations."
+  ],
+  "compiled_kernel_resources": [
+    "Function _ZN13stacking_core11cuda_detail53_GLOBAL__N__c5686c22_20_constraint_solver_cu_b0643d655solveILi4EEEvNS0_17constraint_view_tE:\nREG:60 STACK:32 SHARED:1784 LOCAL:0 CONSTANT[0]:960 TEXTURE:0 SURFACE:0 SAMPLER:0",
+    "Function _ZN13stacking_core11cuda_detail53_GLOBAL__N__c5686c22_20_constraint_solver_cu_b0643d655solveILi3EEEvNS0_17constraint_view_tE:\nREG:56 STACK:0 SHARED:1784 LOCAL:0 CONSTANT[0]:960 TEXTURE:0 SURFACE:0 SAMPLER:0",
+    "Function _ZN13stacking_core11cuda_detail45_GLOBAL__N__7c1385f5_12_simulator_cu_eb7292bb9integrateENS0_17simulation_view_tE:\nREG:56 STACK:32 SHARED:2052 LOCAL:0 CONSTANT[0]:1136 TEXTURE:0 SURFACE:0 SAMPLER:0",
+    "Function _ZN13stacking_core11cuda_detail45_GLOBAL__N__7c1385f5_12_simulator_cu_eb7292bb8assembleENS0_17simulation_view_tE:\nREG:40 STACK:24 SHARED:0 LOCAL:0 CONSTANT[0]:1136 TEXTURE:0 SURFACE:0 SAMPLER:0",
+    "Function _ZN13stacking_core11cuda_detail45_GLOBAL__N__7c1385f5_12_simulator_cu_eb7292bb7patchesENS0_17simulation_view_tE:\nREG:72 STACK:0 SHARED:0 LOCAL:0 CONSTANT[0]:1136 TEXTURE:0 SURFACE:0 SAMPLER:0",
+    "Function _ZN13stacking_core11cuda_detail45_GLOBAL__N__7c1385f5_12_simulator_cu_eb7292bb8featuresENS0_17simulation_view_tE:\nREG:64 STACK:0 SHARED:0 LOCAL:0 CONSTANT[0]:1136 TEXTURE:0 SURFACE:0 SAMPLER:0",
+    "Function _ZN13stacking_core11cuda_detail45_GLOBAL__N__7c1385f5_12_simulator_cu_eb7292bb8dynamicsENS0_17simulation_view_tE:\nREG:48 STACK:176 SHARED:0 LOCAL:0 CONSTANT[0]:1136 TEXTURE:0 SURFACE:0 SAMPLER:0",
+    "Function _ZN13stacking_core11cuda_detail45_GLOBAL__N__7c1385f5_12_simulator_cu_eb7292bb5beginENS0_17simulation_view_tE:\nREG:26 STACK:0 SHARED:0 LOCAL:0 CONSTANT[0]:1136 TEXTURE:0 SURFACE:0 SAMPLER:0",
+    "Function _ZN13stacking_core11cuda_detail43_GLOBAL__N__efc29e74_10_queries_cu_31d69c3c14contact_kernelILb0EEEvNS0_12scene_data_tEPKNS_12cuda_query_tEPNS_19cuda_query_result_tEmNS_23cuda_direction_config_tEPKjPKS9_:\nREG:139 STACK:0 SHARED:0 LOCAL:0 CONSTANT[0]:1016 TEXTURE:0 SURFACE:0 SAMPLER:0"
+  ],
+  "resource_interpretation": "The DSF contact kernel uses 139 registers and has zero reported stack/local bytes. Simulation kernels have some nonzero stack allocations (including 32 bytes in 4D solve and 176 bytes in dynamics); resource usage alone does not establish register spilling or its performance cost.",
+  "next_experiments": [
+    "Simulation-only DSF query specialization: retain the directional search and support derivatives it needs, omit final implicit pose derivatives and derivative result storage. Preserve geometric validity checks.",
+    "Compact active DSF queries after broadphase, reusing posegen queue infrastructure and stable pair slots. Inactive pair slots currently still receive query warps. Contact count is not the same as active DSF query count.",
+    "Profile SubADMM velocity gathers, lane-0 triangular solves, physical residual gathers and 4D projections. Try register-held factors/RHS and cooperative solves only with paired quality/timing validation; retain independent per-scene convergence.",
+    "Parallelize ordered contact/Jacobian and incidence assembly, reusing posegen scan/gather ideas while preserving contact order and avoiding floating-point atomic reductions.",
+    "Defer allocator/graph-capture tuning for this workload because device kernels dominate. Measure mixed-branch stragglers and completed-job compaction separately; this trace repeats one scene per batch."
+  ]
+}

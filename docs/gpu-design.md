@@ -876,6 +876,18 @@ can alter low bits and change query termination. The isolated query fixtures
 retain reproducibility of the original search plateaus after the simulator's
 separation check is applied.
 
+[Simulation acceleration](../benchmarks/README.md#cuda-simulation-acceleration)
+now specializes DSF queries to geometry-only results, compacts active queries,
+cooperatively gathers SubADMM momentum residuals, and assembles contact graphs
+in parallel with stable contact/incidence order. The query result shrinks from
+588 to 64 bytes, and the specialized kernel uses 113 registers versus 139.
+Recorded22 batch-512 times for 100 steps fall from 6.345 to 4.784 s (3D) and
+6.879 to 5.308 s (4D), comparing a baseline warm call with three final warm
+calls' median. Captured GPU states and solver statistics remain identical
+through the sequential experiments. These measurements repeat one scene per
+batch; heterogeneous MCTS throughput and CPU/GPU long-horizon agreement remain
+separate qualification tasks.
+
 ## Implemented CUDA infrastructure (Step 2)
 
 `STACKING_CORE_ENABLE_CUDA` defaults to `OFF`. Enabling it adds the exported

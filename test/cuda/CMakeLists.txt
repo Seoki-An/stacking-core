@@ -6,7 +6,7 @@ add_test(NAME stacking-core.cuda-workspace COMMAND stacking-core-cuda-test)
 set_tests_properties(stacking-core.cuda-workspace PROPERTIES SKIP_RETURN_CODE 77)
 
 add_executable(stacking-core-cuda-geometry-test geometry_test.cpp)
-target_link_libraries(stacking-core-cuda-geometry-test PRIVATE stacking-core-posegen-cuda)
+target_link_libraries(stacking-core-cuda-geometry-test PRIVATE stacking-core-posegen-cuda CUDA::cudart)
 add_test(NAME stacking-core.cuda-geometry COMMAND stacking-core-cuda-geometry-test)
 set_tests_properties(stacking-core.cuda-geometry PROPERTIES SKIP_RETURN_CODE 77)
 

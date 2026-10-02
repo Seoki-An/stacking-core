@@ -7,8 +7,9 @@ namespace stacking_core::cuda_detail {
 // Supporting planes can prove separation without an optimal direction.
 // input_scale accounts for body translations and local geometry bounds;
 // witness magnitudes alone can hide cancellation in the support evaluation.
-__device__ inline bool support_separated(cuda_query_result_t const &q,
-                                         float margin, float input_scale) {
+template <typename Result>
+__device__ inline bool support_separated(Result const &q, float margin,
+                                         float input_scale) {
   if ((q.status != cuda_query_status_e::success &&
        q.status != cuda_query_status_e::ill_conditioned) ||
       !isfinite(q.gap) || !isfinite(q.residual) || !isfinite(input_scale) ||

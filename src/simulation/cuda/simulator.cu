@@ -4,6 +4,8 @@
 #include "separation.cuh"
 #include "simulator.cuh"
 #include <cfloat>
+#include <climits>
+#include <cub/block/block_scan.cuh>
 
 namespace stacking_core::cuda_detail {
 namespace {
@@ -63,6 +65,9 @@ __global__ void begin(simulation_view_t v) {
 }
 __global__ void dynamics(simulation_view_t v) {
   auto j = blockIdx.x;
+  // Reset even for stopped jobs, whose previous queue must not be replayed.
+  if (threadIdx.x < 3)
+    v.query_queue.counts[3 * j + threadIdx.x] = 0;
   auto &job = v.constraints.jobs[j];
   if (v.progress[j].status || v.scene.jobs[j].status != cuda_status_e::ready) {
     return;
@@ -180,6 +185,8 @@ __global__ void features(simulation_view_t v) {
     if (lane == 0) {
       v.query_active[index] = 1;
       v.features[index].active = 1;
+      auto slot = atomicAdd(v.query_queue.counts + 3 * j + 1, 1u);
+      v.query_queue.indices[j * v.pair_capacity + slot] = k;
     }
     return;
   }
@@ -314,157 +321,204 @@ __device__ void fail_capacity(simulation_view_t v, unsigned j,
   v.progress[j].status = 4;
   v.constraints.jobs[j].status = 5;
 }
+// Return the dynamic incidence count, zero for inactive pairs, or -1 for
+// unresolved geometry. Stable ranks are assigned separately by a block scan.
+__device__ int select_contact(simulation_view_t v, unsigned j, int k) {
+  auto cfg = v.phases[j].config;
+  auto *bodies = v.bodies + j * v.scene.body_capacity;
+  auto index = j * v.pair_capacity + k;
+  auto q = v.queries[index];
+  auto &f = v.features[index];
+  auto &warm = v.warm[index];
+  if (!f.active) {
+    warm.valid = 0;
+    return 0;
+  }
+  if (v.query_active[index]) {
+    auto const &result = v.query_results[index];
+    if (result.termination != cuda_termination_e::converged) {
+      float scale = 0;
+      for (int side = 0; side < 2; ++side) {
+        auto const &body = bodies[side ? q.second : q.first];
+        auto const &g =
+            v.scene.models[body.model]
+                .geometries[side ? q.geometry_second : q.geometry_first];
+        for (int a = 0; a < 3; ++a)
+          scale += fabsf(body.frame_from_body.value[a]) +
+                   fabsf(g.body_from_geometry.value[a]) +
+                   fabsf(g.bounds.min[a]) + fabsf(g.bounds.max[a]);
+      }
+      if (support_separated(result, cfg.margin, scale)) {
+        warm.valid = 0;
+        f.active = 0;
+        return 0;
+      }
+    }
+    // Simulation consumes witnesses, not implicit pose derivatives.
+    if ((result.status != cuda_query_status_e::success &&
+         result.status != cuda_query_status_e::ill_conditioned) ||
+        result.termination != cuda_termination_e::converged) {
+      return -1;
+    }
+    f.gap = result.gap;
+    store(f.first, load(result.point_first));
+    store(f.second, load(result.point_second));
+    store(f.normal, load(result.normal));
+  }
+  if (!isfinite(f.gap) || !finite(load(f.first)) || !finite(load(f.second)) ||
+      !finite(load(f.normal))) {
+    return -1;
+  }
+  if (f.gap > cfg.margin) {
+    warm.valid = 0;
+    f.active = 0;
+    return 0;
+  }
+  auto const &b1 = bodies[q.first], &b2 = bodies[q.second];
+  return (b1.mobility == 2) + (b2.mobility == 2);
+}
 __global__ void assemble(simulation_view_t v) {
-  // Stable pair order also supplies contact identities and ordered incidences.
   unsigned j = blockIdx.x;
-  if (threadIdx.x || v.progress[j].status ||
-      v.scene.jobs[j].status != cuda_status_e::ready)
+  if (v.progress[j].status || v.scene.jobs[j].status != cuda_status_e::ready)
     return;
   auto &job = v.constraints.jobs[j];
   auto cfg = v.phases[j].config;
   auto *bodies = v.bodies + j * v.scene.body_capacity;
   auto *nodes = v.constraints.bodies + j * v.constraints.body_capacity;
   auto *tiles = v.constraints.contacts + j * v.constraints.contact_tiles;
-  int incidence_count = 0;
-  for (int k = 0; k < v.pair_counts[j]; ++k) {
-    auto index = j * v.pair_capacity + k;
-    auto q = v.queries[index];
-    auto &f = v.features[index];
-    auto &warm = v.warm[index];
-    if (!f.active) {
-      warm.valid = 0;
-      continue;
+  using Scan = cub::BlockScan<int, 128>;
+  __shared__ Scan::TempStorage scratch;
+  __shared__ int incidence_count;
+  __shared__ unsigned first_error;
+  if (threadIdx.x == 0)
+    incidence_count = 0;
+  __syncthreads();
+  for (unsigned base = 0; base < v.pair_counts[j]; base += 128) {
+    unsigned k = base + threadIdx.x;
+    if (threadIdx.x == 0)
+      first_error = UINT_MAX;
+    int sides = k < v.pair_counts[j] ? select_contact(v, j, k) : 0;
+    int contact_offset, contact_total, incidence_offset, incidence_total;
+    Scan(scratch).ExclusiveSum(int(sides > 0), contact_offset, contact_total);
+    __syncthreads();
+    Scan(scratch).ExclusiveSum(sides > 0 ? sides : 0, incidence_offset,
+                               incidence_total);
+    __syncthreads();
+    int contacts_required = job.contacts + contact_offset + 1;
+    int incidences_required = incidence_count + incidence_offset + sides;
+    bool contact_overflow = sides > 0 && contacts_required > v.contact_capacity;
+    bool incidence_overflow =
+        sides > 0 && incidences_required > v.constraints.incidence_capacity;
+    if (sides < 0 || contact_overflow || incidence_overflow)
+      atomicMin(&first_error, k);
+    __syncthreads();
+    // Report the earliest failed pair, preserving serial capacity/error order.
+    if (first_error != UINT_MAX) {
+      if (k == first_error) {
+        if (sides < 0) {
+          v.progress[j].status = job.status = 5;
+          v.progress[j].failed_pair = k;
+        } else if (contact_overflow) {
+          fail_capacity(v, j, cuda_resource_e::contacts, contacts_required,
+                        v.contact_capacity);
+        } else {
+          fail_capacity(v, j, cuda_resource_e::incidences, incidences_required,
+                        v.constraints.incidence_capacity);
+        }
+      }
+      return;
     }
-    if (v.query_active[index]) {
-      auto const &result = v.query_results[index];
-      if (result.termination != cuda_termination_e::converged) {
-        float scale = 0;
+    if (sides > 0) {
+      auto index = j * v.pair_capacity + k;
+      auto q = v.queries[index];
+      auto &f = v.features[index];
+      auto const &warm = v.warm[index];
+      auto const &b1 = bodies[q.first], &b2 = bodies[q.second];
+      f.contact = job.contacts + contact_offset;
+      auto c = contact_at(tiles, f.contact);
+      c.first = b1.mobility == 2 ? q.first : q.second;
+      c.second = sides == 2 ? int(q.second) : -1;
+      atomicAdd(&nodes[c.first].count, 1);
+      if (c.second >= 0)
+        atomicAdd(&nodes[c.second].count, 1);
+      auto const &g1 = v.scene.models[b1.model].geometries[q.geometry_first];
+      auto const &g2 = v.scene.models[b2.model].geometries[q.geometry_second];
+      c.friction = f.friction =
+          g1.friction + g2.friction > 0
+              ? 2 * g1.friction * g2.friction / (g1.friction + g2.friction)
+              : 0;
+      c.torsion = f.torsion;
+      auto normal = unit(load(f.normal));
+      store(f.normal, normal);
+      auto T = tangent(normal, false);
+      for (int r = 0; r < cfg.dim; ++r) {
+        c.error(r) =
+            r == 2 ? fmaxf(v.body_state[j * v.scene.body_capacity + q.first]
+                               .error_reduction,
+                           v.body_state[j * v.scene.body_capacity + q.second]
+                               .error_reduction) *
+                         f.gap
+                   : 0;
+        auto axis = r >= 2 ? normal : vec(T(0, r), T(1, r), T(2, r));
         for (int side = 0; side < 2; ++side) {
-          auto const &body = bodies[side ? q.second : q.first];
-          auto const &g =
-              v.scene.models[body.model]
-                  .geometries[side ? q.geometry_second : q.geometry_first];
-          for (int a = 0; a < 3; ++a)
-            scale += fabsf(body.frame_from_body.value[a]) +
-                     fabsf(g.body_from_geometry.value[a]) +
-                     fabsf(g.bounds.min[a]) + fabsf(g.bounds.max[a]);
+          auto const &b = side ? b2 : b1;
+          auto lever =
+              load(side ? f.second : f.first) - position(b.frame_from_body);
+          auto R = rotation(b.frame_from_body);
+          int dynamic_side = side && b1.mobility == 2 ? 1 : 0;
+          for (int a = 0; a < 6; ++a) {
+            float value =
+                a < 3 ? axis(a)
+                      : dot(axis,
+                            cross(vec(R(0, a - 3), R(1, a - 3), R(2, a - 3)),
+                                  lever));
+            if (r == 3)
+              value = a < 3 ? 0
+                            : -dot(normal,
+                                   vec(R(0, a - 3), R(1, a - 3), R(2, a - 3)));
+            value *= (side ? cfg.dt : -cfg.dt);
+            if (b.mobility == 2)
+              c.jac(dynamic_side, 6 * r + a) = value;
+            else if (b.mobility == 1)
+              c.error(r) += value * (a < 3 ? b.linear[a] : b.angular[a - 3]);
+          }
         }
-        if (support_separated(result, cfg.margin, scale)) {
-          warm.valid = 0;
-          f.active = 0;
-          continue;
-        }
+        c.impulse(r) = warm.valid ? warm.impulse[r] : 0;
+        for (int side = 0; side < 2; ++side)
+          c.auxiliary(side, r) = warm.valid ? warm.auxiliary[side][r] : 0;
       }
-      // Simulation consumes witnesses, not implicit pose derivatives.
-      if ((result.status != cuda_query_status_e::success &&
-           result.status != cuda_query_status_e::ill_conditioned) ||
-          result.termination != cuda_termination_e::converged) {
-        v.progress[j].status = 5;
-        v.progress[j].failed_pair = k;
-        job.status = 5;
-        return;
-      }
-      f.gap = result.gap;
-      store(f.first, load(result.point_first));
-      store(f.second, load(result.point_second));
-      store(f.normal, load(result.normal));
     }
-    if (!isfinite(f.gap) || !finite(load(f.first)) || !finite(load(f.second)) ||
-        !finite(load(f.normal))) {
-      v.progress[j].status = 5;
-      v.progress[j].failed_pair = k;
-      job.status = 5;
-      return;
+    __syncthreads();
+    if (threadIdx.x == 0) {
+      job.contacts += contact_total;
+      incidence_count += incidence_total;
     }
-    if (f.gap > cfg.margin) {
-      warm.valid = 0;
-      f.active = 0;
-      continue;
-    }
-    auto const &b1 = bodies[q.first], &b2 = bodies[q.second];
-    int sides = (b1.mobility == 2) + (b2.mobility == 2);
-    if (job.contacts >= v.contact_capacity) {
-      fail_capacity(v, j, cuda_resource_e::contacts, job.contacts + 1,
-                    v.contact_capacity);
-      return;
-    }
-    if (incidence_count + sides > v.constraints.incidence_capacity) {
-      fail_capacity(v, j, cuda_resource_e::incidences, incidence_count + sides,
-                    v.constraints.incidence_capacity);
-      return;
-    }
-    incidence_count += sides;
-    f.contact = job.contacts++;
-    auto c = contact_at(tiles, f.contact);
-    c.first = b1.mobility == 2 ? q.first : q.second;
-    c.second = sides == 2 ? int(q.second) : -1;
-    ++nodes[c.first].count;
-    if (c.second >= 0)
-      ++nodes[c.second].count;
-    auto const &g1 = v.scene.models[b1.model].geometries[q.geometry_first];
-    auto const &g2 = v.scene.models[b2.model].geometries[q.geometry_second];
-    c.friction = f.friction =
-        g1.friction + g2.friction > 0
-            ? 2 * g1.friction * g2.friction / (g1.friction + g2.friction)
-            : 0;
-    c.torsion = f.torsion;
-    auto normal = unit(load(f.normal));
-    store(f.normal, normal);
-    auto T = tangent(normal, false);
-    for (int r = 0; r < cfg.dim; ++r) {
-      c.error(r) =
-          r == 2 ? fmaxf(v.body_state[j * v.scene.body_capacity + q.first]
-                             .error_reduction,
-                         v.body_state[j * v.scene.body_capacity + q.second]
-                             .error_reduction) *
-                       f.gap
-                 : 0;
-      auto axis = r >= 2 ? normal : vec(T(0, r), T(1, r), T(2, r));
-      for (int side = 0; side < 2; ++side) {
-        auto const &b = side ? b2 : b1;
-        auto lever =
-            load(side ? f.second : f.first) - position(b.frame_from_body);
-        auto R = rotation(b.frame_from_body);
-        int dynamic_side = side && b1.mobility == 2 ? 1 : 0;
-        for (int a = 0; a < 6; ++a) {
-          float value =
-              a < 3
-                  ? axis(a)
-                  : dot(axis, cross(vec(R(0, a - 3), R(1, a - 3), R(2, a - 3)),
-                                    lever));
-          if (r == 3)
-            value = a < 3 ? 0
-                          : -dot(normal,
-                                 vec(R(0, a - 3), R(1, a - 3), R(2, a - 3)));
-          value *= (side ? cfg.dt : -cfg.dt);
-          if (b.mobility == 2)
-            c.jac(dynamic_side, 6 * r + a) = value;
-          else if (b.mobility == 1)
-            c.error(r) += value * (a < 3 ? b.linear[a] : b.angular[a - 3]);
-        }
-      }
-      c.impulse(r) = warm.valid ? warm.impulse[r] : 0;
-      for (int side = 0; side < 2; ++side)
-        c.auxiliary(side, r) = warm.valid ? warm.auxiliary[side][r] : 0;
-    }
+    __syncthreads();
   }
-  int offset = 0;
-  for (int n = 0; n < job.bodies; ++n) {
-    nodes[n].offset = offset;
-    offset += nodes[n].count;
-    nodes[n].count = 0;
+  if (threadIdx.x == 0) {
+    int offset = 0;
+    for (int n = 0; n < job.bodies; ++n) {
+      nodes[n].offset = offset;
+      offset += nodes[n].count;
+    }
+    v.scene.jobs[j].contact_count = job.contacts;
+    v.scene.jobs[j].incidence_count = incidence_count;
   }
+  __syncthreads();
   auto *adj = const_cast<int *>(v.constraints.adjacency) +
               j * v.constraints.incidence_capacity;
-  for (int k = 0; k < job.contacts; ++k) {
-    auto c = contact_at(tiles, k);
-    for (int side = 0; side < (c.second < 0 ? 1 : 2); ++side) {
-      auto &n = nodes[side ? c.second : c.first];
-      adj[n.offset + n.count++] = 2 * k + side;
+  // Each body gathers its incidences in contact order. Integer count atomics
+  // above do not change the subsequent floating-point summation order.
+  for (int n = threadIdx.x; n < job.bodies; n += blockDim.x) {
+    int offset = nodes[n].offset;
+    for (int k = 0; k < job.contacts; ++k) {
+      auto c = contact_at(tiles, k);
+      if (c.first == n)
+        adj[offset++] = 2 * k;
+      if (c.second == n)
+        adj[offset++] = 2 * k + 1;
     }
   }
-  v.scene.jobs[j].contact_count = job.contacts;
-  v.scene.jobs[j].incidence_count = incidence_count;
 }
 __global__ void integrate(simulation_view_t v) {
   unsigned j = blockIdx.x;
@@ -584,7 +638,7 @@ void simulation_prepare(simulation_view_t v, cudaStream_t s) {
 }
 void simulation_assemble(simulation_view_t v, cudaStream_t s) {
   patches<<<(v.scene.batch * v.pair_capacity + 3) / 4, 128, 0, s>>>(v);
-  assemble<<<v.scene.batch, 1, 0, s>>>(v);
+  assemble<<<v.scene.batch, 128, 0, s>>>(v);
 }
 void simulation_integrate(simulation_view_t v, cudaStream_t s) {
   integrate<<<v.scene.batch, 128, 0, s>>>(v);

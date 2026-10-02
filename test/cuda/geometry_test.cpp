@@ -1,4 +1,6 @@
 #include "../../src/posegen/objective.hpp"
+#include "../../src/cuda/runtime.hpp"
+#include "../../src/cuda/workspace_access.hpp"
 #include <cmath>
 #include <fstream>
 #include <iostream>
@@ -181,7 +183,52 @@ pose_t perturb(pose_t p, int c, double delta) {
         p.orientation * Quaternion(Eigen::AngleAxisd(delta, Vector3::Unit(c - 3)));
   return p;
 }
+void simulation_queries() {
+  using namespace stacking_core::cuda_detail;
+  CudaContext context;
+  auto w = context.create_workspace(cuda_capacity_t::small(1));
+  Buffer<cuda_query_t> queries(1);
+  Buffer<contact_query_result_t> results(1);
+  Buffer<unsigned> indices(1), counts(3);
+  for (int count : {12, 33, 64})
+    for (int sharpness : {6, 20, 24})
+      for (double distance : {.3, 2.5}) {
+        auto m = model(count, sharpness, 1, true);
+        auto scene = make_scene(
+            {m, m},
+            {{Vector3(10, -4, .3), Quaternion::Identity()},
+             {Vector3(10 + distance, -3.8, .4),
+              Quaternion(Eigen::AngleAxisd(.2, Vector3::UnitY()))}});
+        upload(*w, scene);
+        cuda_query_t q;
+        q.kind = cuda_query_kind_e::contact;
+        q.second = 1;
+        q.geometry_first = 1;
+        auto reference = query(*w, q);
+        workspace_access_t::run(*w, [&](scene_data_t data, cuda_body_t *,
+                                       cudaStream_t stream) {
+          data.batch = 1;
+          queries.upload(std::span(&q, 1), stream);
+          indices.upload(std::vector<unsigned>{0}, stream);
+          counts.upload(std::vector<unsigned>{0, 1, 0}, stream);
+          launch_contact_queries(data, queries.get(), results.get(),
+                                 {indices.get(), counts.get(), 1, 0, 0}, stream);
+          auto result = results.download(stream).front();
+          require(result.status == cuda_query_status_e::success ||
+                  result.status == cuda_query_status_e::ill_conditioned);
+          require(result.termination == reference.termination);
+          near(result.gap, reference.gap, 2e-6);
+          near(result.residual, reference.residual, 2e-6);
+          for (int r = 0; r < 3; ++r) {
+            near(result.point_first[r], reference.point_first[r], 2e-6);
+            near(result.point_second[r], reference.point_second[r], 2e-6);
+            near(result.normal[r], reference.normal[r], 2e-6);
+          }
+        });
+      }
+}
 void synthetic() {
+  simulation_queries();
   CudaContext context;
   auto w = context.create_workspace(cuda_capacity_t::small(2));
   pose_t p{Vector3(.3, -.8, 1.1),

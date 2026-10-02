@@ -48,8 +48,9 @@ struct simulation_view_t {
   simulation_progress_t *progress;
   float *motion_integrals;
   cuda_query_t *queries;
-  cuda_query_result_t *query_results;
+  contact_query_result_t *query_results;
   unsigned *query_active;
+  query_queue_t query_queue;
   simulation_feature_t *features;
   simulation_warm_t *warm;
   unsigned const *pair_counts;
