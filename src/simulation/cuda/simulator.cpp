@@ -136,14 +136,14 @@ CudaSimulator::run(std::span<cuda_simulation_problem_t const> problems) {
           (!phase_index || phase.dt != p.phases[phase_index - 1].dt ||
            phase.reset_motion || !phase.mobility.empty() ||
            phase.monitored != p.phases[phase_index - 1].monitored ||
-           phase.min_steps != p.phases[phase_index - 1].min_steps ||
            phase.energy_threshold !=
                p.phases[phase_index - 1].energy_threshold))
         throw std::invalid_argument("continued CUDA phase requires the same "
                                     "dt, roles, monitored bodies and quiet "
                                     "energy criteria");
       (void)pack(p.config, phase.dt);
-      if (phase.steps > UINT32_MAX || phase.min_steps > UINT32_MAX ||
+      if (phase.steps > UINT32_MAX || phase.max_total_steps > UINT32_MAX ||
+          phase.min_steps > UINT32_MAX ||
           phase.quiet_steps > UINT32_MAX || phase.sample_stride > UINT32_MAX ||
           !std::isfinite(phase.energy_threshold) ||
           phase.energy_threshold < 0 || !std::isfinite(phase.motion_limit) ||
@@ -307,6 +307,11 @@ CudaSimulator::run(std::span<cuda_simulation_problem_t const> problems) {
         d.enabled = 1;
         d.config = pack(problems[j].config, phase.dt);
         d.steps = phase.steps;
+        if (phase.max_total_steps) {
+          auto elapsed = phase.continue_previous ? progress[j].elapsed_steps : 0;
+          d.steps = std::min<std::size_t>(d.steps,
+              phase.max_total_steps > elapsed ? phase.max_total_steps - elapsed : 0);
+        }
         d.min_steps = phase.min_steps;
         d.quiet_steps = phase.quiet_steps;
         d.sample_stride = phase.sample_stride;

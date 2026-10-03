@@ -16,12 +16,14 @@ struct cuda_simulation_phase_t {
   std::map<EntityId, mobility_e> mobility;
   bool reset_motion = false;
   // Extend a prior phase with the same dt/roles/monitored bodies and quiet
-  // energy criteria, preserving warm contacts, quiet count, elapsed step
-  // count and motion integrals.
+  // energy threshold, preserving warm contacts, quiet count, elapsed step
+  // count and motion integrals. Minimum settling time may change.
   bool continue_previous = false;
   // Optional stopping: disabled when quiet_steps is zero. Energy is
   // (m*|v|^2 + w' I_body w)/m; the speed integral accumulates sqrt(energy)*dt.
   std::vector<EntityId> monitored;
+  // Optional absolute cap across continued phases; zero leaves it disabled.
+  std::size_t max_total_steps = 0;
   std::size_t min_steps = 0, quiet_steps = 0;
   Scalar energy_threshold = 0, motion_limit = 0;
   // Zero returns only the final snapshot. Otherwise sample every N steps

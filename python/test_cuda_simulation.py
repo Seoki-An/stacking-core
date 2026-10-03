@@ -60,6 +60,28 @@ class ConstraintBindingsTest(unittest.TestCase):
         np.testing.assert_array_equal(result.snapshot.body_pose(2), retained)
         np.testing.assert_array_equal(scene.body_pose(2), [0., 0., 10., 0., 0., 0., 1.])
 
+    def test_continuation_can_raise_minimum_time_and_cap_total_steps(self):
+        nodes = np.concatenate([np.eye(3), -np.eye(3)]) * .5
+        model = core.BodyModel.dsf(1, nodes, mass=2., inertia=np.eye(3), sharpness=2)
+        scene = core.SceneSnapshot(1, [core.BodyInstance(2, model, np.array([0., 0., 10., 0., 0., 0., 1.]))])
+        first = core.CudaSimulationPhase()
+        first.dt, first.steps = .002, 10
+        second = core.CudaSimulationPhase()
+        second.dt, second.steps, second.continue_previous = .002, 100, True
+        second.min_steps, second.max_total_steps = 15, 20
+        problem = core.CudaSimulationProblem()
+        problem.scene, problem.phases = scene, [first, second]
+        simulator = core.CudaSimulator(core.CudaCapacity.small(1))
+        result, = simulator.run([problem])
+        self.assertEqual([p.steps for p in result.phases], [10, 10])
+        expected = core.Simulator().step_n(scene, .002, 20)
+        np.testing.assert_allclose(result.snapshot.body_pose(2), expected.snapshot.body_pose(2), atol=3e-5)
+        second.max_total_steps = 5
+        problem.phases = [first, second]
+        capped, = simulator.run([problem])
+        self.assertEqual([p.steps for p in capped.phases], [10, 0])
+
+
 
 if __name__ == '__main__':
     if not core.cuda_capabilities()['devices']:

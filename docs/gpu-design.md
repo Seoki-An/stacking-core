@@ -738,7 +738,9 @@ but every call starts cold branches from its explicit input snapshots. Ordinary
 phase transitions reset warm contacts and metrics; velocities reset only with
 `reset_motion`. Mobility overrides persist into subsequent phases.
 `continue_previous` extends a phase with unchanged timestep, roles, monitored
-bodies, minimum-step and energy criteria. It preserves warm contacts, elapsed
+bodies and energy threshold. The minimum-step criterion may change between
+continued phases. `max_total_steps` optionally caps the cumulative step count
+across them (zero disables the cap). It preserves warm contacts, elapsed
 steps, quiet count and body motion integrals. This supports extending a short
 validation phase without restarting its physics state. Continuation currently
 applies within one `run()` call, not across separate calls.

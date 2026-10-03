@@ -14,6 +14,7 @@ void bind_cuda_simulation(nb::module_ &module) {
       .def_rw("steps", &cuda_simulation_phase_t::steps)
       .def_rw("reset_motion", &cuda_simulation_phase_t::reset_motion)
       .def_rw("continue_previous", &cuda_simulation_phase_t::continue_previous)
+      .def_rw("max_total_steps", &cuda_simulation_phase_t::max_total_steps)
       .def_rw("min_steps", &cuda_simulation_phase_t::min_steps)
       .def_rw("quiet_steps", &cuda_simulation_phase_t::quiet_steps)
       .def_rw("energy_threshold", &cuda_simulation_phase_t::energy_threshold)
