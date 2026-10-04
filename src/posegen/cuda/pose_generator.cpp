@@ -387,6 +387,16 @@ CudaPoseGenerator::solve(std::span<posegen_batch_item_t const> items) {
       check(cudaGetLastError(), "posegen graph");
       auto flags = progress();
       for (int iter = 0; (flags[0] & 2) && iter < force_limit;) {
+        std::size_t slots = 1;
+        while (slots < flags[1])
+          slots *= 2;
+        if (slots <= force_tail_limit) {
+          // Each tail block sweeps its own scene until it converges or reaches
+          // its limit, so the remaining sweeps need no host progress checks.
+          force_tail(view.force, stream, slots, force_limit - iter);
+          check(cudaGetLastError(), "launch force tail");
+          break;
+        }
         if (force_limit - iter >= 32) {
           s.sweeps.launch(view.force, stream, flags[1]);
           iter += 32;

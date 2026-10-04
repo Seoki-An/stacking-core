@@ -1669,3 +1669,23 @@ hashes, selected rewards and sample/step counts. Native wrapper time stayed near
 single-seed application measurement. The native simulator regression and bulk
 sample tests pass; 80 recorded pose/motion/time/metric arrays match exactly
 between the original and compact-storage binaries.
+
+
+## Pose-generation query and force-loop launches
+
+The `queries` kernel assigns one warp per job. Lanes test 32 geometry pairs at a
+time; ballot ranks assign query slots and queue entries in the same order as the
+former serial body/geometry loops, including capacity-overflow reporting. Support,
+contact and Hausdorff queues now drain in one launch: each query writes only its
+own result, so a job's Hausdorff query overlaps its contact queries.
+
+Once at most `force_tail_limit` force jobs remain, one tail launch runs all of the
+remaining sweeps. Each block already stops at its job's convergence or iteration
+limit, so the per-32-sweep progress readbacks in that phase are removed. Larger
+active sets keep the graph path and its progress checks.
+
+Replaying all 26 pose-generation calls (2627 jobs) captured from the stacking-apps
+nine-stone search gave identical poses, costs, statuses and diagnostics. With the
+application's 256-job chunks, native time fell from 19.30 to 15.66 seconds.
+Including the larger chunks, blocking readbacks fell from 62320 to 16333. See stacking-apps
+`docs/excavator-planning.md` for the end-to-end measurement.

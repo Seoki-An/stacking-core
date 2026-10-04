@@ -42,87 +42,141 @@ __device__ bool keep_pair(scene_data_t s, cuda_body_t const &a,
                                    mb.geometries[gb].body_from_geometry)),
                     margin);
 }
+// Append the kept items of one 32-item group, in lane order, as consecutive
+// queries and queue entries. Returns the number of kept items, which may
+// exceed room; only the first room items are written.
+__device__ unsigned append_pairs(pose_view_t v, int j, bool keep, cuda_query_t q,
+                                 unsigned slot, unsigned queued, unsigned room) {
+  unsigned kept = __ballot_sync(0xffffffffu, keep);
+  unsigned rank = __popc(kept & ((1u << threadIdx.x) - 1));
+  if (keep && rank < room) {
+    q.job = j;
+    v.queries[j * v.query_capacity + slot + rank] = q;
+    v.queue.indices[j * v.queue.capacity + v.queue.contact_offset + queued + rank] =
+        slot + rank;
+  }
+  return __popc(kept);
+}
+// One warp per job. Lanes test 32 geometry pairs at a time; ballot ranks keep
+// query slots and queue order identical to the serial body/geometry loops.
 __global__ void queries(pose_view_t v) {
-  int j = blockIdx.x * blockDim.x + threadIdx.x;
+  int j = blockIdx.x, lane = threadIdx.x;
   if (j >= v.scene.batch)
     return;
   auto &p = v.jobs[j];
-  for (int kind = 0; kind < 3; ++kind)
-    v.queue.counts[3 * j + kind] = 0;
+  if (lane == 0)
+    for (int kind = 0; kind < 3; ++kind)
+      v.queue.counts[3 * j + kind] = 0;
+  __syncwarp();
   if (p.status)
     return;
   auto const &scene = v.scene.jobs[j];
   auto *b = v.scene_bodies + j * v.scene.body_capacity;
+  unsigned cap = v.pair_capacity, candidate = p.candidate, evals = p.evals;
   int ground_cap = v.scene.geometry_capacity,
       extra = ground_cap + 2 * v.pair_capacity;
+  // Queue counts and pair totals stay uniform across lanes until written back.
+  unsigned ground = 0, contacts = 0, scene_pairs = evals ? p.scene_pairs : 0,
+           candidate_pairs = 0;
   for (unsigned n = 0; n < scene.body_count; ++n) {
-    if (b[n].tags & 6)
+    if ((b[n].tags & 6) || (n != candidate && evals))
       continue;
-    if (n != p.candidate && p.evals)
-      continue;
-    for (unsigned g = 0; g < b[n].geometry_count; ++g) {
-      cuda_query_t q;
-      q.kind = cuda_query_kind_e::ground;
-      q.first = n;
-      q.geometry_first = g;
-      q.bound = p.config.ground_height;
-      query(v, j, b[n].geometry_offset + g, q);
+    for (unsigned g0 = 0; g0 < b[n].geometry_count; g0 += 32) {
+      unsigned g = g0 + lane;
+      bool keep = g < b[n].geometry_count;
+      unsigned kept = __ballot_sync(0xffffffffu, keep);
+      if (keep) {
+        cuda_query_t q;
+        q.kind = cuda_query_kind_e::ground;
+        q.first = n;
+        q.geometry_first = g;
+        q.bound = p.config.ground_height;
+        q.job = j;
+        auto index = b[n].geometry_offset + g;
+        v.queries[j * v.query_capacity + index] = q;
+        v.queue.indices[j * v.queue.capacity + ground + __popc(kept & ((1u << lane) - 1))] =
+            index;
+      }
+      ground += __popc(kept);
     }
   }
-  if (!p.evals) {
-    p.scene_pairs = 0;
+  auto stop = [&](bool scene_overflow) {
+    if (lane == 0) {
+      v.queue.counts[3 * j] = ground;
+      v.queue.counts[3 * j + 1] = contacts;
+      p.scene_pairs = scene_pairs;
+      if (!scene_overflow)
+        p.candidate_pairs = candidate_pairs;
+      overflow(v, j, cuda_resource_e::pairs, cap + 1, cap);
+    }
+  };
+  if (!evals)
     for (unsigned a = 0; a < scene.body_count; ++a)
       for (unsigned c = a + 1; c < scene.body_count; ++c) {
-        if (a == p.candidate || c == p.candidate ||
+        if (a == candidate || c == candidate ||
             ((b[a].tags | b[c].tags) & 2) ||
             ((b[a].tags & 4) && (b[c].tags & 4)))
           continue;
-        for (unsigned ga = 0; ga < b[a].geometry_count; ++ga)
-          for (unsigned gc = 0; gc < b[c].geometry_count; ++gc) {
-            if (!keep_pair(v.scene, b[a], b[c], ga, gc, p.config.scene_tol))
-              continue;
-            if (p.scene_pairs >= v.pair_capacity) {
-              overflow(v, j, cuda_resource_e::pairs, p.scene_pairs + 1,
-                       v.pair_capacity);
-              return;
-            }
-            cuda_query_t q;
-            q.kind = cuda_query_kind_e::contact;
-            q.first = a;
-            q.second = c;
-            q.geometry_first = ga;
-            q.geometry_second = gc;
-            query(v, j, ground_cap + p.scene_pairs++, q);
+        unsigned width = b[c].geometry_count,
+                 total = b[a].geometry_count * width;
+        for (unsigned t0 = 0; t0 < total; t0 += 32) {
+          unsigned t = t0 + lane, ga = width ? t / width : 0, gc = width ? t % width : 0;
+          bool keep = t < total &&
+                      keep_pair(v.scene, b[a], b[c], ga, gc, p.config.scene_tol);
+          cuda_query_t q;
+          q.kind = cuda_query_kind_e::contact;
+          q.first = a;
+          q.second = c;
+          q.geometry_first = ga;
+          q.geometry_second = gc;
+          unsigned room = cap - scene_pairs;
+          unsigned kept = append_pairs(v, j, keep, q, ground_cap + scene_pairs, contacts, room);
+          unsigned written = min(kept, room);
+          scene_pairs += written;
+          contacts += written;
+          if (kept > room) {
+            stop(true);
+            return;
           }
-      }
-  }
-  p.candidate_pairs = 0;
-  for (unsigned n = 0; n < scene.body_count; ++n) {
-    if (n == p.candidate || b[n].tags & 2)
-      continue;
-    for (unsigned g = 0; g < b[n].geometry_count; ++g)
-      for (unsigned c = 0; c < b[p.candidate].geometry_count; ++c) {
-        if (!keep_pair(v.scene, b[n], b[p.candidate], g, c,
-                       p.config.candidate_tol))
-          continue;
-        if (p.candidate_pairs + p.scene_pairs >= v.pair_capacity) {
-          overflow(v, j, cuda_resource_e::pairs,
-                   p.candidate_pairs + p.scene_pairs + 1, v.pair_capacity);
-          return;
         }
-        cuda_query_t q;
-        q.kind = cuda_query_kind_e::contact;
-        q.first = n;
-        q.second = p.candidate;
-        q.geometry_first = g;
-        q.geometry_second = c;
-        query(v, j, ground_cap + v.pair_capacity + p.candidate_pairs++, q);
       }
+  for (unsigned n = 0; n < scene.body_count; ++n) {
+    if (n == candidate || b[n].tags & 2)
+      continue;
+    unsigned width = b[candidate].geometry_count,
+             total = b[n].geometry_count * width;
+    for (unsigned t0 = 0; t0 < total; t0 += 32) {
+      unsigned t = t0 + lane, g = width ? t / width : 0, c = width ? t % width : 0;
+      bool keep = t < total &&
+                  keep_pair(v.scene, b[n], b[candidate], g, c, p.config.candidate_tol);
+      cuda_query_t q;
+      q.kind = cuda_query_kind_e::contact;
+      q.first = n;
+      q.second = candidate;
+      q.geometry_first = g;
+      q.geometry_second = c;
+      unsigned room = cap - scene_pairs - candidate_pairs;
+      unsigned kept = append_pairs(v, j, keep, q, ground_cap + cap + candidate_pairs,
+                                   contacts, room);
+      unsigned written = min(kept, room);
+      candidate_pairs += written;
+      contacts += written;
+      if (kept > room) {
+        stop(false);
+        return;
+      }
+    }
   }
+  if (lane)
+    return;
+  v.queue.counts[3 * j] = ground;
+  v.queue.counts[3 * j + 1] = contacts;
+  p.scene_pairs = scene_pairs;
+  p.candidate_pairs = candidate_pairs;
   for (int face = 0; face < 4; ++face) {
     cuda_query_t q;
     q.kind = cuda_query_kind_e::box;
-    q.first = p.candidate;
+    q.first = candidate;
     q.direction[2] = 0;
     q.direction[face / 2] = face % 2 ? 1 : -1;
     q.bound =
@@ -131,7 +185,7 @@ __global__ void queries(pose_view_t v) {
   }
   cuda_query_t lower;
   lower.kind = cuda_query_kind_e::body_support;
-  lower.first = p.candidate;
+  lower.first = candidate;
   lower.direction[2] = -1;
   query(v, j, extra + 4, lower);
   for (unsigned n = 0; n < scene.body_count; ++n)
@@ -139,10 +193,10 @@ __global__ void queries(pose_view_t v) {
       cuda_query_t q;
       q.kind = cuda_query_kind_e::hausdorff;
       q.first = n;
-      q.second = p.candidate;
+      q.second = candidate;
       query(v, j, extra + 5 + n, q);
     }
-  v.scene.jobs[j].pair_count = p.scene_pairs + p.candidate_pairs;
+  v.scene.jobs[j].pair_count = scene_pairs + candidate_pairs;
   ++p.evals;
 }
 __device__ bool good(cuda_query_result_t const &f, bool derivatives) {
@@ -535,7 +589,7 @@ __global__ void graph(pose_view_t v) {
 }
 } // namespace
 void pose_queries(pose_view_t v, cudaStream_t stream) {
-  queries<<<(v.scene.batch + 31) / 32, 32, 0, stream>>>(v);
+  queries<<<v.scene.batch, 32, 0, stream>>>(v);
 }
 void pose_graph(pose_view_t v, cudaStream_t stream) {
   graph<<<v.scene.batch, 128, 0, stream>>>(v);

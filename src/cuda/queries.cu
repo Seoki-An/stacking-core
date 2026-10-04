@@ -457,19 +457,18 @@ __global__ void simulation_contacts(scene_data_t scene,
 // Compact per-job queues avoid a device-to-host count readback. A bounded
 // number of warps drains each queue; padded feature slots remain stable.
 template <int Kind>
-__global__ void queued_queries(scene_data_t scene, cuda_query_t const *queries,
-                               cuda_query_result_t *results,
-                               query_queue_t queue,
-                               cuda_direction_config_t config,
-                               cuda_direction_config_t const *configs) {
+__device__ void drain_queue(scene_data_t scene, cuda_query_t const *queries,
+                            cuda_query_result_t *results, query_queue_t queue,
+                            cuda_direction_config_t config,
+                            cuda_direction_config_t const *configs,
+                            unsigned block, unsigned blocks) {
   auto j = blockIdx.y;
   auto base = j * queue.capacity;
   auto offset =
       Kind == 0 ? 0
                 : (Kind == 1 ? queue.contact_offset : queue.hausdorff_offset);
   unsigned count = queue.counts[3 * j + Kind];
-  for (unsigned i = blockIdx.x * 4 + threadIdx.x / 32; i < count;
-       i += gridDim.x * 4) {
+  for (unsigned i = block * 4 + threadIdx.x / 32; i < count; i += blocks * 4) {
     auto index = base + queue.indices[base + offset + i];
     if constexpr (Kind == 0)
       evaluate_support(scene, queries, results, index);
@@ -478,6 +477,21 @@ __global__ void queued_queries(scene_data_t scene, cuda_query_t const *queries,
                                   configs);
     __syncwarp();
   }
+}
+// Each query writes only its own result, so one launch lets a job's long
+// Hausdorff query (block 0) overlap its contact (1-4) and support (5) queries.
+__global__ void queued_queries(scene_data_t scene, cuda_query_t const *queries,
+                               cuda_query_result_t *results,
+                               query_queue_t queue,
+                               cuda_direction_config_t config,
+                               cuda_direction_config_t const *hausdorff_configs) {
+  if (blockIdx.x == 0)
+    drain_queue<2>(scene, queries, results, queue, {}, hausdorff_configs, 0, 1);
+  else if (blockIdx.x <= 4)
+    drain_queue<1>(scene, queries, results, queue, config, nullptr,
+                   blockIdx.x - 1, 4);
+  else
+    drain_queue<0>(scene, queries, results, queue, config, nullptr, 0, 1);
 }
 } // namespace
 void launch_contact_queries(scene_data_t scene, cuda_query_t const *queries,
@@ -513,12 +527,8 @@ void launch_queued_queries(scene_data_t scene, cuda_query_t const *queries,
                            cuda_direction_config_t config,
                            cuda_direction_config_t const *hausdorff_configs,
                            cudaStream_t stream) {
-  queued_queries<0><<<dim3(1, scene.batch), 128, 0, stream>>>(
-      scene, queries, results, queue, config, nullptr);
-  queued_queries<1><<<dim3(4, scene.batch), 128, 0, stream>>>(
-      scene, queries, results, queue, config, nullptr);
-  queued_queries<2><<<dim3(1, scene.batch), 128, 0, stream>>>(
-      scene, queries, results, queue, {}, hausdorff_configs);
+  queued_queries<<<dim3(6, scene.batch), 128, 0, stream>>>(
+      scene, queries, results, queue, config, hausdorff_configs);
   auto error = cudaGetLastError();
   if (error != cudaSuccess)
     throw std::runtime_error(cudaGetErrorString(error));
