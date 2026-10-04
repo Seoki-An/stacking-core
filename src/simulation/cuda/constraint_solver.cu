@@ -73,13 +73,8 @@ __device__ float rhs_term(constraint_contact_ref_t c, int side, int a) {
 template <int Dim>
 __device__ void velocity(constraint_body_t &b,
                          constraint_contact_tile_t *contacts,
-                         int const *adjacency, float *rhs, float *matrix,
-                         int *failed) {
+                         int const *adjacency, float *rhs, int *failed) {
   unsigned lane = threadIdx.x & 31;
-  // Cooperatively stage the triangular factor before the lane-zero solve.
-  // The existing warp barrier below also publishes these shared-memory loads.
-  for (int k = lane; k < 36; k += 32)
-    matrix[k] = b.lower[k];
   float value = lane < 6 ? b.momentum[lane] : 0;
   if (b.count <= 4) {
     if (lane < 6)
@@ -108,18 +103,35 @@ __device__ void velocity(constraint_body_t &b,
     rhs[lane] = value;
   __syncwarp();
   if (lane == 0) {
+    // The factor and solution stay in registers (fully unrolled, constant
+    // indices). The operations and their order match the shared-memory solve.
+    float lower[6][6], x[6];
+#pragma unroll
     for (int r = 0; r < 6; ++r) {
-      float value = rhs[r];
+#pragma unroll
+      for (int k = 0; k <= r; ++k)
+        lower[r][k] = b.lower[6 * r + k];
+      x[r] = rhs[r];
+    }
+#pragma unroll
+    for (int r = 0; r < 6; ++r) {
+      float value = x[r];
+#pragma unroll
       for (int k = 0; k < r; ++k)
-        value -= matrix[6 * r + k] * rhs[k];
-      rhs[r] = value / matrix[6 * r + r];
+        value -= lower[r][k] * x[k];
+      x[r] = value / lower[r][r];
     }
+#pragma unroll
     for (int r = 5; r >= 0; --r) {
-      float value = rhs[r];
+      float value = x[r];
+#pragma unroll
       for (int k = r + 1; k < 6; ++k)
-        value -= matrix[6 * k + r] * rhs[k];
-      rhs[r] = value / matrix[6 * r + r];
+        value -= lower[k][r] * x[k];
+      x[r] = value / lower[r][r];
     }
+#pragma unroll
+    for (int r = 0; r < 6; ++r)
+      rhs[r] = x[r];
   }
   __syncwarp();
   if (lane < 6) {
@@ -176,7 +188,7 @@ template <int Dim> __global__ void solve(constraint_view_t v) {
     factorize<Dim>(bodies[n], contacts, adjacency, job.beta, matrix[warp],
                    &failed);
     if (!bodies[n].count)
-      velocity<Dim>(bodies[n], contacts, adjacency, rhs[warp], matrix[warp],
+      velocity<Dim>(bodies[n], contacts, adjacency, rhs[warp],
                     &failed);
   }
   __syncthreads();
@@ -237,7 +249,7 @@ template <int Dim> __global__ void solve(constraint_view_t v) {
     __syncthreads();
     for (int n = warp; n < job.bodies; n += warps)
       if (bodies[n].count)
-        velocity<Dim>(bodies[n], contacts, adjacency, rhs[warp], matrix[warp],
+        velocity<Dim>(bodies[n], contacts, adjacency, rhs[warp],
                       &failed);
     __syncthreads();
     for (int k = threadIdx.x; k < job.contacts; k += blockDim.x) {
@@ -303,8 +315,10 @@ template <int Dim> __global__ void solve(constraint_view_t v) {
       }
     }
     float previous_beta = job.beta;
+    // BlockReduce's internal barrier already orders every thread's reads of
+    // job.beta and failed before thread 0 updates them; the barrier below
+    // publishes the status and allows the next reduction to reuse scratch.
     auto total = Reduce(scratch).Reduce(metric, max_metrics_t{});
-    __syncthreads();
     if (threadIdx.x == 0) {
       job.iters = iter + 1;
       job.primal = total.primal;

@@ -1689,3 +1689,21 @@ nine-stone search gave identical poses, costs, statuses and diagnostics. With th
 application's 256-job chunks, native time fell from 19.30 to 15.66 seconds.
 Including the larger chunks, blocking readbacks fell from 62320 to 16333. See stacking-apps
 `docs/excavator-planning.md` for the end-to-end measurement.
+
+
+## Constraint solve and contact-query parallelism
+
+The SubADMM `solve` kernel spends each iteration in contact projection, per-body
+velocity solves, auxiliary/dual updates and a block reduction. Phase timing on
+real excavator search batches showed the lane-zero triangular solves reading the
+factor and right-hand side from shared memory one dependent access at a time.
+Lane 0 now keeps the factor and solution in registers, using the same operations
+in the same order, which cut the velocity phase from about 6000 to 3400 cycles
+per iteration. The barrier after the block reduction is removed: the reduction's
+internal barrier already orders the reads that thread 0's status update follows,
+and the remaining barrier publishes the status and protects reduction scratch.
+
+`simulation_contacts` drains each job's contact queue with 16 blocks instead of
+4; every query writes only its own result. Replaying 1275 recorded placements
+gave identical results with native time falling from 32.10 to 27.75 seconds.
+The iterative 4D friction projection remains about a quarter of each iteration.

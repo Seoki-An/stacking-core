@@ -498,7 +498,7 @@ void launch_contact_queries(scene_data_t scene, cuda_query_t const *queries,
                             contact_query_result_t *results,
                             query_queue_t queue, cudaStream_t stream) {
   if (scene.batch)
-    simulation_contacts<<<dim3(4, scene.batch), 128, 0, stream>>>(
+    simulation_contacts<<<dim3(16, scene.batch), 128, 0, stream>>>(
         scene, queries, results, queue);
 }
 void launch_queries(scene_data_t scene, cuda_query_t const *queries,
