@@ -72,6 +72,82 @@ cuda_simulation_status_e status(int s) {
     return cuda_simulation_status_e::invalid_job;
   }
 }
+// A graph lives for one phase, so every captured pointer, grid and sample
+// stride stays valid. Device status guards retain exact per-job stopping.
+void simulation_step(simulation_view_t view, cudaStream_t stream) {
+  simulation_prepare(view, stream);
+  launch_contact_queries(view.scene, view.queries, view.query_results,
+                         view.query_queue, stream);
+  simulation_assemble(view, stream);
+  solve_constraints(view.constraints, stream, 0);
+  simulation_integrate(view, stream);
+}
+class StepGraph {
+  cudaGraphExec_t exec_ = nullptr;
+
+public:
+  StepGraph() = default;
+  StepGraph(StepGraph const &) = delete;
+  StepGraph &operator=(StepGraph const &) = delete;
+  ~StepGraph() {
+    if (exec_)
+      cudaGraphExecDestroy(exec_);
+  }
+  void launch(simulation_view_t view, cudaStream_t stream) {
+    if (!exec_) {
+      cudaGraph_t graph = nullptr;
+      cudaGraphExec_t next = nullptr;
+      check(cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal),
+            "capture simulation steps");
+      try {
+        for (unsigned i = 0; i < 32; ++i) {
+          simulation_step(view, stream);
+          check(cudaGetLastError(), "capture simulation step");
+        }
+      } catch (...) {
+        cudaStreamEndCapture(stream, &graph);
+        if (graph)
+          cudaGraphDestroy(graph);
+        throw;
+      }
+      auto ended = cudaStreamEndCapture(stream, &graph);
+      if (ended != cudaSuccess) {
+        if (graph)
+          cudaGraphDestroy(graph);
+        check(ended, "end simulation capture");
+      }
+      auto instantiated = cudaGraphInstantiate(&next, graph, 0);
+      cudaGraphDestroy(graph);
+      if (instantiated != cudaSuccess && next)
+        cudaGraphExecDestroy(next);
+      check(instantiated, "instantiate simulation graph");
+      exec_ = next;
+    }
+    check(cudaGraphLaunch(exec_, stream), "launch simulation graph");
+  }
+};
+// Owned by one simulator and protected by its run mutex. Logical sizes are
+// refreshed on every call; only allocations survive between calls.
+struct simulation_scratch_t {
+  Buffer<constraint_job_t> jobs;
+  Buffer<constraint_body_t> nodes;
+  Buffer<constraint_contact_tile_t> contacts;
+  Buffer<int> adjacency;
+  Buffer<simulation_phase_device_t> phase_buffer;
+  Buffer<simulation_body_state_t> body_state;
+  Buffer<simulation_progress_t> progress_buffer;
+  Buffer<float> motion_integrals;
+  Buffer<cuda_query_t> query_buffer;
+  Buffer<contact_query_result_t> query_results;
+  Buffer<unsigned> query_active;
+  Buffer<unsigned> count_buffer;
+  Buffer<unsigned> query_indices;
+  Buffer<unsigned> query_counts;
+  Buffer<simulation_feature_t> features;
+  Buffer<simulation_warm_t> warm;
+  Buffer<cuda_body_t> samples;
+  Buffer<unsigned> sample_steps;
+};
 } // namespace
 class CudaSimulator::Impl {
 public:
@@ -80,6 +156,7 @@ public:
   CudaContext context;
   std::unique_ptr<CudaWorkspace> workspace;
   std::mutex mutex;
+  std::unique_ptr<simulation_scratch_t> scratch;
   Impl(cuda_capacity_t c, int d) : capacity(c), device(d), context(d) {
     validate_capacity(c);
     if (c.batch > 65535 || c.bodies > INT32_MAX || c.contacts > INT32_MAX / 2 ||
@@ -87,6 +164,15 @@ public:
       throw std::invalid_argument(
           "CUDA simulation capacity exceeds indexing limits");
     workspace = context.create_workspace(c);
+    scratch = std::make_unique<simulation_scratch_t>();
+  }
+  ~Impl() {
+    // Release reusable allocations on their owning device, before the context.
+    int previous = 0;
+    cudaGetDevice(&previous);
+    cudaSetDevice(device);
+    scratch.reset();
+    cudaSetDevice(previous);
   }
 };
 CudaSimulator::CudaSimulator(cuda_capacity_t c, int d)
@@ -134,13 +220,21 @@ CudaSimulator::run(std::span<cuda_simulation_problem_t const> problems) {
       auto const &phase = p.phases[phase_index];
       if (phase.continue_previous &&
           (!phase_index || phase.dt != p.phases[phase_index - 1].dt ||
-           phase.reset_motion || !phase.mobility.empty() ||
+           phase.reset_motion || !phase.mobility.empty() || phase.robustness ||
+           p.phases[phase_index - 1].robustness ||
            phase.monitored != p.phases[phase_index - 1].monitored ||
            phase.energy_threshold !=
                p.phases[phase_index - 1].energy_threshold))
         throw std::invalid_argument("continued CUDA phase requires the same "
                                     "dt, roles, monitored bodies and quiet "
                                     "energy criteria");
+      if (phase.robustness &&
+          (phase.monitored.size() != 1 || !phase.quiet_steps ||
+           !std::isfinite(phase.robustness->min_time) ||
+           !std::isfinite(phase.robustness->max_time) ||
+           phase.robustness->min_time < 0 ||
+           phase.robustness->max_time < phase.robustness->min_time))
+        throw std::invalid_argument("invalid CUDA robustness stopping rule");
       (void)pack(p.config, phase.dt);
       if (phase.steps > UINT32_MAX || phase.max_total_steps > UINT32_MAX ||
           phase.min_steps > UINT32_MAX ||
@@ -231,21 +325,38 @@ CudaSimulator::run(std::span<cuda_simulation_problem_t const> problems) {
     }
   }
   auto batch = problems.size(), tiles = (cap.contacts + 31) / 32;
-  Buffer<constraint_job_t> jobs(batch);
-  Buffer<constraint_body_t> nodes(checked_product(batch, cap.bodies));
-  Buffer<constraint_contact_tile_t> contacts(checked_product(batch, tiles));
-  Buffer<int> adjacency(checked_product(batch, cap.incidences));
-  Buffer<simulation_phase_device_t> phase_buffer(batch);
-  Buffer<simulation_body_state_t> body_state(
-      checked_product(batch, cap.bodies));
-  Buffer<simulation_progress_t> progress_buffer(batch);
-  Buffer<float> motion_integrals(checked_product(batch, cap.bodies));
-  Buffer<cuda_query_t> query_buffer(queries.size());
-  Buffer<contact_query_result_t> query_results(queries.size());
-  Buffer<unsigned> query_active(queries.size()), count_buffer(batch);
-  Buffer<unsigned> query_indices(queries.size()), query_counts(3 * batch);
-  Buffer<simulation_feature_t> features(queries.size());
-  Buffer<simulation_warm_t> warm(queries.size());
+  auto &jobs = impl_->scratch->jobs;
+  jobs.resize(batch);
+  auto &nodes = impl_->scratch->nodes;
+  nodes.resize(checked_product(batch, cap.bodies));
+  auto &contacts = impl_->scratch->contacts;
+  contacts.resize(checked_product(batch, tiles));
+  auto &adjacency = impl_->scratch->adjacency;
+  adjacency.resize(checked_product(batch, cap.incidences));
+  auto &phase_buffer = impl_->scratch->phase_buffer;
+  phase_buffer.resize(batch);
+  auto &body_state = impl_->scratch->body_state;
+  body_state.resize(checked_product(batch, cap.bodies));
+  auto &progress_buffer = impl_->scratch->progress_buffer;
+  progress_buffer.resize(batch);
+  auto &motion_integrals = impl_->scratch->motion_integrals;
+  motion_integrals.resize(checked_product(batch, cap.bodies));
+  auto &query_buffer = impl_->scratch->query_buffer;
+  query_buffer.resize(queries.size());
+  auto &query_results = impl_->scratch->query_results;
+  query_results.resize(queries.size());
+  auto &query_active = impl_->scratch->query_active;
+  query_active.resize(queries.size());
+  auto &count_buffer = impl_->scratch->count_buffer;
+  count_buffer.resize(batch);
+  auto &query_indices = impl_->scratch->query_indices;
+  query_indices.resize(queries.size());
+  auto &query_counts = impl_->scratch->query_counts;
+  query_counts.resize(3 * batch);
+  auto &features = impl_->scratch->features;
+  features.resize(queries.size());
+  auto &warm = impl_->scratch->warm;
+  warm.resize(queries.size());
   std::vector<cuda_body_t> final_bodies;
   std::vector<simulation_feature_t> final_features;
   std::vector<double> times(batch);
@@ -319,6 +430,14 @@ CudaSimulator::run(std::span<cuda_simulation_problem_t const> problems) {
         d.motion_limit = scalar(phase.motion_limit);
         d.reset_motion = phase.reset_motion;
         d.continue_previous = phase.continue_previous;
+        if (phase.robustness) {
+          d.robustness = 1;
+          d.metric_dt = phase.dt;
+          d.min_time = phase.robustness->min_time;
+          d.max_time = phase.robustness->max_time;
+          d.metric_energy_threshold = phase.energy_threshold;
+          d.metric_motion_limit = phase.motion_limit;
+        }
         steps = std::max(steps, d.steps);
         if (phase.sample_stride)
           sample_capacity =
@@ -336,6 +455,13 @@ CudaSimulator::run(std::span<cuda_simulation_problem_t const> problems) {
                   ? s.mobility == 2
                   : std::find(phase.monitored.begin(), phase.monitored.end(),
                               id) != phase.monitored.end();
+          if (phase.robustness && s.monitored) {
+            auto const &inertial = problems[j].scene->body(n).model().inertial();
+            s.mass = inertial.mass;
+            for (int row = 0; row < 3; ++row)
+              for (int col = 0; col < 3; ++col)
+                s.inertia[3 * row + col] = inertial.inertia(row, col);
+          }
           auto const &ratios =
               problems[j].config.contact.body_error_reduction_ratio;
           s.error_reduction =
@@ -344,9 +470,10 @@ CudaSimulator::run(std::span<cuda_simulation_problem_t const> problems) {
                          : problems[j].config.contact.error_reduction_ratio);
         }
       }
-      Buffer<cuda_body_t> samples(
-          checked_product(checked_product(batch, sample_capacity), cap.bodies));
-      Buffer<unsigned> sample_steps(checked_product(batch, sample_capacity));
+      auto &samples = impl_->scratch->samples;
+      samples.resize(checked_product(checked_product(batch, sample_capacity), cap.bodies));
+      auto &sample_steps = impl_->scratch->sample_steps;
+      sample_steps.resize(checked_product(batch, sample_capacity));
       // Downloads use rectangular sample storage, including unused slots.
       check(cudaMemsetAsync(samples.get(), 0, samples.bytes(), stream),
             "clear simulation samples");
@@ -359,13 +486,22 @@ CudaSimulator::run(std::span<cuda_simulation_problem_t const> problems) {
       phase_buffer.upload(phases, stream);
       body_state.upload(states, stream);
       simulation_begin(view, stream);
-      for (unsigned step = 0; step < steps; ++step) {
-        simulation_prepare(view, stream);
-        launch_contact_queries(scene, query_buffer.get(), query_results.get(),
-                               view.query_queue, stream);
-        simulation_assemble(view, stream);
-        solve_constraints(view.constraints, stream, 0);
-        simulation_integrate(view, stream);
+      StepGraph graph;
+      for (unsigned step = 0; step < steps;) {
+        auto remaining = steps - step;
+        if (remaining >= 32) {
+          graph.launch(view, stream);
+          step += 32;
+        } else {
+          for (; step < steps; ++step)
+            simulation_step(view, stream);
+        }
+        if (step < steps) {
+          auto completion = progress_buffer.download(stream);
+          if (std::none_of(completion.begin(), completion.end(),
+                           [](auto const &p) { return p.status == 0; }))
+            break;
+        }
       }
       check(cudaGetLastError(), "CUDA simulation timestep launch");
       auto previous = progress;
@@ -392,12 +528,19 @@ CudaSimulator::run(std::span<cuda_simulation_problem_t const> problems) {
              p.motion_integral,
              {sol.iters, sol.status == 1, sol.primal, sol.dual},
              p.unconverged_steps});
+        if (phases[j].robustness) {
+          auto &phase_result = results[j].phases.back();
+          phase_result.max_energy = p.robustness_energy;
+          phase_result.max_motion_integral = p.robustness_integral;
+          phase_result.settled_steps = p.settled_steps;
+        }
         for (std::size_t n = 0; n < problems[j].scene->bodyCount(); ++n)
           if (states[j * cap.bodies + n].monitored)
             results[j]
                 .phases.back()
                 .motion_integrals[problems[j].scene->body(n).id()] =
-                integrals[j * cap.bodies + n];
+                phases[j].robustness ? p.robustness_integral
+                                     : integrals[j * cap.bodies + n];
         for (std::size_t sample = 0; sample < p.samples; ++sample) {
           auto step = sampled_steps[j * sample_capacity + sample];
           results[j].samples.push_back(

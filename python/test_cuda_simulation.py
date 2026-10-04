@@ -83,6 +83,55 @@ class ConstraintBindingsTest(unittest.TestCase):
 
 
 
+
+
+class SimulatorReuseTest(unittest.TestCase):
+    def test_changing_batches_phases_samples_and_failure_recovery(self):
+        """Reusable storage and phase graphs must not leak prior jobs or samples."""
+        model = core.BodyModel.dsf(1, np.concatenate([np.eye(3), -np.eye(3)]) * .05,
+                                   mass=1., inertia=np.eye(3), sharpness=2)
+        scene = core.SceneSnapshot(1, [core.BodyInstance(
+            2, model, np.array([0., 0., 10., 0., 0., 0., 1.]))])
+        capacity = core.CudaCapacity.small(3)
+        simulator = core.CudaSimulator(capacity)
+
+        def problem(identifier, steps, stride, fail=False):
+            phase = core.CudaSimulationPhase()
+            phase.dt, phase.steps, phase.sample_stride = .002, steps, stride
+            phase.motion_limit = 1e-8 if fail else 0.
+            continuation = core.CudaSimulationPhase()
+            continuation.dt, continuation.steps = .002, 33
+            continuation.continue_previous = True
+            item = core.CudaSimulationProblem()
+            item.request_id, item.scene = identifier, scene
+            item.phases = [phase, continuation]
+            return item
+
+        def value(result):
+            return (result.status, result.snapshot.body_pose(2).tolist(),
+                    [(p.status, p.steps, p.quiet_steps, p.max_energy,
+                      p.max_motion_integral, dict(p.motion_integrals), p.unconverged_steps)
+                     for p in result.phases],
+                    [(s.phase, s.step, s.snapshot.body_pose(2).tolist()) for s in result.samples])
+
+        retained = []
+        for specs in [[(31, 3, False)],
+                      [(65, 1, False), (32, 5, True), (33, 0, False)],
+                      [(0, 0, False)], [(97, 2, False), (64, 7, False)],
+                      [(33, 0, False)]]:
+            problems = [problem(i, *spec) for i, spec in enumerate(specs)]
+            expected = core.CudaSimulator(capacity).run(problems)
+            actual = simulator.run(problems)
+            self.assertEqual([value(r) for r in actual], [value(r) for r in expected])
+            for old, saved in retained:
+                self.assertEqual(value(old), saved)
+            retained.extend((r, value(r)) for r in actual)
+        with self.assertRaises(ValueError):
+            simulator.run([problems[0], problems[0]])
+        self.assertEqual([value(r) for r in simulator.run(problems)],
+                         [value(r) for r in core.CudaSimulator(capacity).run(problems)])
+
+
 if __name__ == '__main__':
     if not core.cuda_capabilities()['devices']:
         sys.exit(77)

@@ -8,6 +8,10 @@
 #include <stacking_core/simulation/cuda_simulator.hpp>
 namespace stacking_core::python {
 void bind_cuda_simulation(nb::module_ &module) {
+  nb::class_<cuda_robustness_stopping_t>(module, "CudaRobustnessStopping")
+      .def(nb::init<>())
+      .def_rw("min_time", &cuda_robustness_stopping_t::min_time)
+      .def_rw("max_time", &cuda_robustness_stopping_t::max_time);
   nb::class_<cuda_simulation_phase_t>(module, "CudaSimulationPhase")
       .def(nb::init<>())
       .def_rw("dt", &cuda_simulation_phase_t::dt)
@@ -20,6 +24,7 @@ void bind_cuda_simulation(nb::module_ &module) {
       .def_rw("energy_threshold", &cuda_simulation_phase_t::energy_threshold)
       .def_rw("motion_limit", &cuda_simulation_phase_t::motion_limit)
       .def_rw("sample_stride", &cuda_simulation_phase_t::sample_stride)
+      .def_rw("robustness", &cuda_simulation_phase_t::robustness)
       .def_prop_rw(
           "mobility",
           [](cuda_simulation_phase_t const &p) {
@@ -70,6 +75,7 @@ void bind_cuda_simulation(nb::module_ &module) {
       .def_ro("status", &cuda_simulation_phase_result_t::status)
       .def_ro("steps", &cuda_simulation_phase_result_t::steps)
       .def_ro("quiet_steps", &cuda_simulation_phase_result_t::quiet_steps)
+      .def_ro("settled_steps", &cuda_simulation_phase_result_t::settled_steps)
       .def_ro("max_energy", &cuda_simulation_phase_result_t::max_energy)
       .def_ro("max_motion_integral",
               &cuda_simulation_phase_result_t::max_motion_integral)

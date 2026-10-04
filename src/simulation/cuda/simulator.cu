@@ -21,6 +21,39 @@ __device__ matrix_t inertia(cuda_model_t const &m) {
   auto R = rotation(m.body_from_inertial);
   return R * I * trans(R);
 }
+// Evaluate the Python robustness metric in FP64, from the same FP32 body
+// sample. Do not reuse the structural metric: its angular frame and arithmetic
+// are different. No change is made to physical integration or its precision.
+__device__ double robustness_energy(cuda_body_t const &body,
+                                    simulation_body_state_t const &state) {
+  double q[4];
+  for (int i = 0; i < 4; ++i)
+    q[i] = body.frame_from_body.value[i + 3];
+  // Host snapshot, pose construction, then quaternion_matrix normalization.
+  for (int repeat = 0; repeat < 3; ++repeat) {
+    double norm = sqrt((q[0]*q[0] + q[1]*q[1]) + (q[2]*q[2] + q[3]*q[3]));
+    for (double &value : q)
+      value /= norm;
+  }
+  double x=q[0], y=q[1], z=q[2], w=q[3];
+  double R[9] = {1-2*(y*y+z*z), 2*(x*y-z*w), 2*(x*z+y*w),
+                 2*(x*y+z*w), 1-2*(x*x+z*z), 2*(y*z-x*w),
+                 2*(x*z-y*w), 2*(y*z+x*w), 1-2*(x*x+y*y)};
+  double angular[3] = {}, linear_squared = 0;
+  for (int a = 0; a < 3; ++a) {
+    linear_squared += double(body.linear[a]) * body.linear[a];
+    for (int b = 0; b < 3; ++b)
+      angular[a] += R[3*b+a] * body.angular[b];
+  }
+  double rotational = 0;
+  for (int col = 0; col < 3; ++col) {
+    double product = 0;
+    for (int row = 0; row < 3; ++row)
+      product += angular[row] * state.inertia[3*row+col];
+    rotational += product * angular[col];
+  }
+  return (state.mass * linear_squared + rotational) / state.mass;
+}
 __global__ void begin(simulation_view_t v) {
   auto j = blockIdx.x;
   auto &progress = v.progress[j];
@@ -562,6 +595,13 @@ __global__ void integrate(simulation_view_t v) {
           atomicExch(&failed, 1);
       b.frame_from_body = pose;
     }
+    if (state.monitored && phase.robustness) {
+      // Validation guarantees exactly one monitored body per robustness job.
+      p.robustness_energy = robustness_energy(b, state);
+      p.robustness_integral += sqrt(fmax(p.robustness_energy, 0.)) * phase.metric_dt;
+      if (!isfinite(p.robustness_energy) || !isfinite(p.robustness_integral))
+        atomicExch(&failed, 1);
+    }
     if (state.monitored) {
       auto const &m = *v.scene.models[b.model].model;
       float energy =
@@ -602,20 +642,36 @@ __global__ void integrate(simulation_view_t v) {
       p.energy = fmaxf(p.energy, energies[t]);
       p.motion_integral = fmaxf(p.motion_integral, integrals[t]);
     }
-    if (p.energy < phase.energy_threshold) {
-      if (p.elapsed_steps > phase.min_steps)
-        ++p.quiet_steps;
-    } else
-      p.quiet_steps = 0;
-    if (failed)
-      p.status = 6;
-    else if (phase.motion_limit > 0 && p.motion_integral > phase.motion_limit)
-      p.status = 3;
-    else if (phase.quiet_steps && p.quiet_steps >= phase.quiet_steps &&
-             p.elapsed_steps > phase.min_steps)
-      p.status = 2;
-    else if (p.steps >= phase.steps)
-      p.status = 1;
+    if (phase.robustness) {
+      double elapsed = p.steps * phase.metric_dt;
+      bool quiet = p.robustness_energy < phase.metric_energy_threshold;
+      bool near_limit = p.robustness_integral > .9 * phase.metric_motion_limit;
+      p.settled_steps = quiet && elapsed > phase.min_time ? p.settled_steps + 1 : 0;
+      p.quiet_steps = (quiet || near_limit) && elapsed > phase.min_time ? p.quiet_steps + 1 : 0;
+      if (failed)
+        p.status = 6;
+      else if (p.robustness_integral > phase.metric_motion_limit)
+        p.status = 3;
+      else if (p.quiet_steps >= phase.quiet_steps)
+        p.status = 2;
+      else if (elapsed > phase.max_time || p.steps >= phase.steps)
+        p.status = 1;
+    } else {
+      if (p.energy < phase.energy_threshold) {
+        if (p.elapsed_steps > phase.min_steps)
+          ++p.quiet_steps;
+      } else
+        p.quiet_steps = 0;
+      if (failed)
+        p.status = 6;
+      else if (phase.motion_limit > 0 && p.motion_integral > phase.motion_limit)
+        p.status = 3;
+      else if (phase.quiet_steps && p.quiet_steps >= phase.quiet_steps &&
+               p.elapsed_steps > phase.min_steps)
+        p.status = 2;
+      else if (p.steps >= phase.steps)
+        p.status = 1;
+    }
   }
   __syncthreads();
   if (p.status <= 3 && phase.sample_stride &&

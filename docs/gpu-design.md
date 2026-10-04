@@ -754,13 +754,40 @@ integration, matching CPU simulation. A finite iteration-limit/stagnated solve
 is integrated as on CPU, with `unconverged_steps` reported explicitly.
 Numerical, geometry and capacity failures return no final snapshot for that job.
 
-There is no per-timestep state download or CPU simulation retry. Host code
-enqueues timestep kernels, downloads metrics/samples at phase boundaries and
-downloads final state once. Finished scenes are masked while the rest proceed;
-the host still enqueues the phase's maximum requested step count. Simulation
-scratch is allocated per call. Contact compaction/incidence assembly currently
-uses one GPU thread per scene in stable order. Kernel launch overhead, this
-assembly, and scratch reuse are candidates for subsequent profiling.
+An optional `phase.robustness = CudaRobustnessStopping()` provides the
+applications' single-body noisy-placement stopping rule. Set its `min_time`
+and `max_time`, and the phase's `energy_threshold`, `motion_limit`,
+`quiet_steps`, and one explicit `monitored` body. It uses FP64 mass/inertia and
+metric accumulation, the legacy extra `R.T @ angular` convention, and strict
+`step * dt > time` comparisons. Physical simulation remains FP32. Near-limit
+steps (`integral > 0.9 * motion_limit`) contribute to the stopping quiet count;
+`settled_steps` counts only genuinely low-energy steps after the minimum time.
+Motion-limit failure takes precedence when stop conditions coincide. This mode
+cannot continue or be continued by another phase. Ordinary structural stopping
+is unchanged.
+
+Use `sample_stride = 0` to return only the stopped final snapshot and metrics;
+robustness callers no longer need full-horizon sample histories. Nonzero strides
+still include the early final step. Python sample-replay tests cover strict time
+bounds, the near-limit shortcut, simultaneous motion/quiet conditions, and
+anisotropic inertia under rotated poses. FP64 device arithmetic is tested within
+floating-point tolerance; it is not a promise of bit-identical CPU arithmetic at
+arbitrarily close threshold boundaries.
+
+There is no per-timestep state download or CPU simulation retry. Simulation
+steps replay in CUDA Graph groups of 32. Host code checks progress between
+groups and stops submitting once every job has finished; a partial final group
+uses direct launches. Device status guards retain exact per-job stopping,
+including jobs that finish partway through a group. Metrics/samples download at
+phase boundaries, and final state downloads once. Each graph lives for one
+phase, so captured pointers, grids and sample strides cannot outlive that phase.
+
+Simulation scratch and sample allocations are reused by one simulator under its
+run mutex. Logical sizes reset on each call/phase and grow only when necessary;
+returned snapshots and samples own their data. Buffers are released on the
+owning CUDA device. Branch state still resets from explicit inputs on each call.
+Contact compaction/incidence assembly currently uses one GPU thread per scene
+in stable order; grouping launches does not change that work or solver math.
 
 The initial geometry dispatch supports DSFs up to the existing 64-node limit
 and planes; point geometry is rejected explicitly. Pair capacity bounds all

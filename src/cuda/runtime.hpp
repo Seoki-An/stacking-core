@@ -25,11 +25,21 @@ private:
 template <typename T> class Buffer {
 public:
   Buffer() = default;
-  explicit Buffer(std::size_t count) : count_(count) {
-    if (count)
-      check(cudaMalloc(reinterpret_cast<void **>(&data_),
+  explicit Buffer(std::size_t count) { resize(count); }
+  // Call only after prior accesses finish. Shrinking preserves the allocation,
+  // while downloads and uploads still use the requested logical size.
+  void resize(std::size_t count) {
+    if (count > capacity_) {
+      T *next = nullptr;
+      check(cudaMalloc(reinterpret_cast<void **>(&next),
                        cuda_detail::checked_product(count, sizeof(T))),
             "cudaMalloc");
+      if (data_)
+        cudaFree(data_);
+      data_ = next;
+      capacity_ = count;
+    }
+    count_ = count;
   }
   ~Buffer() {
     if (data_)
@@ -61,6 +71,6 @@ public:
 
 private:
   T *data_ = nullptr;
-  std::size_t count_ = 0;
+  std::size_t count_ = 0, capacity_ = 0;
 };
 } // namespace stacking_core::cuda_detail

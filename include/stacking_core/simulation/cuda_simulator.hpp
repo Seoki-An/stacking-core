@@ -10,6 +10,12 @@ namespace stacking_core {
 // Metrics and requested samples are downloaded at phase boundaries.
 // Empty mobility overrides preserve incoming roles. Independent phases reset
 // warm contacts and stopping metrics; motion resets only when requested.
+// Optional single-body robustness stopping. Uses FP64 model inertia, the legacy
+// R^T*w angular convention and strict physical-time comparisons. quiet_steps counts
+// energy-quiet OR near-motion-limit steps; settled_steps counts energy only.
+struct cuda_robustness_stopping_t {
+  Scalar min_time = 0, max_time = 1;
+};
 struct cuda_simulation_phase_t {
   Scalar dt = .01;
   std::size_t steps = 1;
@@ -29,6 +35,7 @@ struct cuda_simulation_phase_t {
   // Zero returns only the final snapshot. Otherwise sample every N steps
   // and always at phase completion, including early termination.
   std::size_t sample_stride = 0;
+  std::optional<cuda_robustness_stopping_t> robustness;
 };
 struct cuda_simulation_problem_t {
   std::uint64_t request_id = 0;
@@ -58,6 +65,7 @@ struct cuda_simulation_phase_result_t {
   simulation_solver_stats_t solver;
   std::size_t unconverged_steps = 0;
   std::map<EntityId, Scalar> motion_integrals;
+  std::size_t settled_steps = 0; // Energy-only count for robustness stopping.
 };
 struct cuda_simulation_geometry_failure_t {
   std::size_t phase = 0,

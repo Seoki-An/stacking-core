@@ -15,10 +15,14 @@ struct simulation_phase_device_t {
   unsigned steps = 0, min_steps = 0, quiet_steps = 0, sample_stride = 0;
   float energy_threshold = 0, motion_limit = 0;
   int reset_motion = 0, enabled = 0, continue_previous = 0;
+  int robustness = 0;
+  double metric_dt = 0, min_time = 0, max_time = 0;
+  double metric_energy_threshold = 0, metric_motion_limit = 0;
 };
 struct simulation_body_state_t {
   float error_reduction = .2f;
   int mobility = -1, monitored = 0;
+  double mass = 1, inertia[9] = {};
 };
 struct simulation_progress_t {
   // 0 running, 1 completed, 2 quiet, 3 motion limit, 4 capacity,
@@ -28,6 +32,8 @@ struct simulation_progress_t {
   unsigned steps = 0, elapsed_steps = 0, quiet_steps = 0, unconverged_steps = 0,
            samples = 0;
   float energy = 0, motion_integral = 0;
+  double robustness_energy = 0, robustness_integral = 0;
+  unsigned settled_steps = 0;
 };
 struct simulation_warm_t {
   int valid = 0;

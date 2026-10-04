@@ -7,6 +7,8 @@
 
 namespace stacking_core::cuda_detail {
 namespace {
+constexpr int threads = 256;
+constexpr int warps = threads / 32;
 struct metrics_t {
   float primal = 0, primal_scale = 0, dual = 0, dual_scale = 0;
 };
@@ -71,8 +73,13 @@ __device__ float rhs_term(constraint_contact_ref_t c, int side, int a) {
 template <int Dim>
 __device__ void velocity(constraint_body_t &b,
                          constraint_contact_tile_t *contacts,
-                         int const *adjacency, float *rhs, int *failed) {
+                         int const *adjacency, float *rhs, float *matrix,
+                         int *failed) {
   unsigned lane = threadIdx.x & 31;
+  // Cooperatively stage the triangular factor before the lane-zero solve.
+  // The existing warp barrier below also publishes these shared-memory loads.
+  for (int k = lane; k < 36; k += 32)
+    matrix[k] = b.lower[k];
   float value = lane < 6 ? b.momentum[lane] : 0;
   if (b.count <= 4) {
     if (lane < 6)
@@ -104,14 +111,14 @@ __device__ void velocity(constraint_body_t &b,
     for (int r = 0; r < 6; ++r) {
       float value = rhs[r];
       for (int k = 0; k < r; ++k)
-        value -= b.lower[6 * r + k] * rhs[k];
-      rhs[r] = value / b.lower[6 * r + r];
+        value -= matrix[6 * r + k] * rhs[k];
+      rhs[r] = value / matrix[6 * r + r];
     }
     for (int r = 5; r >= 0; --r) {
       float value = rhs[r];
       for (int k = r + 1; k < 6; ++k)
-        value -= b.lower[6 * k + r] * rhs[k];
-      rhs[r] = value / b.lower[6 * r + r];
+        value -= matrix[6 * k + r] * rhs[k];
+      rhs[r] = value / matrix[6 * r + r];
     }
   }
   __syncwarp();
@@ -129,9 +136,9 @@ template <int Dim> __global__ void solve(constraint_view_t v) {
   auto *bodies = v.bodies + blockIdx.x * v.body_capacity;
   auto *contacts = v.contacts + blockIdx.x * v.contact_tiles;
   auto *adjacency = v.adjacency + blockIdx.x * v.incidence_capacity;
-  using Reduce = cub::BlockReduce<metrics_t, 128>;
+  using Reduce = cub::BlockReduce<metrics_t, threads>;
   __shared__ typename Reduce::TempStorage scratch;
-  __shared__ float matrix[4][36], rhs[4][6];
+  __shared__ float matrix[warps][36], rhs[warps][6];
   __shared__ int failed;
   unsigned lane = threadIdx.x & 31, warp = threadIdx.x / 32;
   if (threadIdx.x == 0)
@@ -165,11 +172,12 @@ template <int Dim> __global__ void solve(constraint_view_t v) {
     }
   }
   __syncthreads();
-  for (int n = warp; n < job.bodies; n += 4) {
+  for (int n = warp; n < job.bodies; n += warps) {
     factorize<Dim>(bodies[n], contacts, adjacency, job.beta, matrix[warp],
                    &failed);
     if (!bodies[n].count)
-      velocity<Dim>(bodies[n], contacts, adjacency, rhs[warp], &failed);
+      velocity<Dim>(bodies[n], contacts, adjacency, rhs[warp], matrix[warp],
+                    &failed);
   }
   __syncthreads();
   if (threadIdx.x == 0) {
@@ -227,9 +235,10 @@ template <int Dim> __global__ void solve(constraint_view_t v) {
       }
     }
     __syncthreads();
-    for (int n = warp; n < job.bodies; n += 4)
+    for (int n = warp; n < job.bodies; n += warps)
       if (bodies[n].count)
-        velocity<Dim>(bodies[n], contacts, adjacency, rhs[warp], &failed);
+        velocity<Dim>(bodies[n], contacts, adjacency, rhs[warp], matrix[warp],
+                      &failed);
     __syncthreads();
     for (int k = threadIdx.x; k < job.contacts; k += blockDim.x) {
       auto c = contact_at(contacts, k);
@@ -249,7 +258,7 @@ template <int Dim> __global__ void solve(constraint_view_t v) {
     }
     // Per-body gathers avoid floating-point atomic scatters and preserve the
     // ordered momentum sum. Auxiliaries above are not read by this phase.
-    for (int n = warp; n < job.bodies; n += 4) {
+    for (int n = warp; n < job.bodies; n += warps) {
       auto const &b = bodies[n];
       float mv = 0;
       if (lane < 6 && b.count)
@@ -344,7 +353,7 @@ template <int Dim> __global__ void solve(constraint_view_t v) {
                                    c.impulse(r);
       }
       __syncthreads();
-      for (int n = warp; n < job.bodies; n += 4)
+      for (int n = warp; n < job.bodies; n += warps)
         if (bodies[n].count)
           factorize<Dim>(bodies[n], contacts, adjacency, job.beta, matrix[warp],
                          &failed);
@@ -356,9 +365,9 @@ template <int Dim> __global__ void solve(constraint_view_t v) {
 void solve_constraints(constraint_view_t view, cudaStream_t stream, int dim) {
   if (view.batch) {
     if (dim == 0 || dim == 3)
-      solve<3><<<view.batch, 128, 0, stream>>>(view);
+      solve<3><<<view.batch, threads, 0, stream>>>(view);
     if (dim == 0 || dim == 4)
-      solve<4><<<view.batch, 128, 0, stream>>>(view);
+      solve<4><<<view.batch, threads, 0, stream>>>(view);
   }
 }
 } // namespace stacking_core::cuda_detail
