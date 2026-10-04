@@ -10,6 +10,44 @@
 
 namespace stacking_core {
 using namespace cuda_detail;
+// One allocation per job/phase retains canonical poses and motion, without
+// per-timestep BodyInstance/model references or SceneSnapshot entity tables.
+struct cuda_simulation_sample_storage_t {
+  struct body_t {
+    pose_t pose;
+    motion_t motion;
+    mobility_e mobility;
+  };
+  std::shared_ptr<SceneSnapshot const> scene;
+  std::vector<body_t> bodies;
+};
+std::shared_ptr<SceneSnapshot const> cuda_simulation_sample_t::snapshot() const {
+  std::vector<BodyInstance> bodies;
+  bodies.reserve(storage->scene->bodyCount());
+  for (std::size_t n = 0; n < storage->scene->bodyCount(); ++n) {
+    auto const &original = storage->scene->body(n);
+    auto const &sample = storage->bodies.at(offset + n);
+    bodies.emplace_back(body_instance_config_t{original.id(), original.modelPtr(),
+                                               sample.pose, sample.motion, sample.mobility});
+  }
+  return std::make_shared<SceneSnapshot>(
+      scene_snapshot_config_t{storage->scene->frame(), std::move(bodies)});
+}
+pose_t const &cuda_simulation_sample_t::pose(EntityId id) const {
+  for (std::size_t n = 0; n < storage->scene->bodyCount(); ++n)
+    if (storage->scene->body(n).id() == id)
+      return storage->bodies.at(offset + n).pose;
+  throw std::out_of_range("sample does not contain the entity ID");
+}
+Eigen::Matrix<Scalar, Eigen::Dynamic, 7, Eigen::RowMajor>
+cuda_simulation_result_t::sample_poses(EntityId id) const {
+  Eigen::Matrix<Scalar, Eigen::Dynamic, 7, Eigen::RowMajor> poses(samples.size(), 7);
+  for (std::size_t i = 0; i < samples.size(); ++i) {
+    auto const &p = samples[i].pose(id);
+    poses.row(i) << p.position.transpose(), p.orientation.coeffs().transpose();
+  }
+  return poses;
+}
 namespace {
 simulation_config_device_t pack(simulation_config_t const &c, double dt) {
   simulation_detail::validate_simulation_config(c);
@@ -541,13 +579,30 @@ CudaSimulator::run(std::span<cuda_simulation_problem_t const> problems) {
                 .motion_integrals[problems[j].scene->body(n).id()] =
                 phases[j].robustness ? p.robustness_integral
                                      : integrals[j * cap.bodies + n];
-        for (std::size_t sample = 0; sample < p.samples; ++sample) {
-          auto step = sampled_steps[j * sample_capacity + sample];
-          results[j].samples.push_back(
-              {phase_index, step, times[j] + step * phases[j].config.dt,
-               snapshot(*problems[j].scene,
-                        sample_data.data() +
-                            (j * sample_capacity + sample) * cap.bodies)});
+        if (p.samples) {
+          auto storage = std::make_shared<cuda_simulation_sample_storage_t>();
+          storage->scene = problems[j].scene;
+          auto count = storage->scene->bodyCount();
+          storage->bodies.reserve(checked_product(p.samples, count));
+          for (std::size_t sample = 0; sample < p.samples; ++sample) {
+            auto offset = storage->bodies.size();
+            auto data = sample_data.data() + (j * sample_capacity + sample) * cap.bodies;
+            for (std::size_t n = 0; n < count; ++n) {
+              auto const &b = data[n];
+              auto const *v = b.frame_from_body.value;
+              Quaternion q(v[6], v[3], v[4], v[5]);
+              q.normalize(); // Match snapshot(): explicit normalization then pose_t.
+              pose_t pose{Vector3(v[0], v[1], v[2]), q};
+              motion_t motion{Vector3(b.linear[0], b.linear[1], b.linear[2]),
+                              Vector3(b.angular[0], b.angular[1], b.angular[2])};
+              if (!is_valid(pose) || !is_finite(motion))
+                throw std::invalid_argument("invalid CUDA sample pose or motion");
+              storage->bodies.push_back({pose, motion, static_cast<mobility_e>(b.mobility)});
+            }
+            auto step = sampled_steps[j * sample_capacity + sample];
+            results[j].samples.push_back(
+                {phase_index, step, times[j] + step * phases[j].config.dt, storage, offset});
+          }
         }
         times[j] += p.steps * phases[j].config.dt;
         if (p.status == 5 && p.failed_pair >= 0) {

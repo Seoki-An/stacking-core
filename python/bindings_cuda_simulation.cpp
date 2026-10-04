@@ -94,7 +94,7 @@ void bind_cuda_simulation(nb::module_ &module) {
       .def_ro("step", &cuda_simulation_sample_t::step)
       .def_ro("time", &cuda_simulation_sample_t::time)
       .def_prop_ro("snapshot", [](cuda_simulation_sample_t const &s) {
-        return python_scene_snapshot_t{s.snapshot};
+        return python_scene_snapshot_t{s.snapshot()};
       });
   nb::class_<cuda_simulation_geometry_failure_t>(
       module, "CudaSimulationGeometryFailure")
@@ -120,6 +120,16 @@ void bind_cuda_simulation(nb::module_ &module) {
       .def_ro("status", &cuda_simulation_result_t::status)
       .def_ro("phases", &cuda_simulation_result_t::phases)
       .def_ro("samples", &cuda_simulation_result_t::samples)
+      .def_prop_ro("sample_count", [](cuda_simulation_result_t const &r) { return r.samples.size(); })
+      .def_prop_ro("sample_times", [](cuda_simulation_result_t const &r) {
+        Eigen::VectorXd times(r.samples.size());
+        for (std::size_t i = 0; i < r.samples.size(); ++i)
+          times[i] = r.samples[i].time;
+        return times;
+      })
+      .def("sample_poses", [](cuda_simulation_result_t const &r, std::uint64_t id) {
+        return r.sample_poses(EntityId{id});
+      }, nb::arg("entity_id"), nb::call_guard<nb::gil_scoped_release>())
       .def_ro("geometry_failure", &cuda_simulation_result_t::geometry_failure)
       .def_prop_ro("snapshot",
                    [](cuda_simulation_result_t const &r) -> nb::object {

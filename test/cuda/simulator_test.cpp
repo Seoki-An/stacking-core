@@ -339,7 +339,7 @@ void run() {
     close(*one.snapshot, *out[j].snapshot, 1e-9);
   }
   require(out[0].samples.back().step == 30);
-  close(*out[0].samples.back().snapshot, *out[0].snapshot, 1e-9);
+  close(*out[0].samples.back().snapshot(), *out[0].snapshot, 1e-9);
   // Kinematic plane motion contributes to the constraint error and advances
   // its pose, while static bodies retain their incoming motion metadata.
   auto original = scene();

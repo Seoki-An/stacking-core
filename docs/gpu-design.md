@@ -1643,3 +1643,29 @@ The first complete milestone is batched posegen on the RTX 5060 Ti with the
 current mathematical behavior, bounded memory, explicit failures, and measured
 consumer throughput. The same infrastructure then supports GPU SubADMM without
 merging solver state into core or duplicating the canonical scene model.
+
+
+## Compact simulation sample storage
+
+Simulation now stores historical samples in owned job/phase numerical buffers,
+with canonical FP64 poses, motion and mobility. It constructs final and failure
+SceneSnapshots as before; historical C++ `sample.snapshot()` (Python
+`sample.snapshot`) reconstructs a canonical snapshot on demand. The buffers
+retain their scene/model references and survive later simulator calls or its
+destruction; they never alias reusable CUDA scratch storage.
+
+Python `result.sample_poses(entity_id)` returns an owned N-by-7 FP64 array;
+`sample_times` and `sample_count` expose timing and count without constructing
+sample snapshots. Explicit quaternion normalization followed by `pose_t`
+normalization matches the prior snapshot path exactly. GPU kernels, downloads,
+sampling policy and final snapshots are unchanged. C++ callers of the former
+sample snapshot field need to use the snapshot method and rebuild.
+
+The stacking-apps consumer uses bulk pose histories and defers Python pose-list
+construction. A matched nine-stone/49-inventory, 1024-iteration search measured
+175.74 to 164.30 seconds (6.054 to 6.476 evaluated nodes/s), with identical tree
+hashes, selected rewards and sample/step counts. Native wrapper time stayed near
+42 seconds, so this result does not establish faster GPU kernels. It is a
+single-seed application measurement. The native simulator regression and bulk
+sample tests pass; 80 recorded pose/motion/time/metric arrays match exactly
+between the original and compact-storage binaries.

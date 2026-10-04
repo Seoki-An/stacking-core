@@ -52,10 +52,15 @@ enum class cuda_simulation_status_e {
   numerical_failure,
   invalid_job
 };
+struct cuda_simulation_sample_storage_t;
 struct cuda_simulation_sample_t {
   std::size_t phase = 0, step = 0;
   Scalar time = 0;
-  std::shared_ptr<SceneSnapshot const> snapshot;
+  // Shared owned numerical history; snapshots are constructed only on request.
+  std::shared_ptr<cuda_simulation_sample_storage_t const> storage;
+  std::size_t offset = 0;
+  [[nodiscard]] std::shared_ptr<SceneSnapshot const> snapshot() const;
+  [[nodiscard]] pose_t const &pose(EntityId id) const;
 };
 struct cuda_simulation_phase_result_t {
   cuda_simulation_status_e status = cuda_simulation_status_e::complete;
@@ -90,6 +95,8 @@ struct cuda_simulation_result_t {
   std::vector<cuda_simulation_phase_result_t> phases;
   std::vector<cuda_simulation_sample_t> samples;
   std::optional<cuda_simulation_geometry_failure_t> geometry_failure;
+  [[nodiscard]] Eigen::Matrix<Scalar, Eigen::Dynamic, 7, Eigen::RowMajor>
+  sample_poses(EntityId id) const;
 };
 class CudaSimulator {
 public:
