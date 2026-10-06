@@ -1,4 +1,5 @@
 #pragma once
+#include <cmath>
 #include <cstdint>
 
 namespace stacking_core {
@@ -30,8 +31,10 @@ struct cuda_query_t {
   // Indices are relative to the uploaded job's SceneView and body model.
   std::uint32_t job = 0, first = 0, second = 0;
   std::uint32_t geometry_first = 0, geometry_second = 0;
+  // For ground, direction is the plane's upward normal. The plane is
+  // dot(direction, point) = bound; non-unit normals are normalized internally.
   float direction[3] = {0, 0, 1};
-  // Ground height, or oriented box face dot(direction, point) = bound.
+  // Ground plane offset, or oriented box face dot(direction, point) = bound.
   float bound = 0;
 };
 // success describes finite evaluation, not convergence of an optimized feature.
@@ -51,4 +54,23 @@ struct cuda_query_result_t {
   // Selected local geometry for compound supports/Hausdorff (first wins ties).
   std::uint32_t geometry_first = 0, geometry_second = 0;
 };
+
+// A finite contact with an unfinished direction search is not a validated
+// separation. Callers that gate physical handoff must check both fields.
+[[nodiscard]] inline bool cuda_contact_check_passed(
+    cuda_query_result_t const& result) {
+  return result.status == cuda_query_status_e::success &&
+         result.termination == cuda_termination_e::converged &&
+         std::isfinite(result.gap) &&
+         std::isfinite(result.residual) &&
+         std::isfinite(result.point_first[0]) &&
+         std::isfinite(result.point_first[1]) &&
+         std::isfinite(result.point_first[2]) &&
+         std::isfinite(result.point_second[0]) &&
+         std::isfinite(result.point_second[1]) &&
+         std::isfinite(result.point_second[2]) &&
+         std::isfinite(result.normal[0]) &&
+         std::isfinite(result.normal[1]) &&
+         std::isfinite(result.normal[2]);
+}
 } // namespace stacking_core

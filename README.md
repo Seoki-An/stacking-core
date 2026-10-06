@@ -2,6 +2,9 @@
 
 Refactored core library for the stacking project.
 
+The proposed [scene identification design](docs/scene-identification-design.md)
+describes joint scan fitting and DSF physical validation for placed stacks.
+
 The [GPU design](docs/gpu-design.md) and
 [posegen workload baseline](benchmarks/README.md) describe the planned CUDA path
 and its measured CPU reference. Optional [CUDA batch preparation](docs/gpu-design.md#implemented-cuda-infrastructure-step-2)
@@ -31,18 +34,83 @@ find_package(stacking-core CONFIG REQUIRED)
 target_link_libraries(my-core-target PRIVATE stacking-core::core)
 target_link_libraries(my-simulator PRIVATE stacking-core::simulation)
 target_link_libraries(my-pose-generator PRIVATE stacking-core::posegen)
+target_link_libraries(my-scene-evaluator PRIVATE stacking-core::sceneid)
 target_link_libraries(my-planner PRIVATE stacking-core::planner)
 target_link_libraries(
   my-excavator-planner PRIVATE stacking-core::planner-excavator)
 ```
 
-`stacking-core::simulation`, `stacking-core::posegen`, and
-`stacking-core::planner` each depend on `stacking-core::core`. The convenience
+`stacking-core::simulation`, `stacking-core::posegen`,
+`stacking-core::sceneid`, and `stacking-core::planner` each depend on
+`stacking-core::core`. The convenience
 target `stacking-core::stacking-core` links the general-purpose modules.
 
 `stacking-core::planner-excavator` is an optional model-specific extension. It
 is deliberately not linked by `stacking-core::planner` or the convenience
 target.
+
+## Scene identification foundation
+
+`stacking-core::sceneid` provides a typed scene/scan problem,
+`evaluate_sceneid_scan()` for a capped Huber mesh-sample fit, and
+`screen_sceneid_gaps()` for a full-snapshot numerical penetration screen.
+`SceneIdentifier::solve()` alternates ICP and physical proximal steps with
+relative-pose consensus. Rotational disagreement uses the shortest
+`Log(R_physical^T R_icp)` vector; the multiplier is stored in the trivialized
+dual of scene translation and body rotation. The ICP step uses fixed-chart updates,
+Huber-weighted correspondences, a trust radius, and actual-objective
+acceptance. The physical step optimizes all listed stones jointly, restores
+initial overlap when possible, and accepts a pose only after a fresh numerical
+DSF gap screen. It re-solves 3D friction-cone forces for each trial; equilibrium
+and complementarity are soft costs. The multiplier changes only after both
+subproblems converge. `identified` requires pose consensus, placed-stone
+inliers and pose information, final scan fit, and a full-snapshot numerical
+gap screen. The lower-level
+`solve_sceneid_icp_proximal()` and `solve_sceneid_physical_proximal()` take an
+explicit chart seed, the other block's poses, a dual covector, and initial
+coordinates.
+The optional `stacking-core::sceneid-cuda` target keeps the scan and body-frame
+mesh samples on the GPU. `SceneIdCudaScan(problem, config)` reuses those buffers
+across `evaluate(poses)` calls and throughout `solve()`, rebuilding a spatial
+hash as poses change. It returns exact nearest samples inside the outlier
+cutoff; outlier match distances are infinite because their exact distance does
+not affect the capped loss. Python exposes this path through `SceneIdCudaScan`
+and `evaluate_sceneid_scan_cuda()`.
+
+```python
+surfaces = {
+    entity: SceneIdSurface(samples_nx3[entity], body_from_surface[entity])
+    for entity in placed_ids
+}
+problem = SceneIdProblem(
+    scene=view,
+    observation_frame=view.frame_id,
+    observation=cloud_nx3,
+    ground_entity=ground_id,
+    ground_geometry=ground_geometry_id,
+    placed=placed_id,
+    stones=[SceneIdStone(entity, surfaces[entity]) for entity in placed_ids],
+)
+diagnostics = evaluate_sceneid(problem, SceneIdConfig())
+proposal = SceneIdentifier(SceneIdConfig()).solve(problem)
+```
+
+`proposal.proposed_poses` is ordered like `problem.stones`, and
+`proposal.proposed_scan` evaluates those final proposed poses. `snapshot` is
+present only for `identified`; it copies the full input snapshot and clears
+estimated stones' motion. `proposal.evidence` reports per-stone inliers,
+pose information and whether a hidden stone was carried by its prior. A large
+soft force residual raises `support_warning` without rejecting the snapshot.
+The physical objective currently uses CPU finite
+differences of the re-solved force cost, so this remains a baseline for small
+scenes. The CPU scan still checks every surface sample per observed point. On a
+synthetic 6,400-point, 6,400-sample workload, one CPU scan took 33.27 ms and a
+reused CUDA scan took 0.27 ms per evaluation on an RTX 5060 Ti. Run
+`PYTHONPATH=build-cuda/python python benchmarks/sceneid_scan.py` to reproduce
+that repeated-evaluation measurement; it excludes CUDA context construction.
+The gap screen uses the core narrow phase to support tilted planes;
+its current contact-direction search has no convergence certificate. The
+consumer still needs a short rollout and review before replanning.
 
 ## Python bindings
 
@@ -53,6 +121,12 @@ statistics:
 ```bash
 python -m pip install -e python
 ```
+
+After changing C++ bindings, rerun this command to rebuild the native
+extension used by an editable install. Updating `python/stacking_core/__init__.py`
+alone does not rebuild `_native`. The editable build stages the extension and
+atomically replaces the installed file so an open application can finish using
+the previous binary.
 
 Pip builds automatically include the CUDA module when `nvcc` is on `PATH` or
 `CUDACXX` specifies a CUDA compiler. Without either, they build CPU-only.

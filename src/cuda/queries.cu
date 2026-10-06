@@ -90,12 +90,18 @@ __device__ __forceinline__ void evaluate_support(scene_data_t scene,
   auto const &body = scene.bodies[q.job * scene.body_capacity + q.first];
   auto model = scene.models[body.model];
   auto dir = vec(q.direction[0], q.direction[1], q.direction[2]);
-  if (q.kind == cuda_query_kind_e::ground)
-    dir = vec(0, 0, -1);
   if (!finite(dir) || !isfinite(norm(dir)) || norm(dir) == 0 ||
       !isfinite(q.bound)) {
     status(out, cuda_query_status_e::invalid_input);
     return;
+  }
+  float bound = q.bound;
+  auto normal = dir;
+  if (q.kind == cuda_query_kind_e::ground) {
+    float const length = norm(normal);
+    normal = normal * (1.f / length);
+    bound /= length;
+    dir = -normal; // Minimum support in the plane normal direction.
   }
   support_result_t s;
   if (q.kind == cuda_query_kind_e::body_support ||
@@ -127,7 +133,7 @@ __device__ __forceinline__ void evaluate_support(scene_data_t scene,
   }
   unsigned lane = threadIdx.x & 31;
   float gap = q.kind == cuda_query_kind_e::ground
-                  ? s.point(2) - q.bound
+                  ? dot(normal, s.point) - bound
                   : (q.kind == cuda_query_kind_e::box
                          ? fmaxf(0.f, dot(dir, s.point) - q.bound)
                          : 0.f);
@@ -137,7 +143,7 @@ __device__ __forceinline__ void evaluate_support(scene_data_t scene,
     out.geometry_first = s.geometry;
     for (int r = 0; r < 3; ++r) {
       out.point_first[r] = s.point(r);
-      out.normal[r] = dir(r);
+      out.normal[r] = q.kind == cuda_query_kind_e::ground ? normal(r) : dir(r);
     }
   }
 #pragma unroll
@@ -153,7 +159,7 @@ __device__ __forceinline__ void evaluate_support(scene_data_t scene,
       out.d_point_first[r * 12 + lane] = column(r);
     float dg =
         q.kind == cuda_query_kind_e::ground
-            ? column(2)
+            ? dot(normal, column)
             : (q.kind == cuda_query_kind_e::box && gap > 0 ? dot(dir, column)
                                                            : 0.f);
     out.d_gap[lane] = dg;

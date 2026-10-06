@@ -18,10 +18,87 @@ def identity_pose(z: float = 0.0) -> np.ndarray:
 
 
 class SimulationBindingsTest(unittest.TestCase):
+    def test_sceneid_scan_and_gap_screen(self) -> None:
+        nodes = np.array(
+            [[x, y, z] for x in (-0.4, 0.4)
+             for y in (-0.4, 0.4) for z in (-0.4, 0.4)]
+        )
+        stone = stacking_core.BodyModel.dsf(1, nodes, 1.0, np.eye(3))
+        ground = stacking_core.BodyModel.plane(2)
+        scene = stacking_core.SceneSnapshot(
+            7,
+            [
+                stacking_core.BodyInstance(
+                    0, ground, identity_pose(),
+                    mobility=stacking_core.Mobility.STATIC,
+                ),
+                stacking_core.BodyInstance(1, stone, identity_pose(0.5)),
+            ],
+        )
+        surface = stacking_core.SceneIdSurface(
+            np.array([[0.0, 0.0, 0.0]]), identity_pose(0.5)
+        )
+        problem = stacking_core.SceneIdProblem(
+            stacking_core.SceneView(scene, [0, 1]), 7,
+            np.array([[0.0, 0.0, 1.0], [9.0, 0.0, 0.0]]),
+            0, 1, 1, [stacking_core.SceneIdStone(1, surface)],
+        )
+        config = stacking_core.SceneIdConfig()
+        result = stacking_core.evaluate_sceneid(problem, config)
+        self.assertEqual(result.scan.matches[0].entity_id, 1)
+        self.assertIsNone(result.scan.matches[1].entity_id)
+        self.assertEqual(result.scan.stones[0].inliers, 1)
+        self.assertTrue(result.gaps.nonpenetrating)
+
+        poses = np.array([identity_pose(0.2)])
+        penetrated = stacking_core.evaluate_sceneid(problem, config, poses)
+        self.assertFalse(penetrated.gaps.nonpenetrating)
+        self.assertGreater(len(penetrated.gaps.contacts), 0)
+
+        proposal = stacking_core.SceneIdentifier(config).solve(problem)
+        self.assertEqual(proposal.status,
+                         stacking_core.SceneIdStatus.INSUFFICIENT_OBSERVATION)
+        self.assertIsNone(proposal.snapshot)
+        self.assertTrue(proposal.gap_screen.nonpenetrating)
+        self.assertEqual(proposal.entity_ids, [1])
+        self.assertEqual(proposal.icp.status,
+                         stacking_core.SceneIdIcpStatus.CONVERGED)
+        self.assertEqual(proposal.physical.status,
+                         stacking_core.SceneIdPhysicalStatus.CONVERGED)
+        self.assertTrue(proposal.physical.gaps.nonpenetrating)
+        self.assertTrue(proposal.physical.force_solver.converged)
+        self.assertEqual(proposal.proposed_scan.stones[0].inliers, 1)
+        np.testing.assert_allclose(proposal.proposed_poses[0], identity_pose(0.5))
+
+        samples = np.array([
+            [0.0, 0.0, 0.5], [0.2, 0.0, 0.5],
+            [0.0, 0.2, 0.5], [0.2, 0.2, 0.6],
+        ])
+        visible = stacking_core.SceneIdProblem(
+            stacking_core.SceneView(scene, [0, 1]), 7,
+            samples + np.array([0.0, 0.0, 0.5]),
+            0, 1, 1,
+            [stacking_core.SceneIdStone(
+                1, stacking_core.SceneIdSurface(samples))],
+        )
+        config.scan_sigma = 0.1
+        config.outlier_cutoff = 0.25
+        config.reference_scan_points = 4.0
+        accepted = stacking_core.SceneIdentifier(config).solve(visible)
+        self.assertEqual(accepted.status, stacking_core.SceneIdStatus.IDENTIFIED)
+        self.assertTrue(accepted.consensus.converged)
+        self.assertEqual(len(accepted.consensus.multiplier), 1)
+        self.assertEqual(accepted.placed_evidence.inliers, 4)
+        self.assertFalse(accepted.evidence[0].prior_carried)
+        self.assertIsNotNone(accepted.snapshot)
+        np.testing.assert_allclose(accepted.snapshot.body_pose(1),
+                                   identity_pose(0.5))
+
     def test_cuda_capabilities_match_available_backends(self):
         info = stacking_core.cuda_capabilities()
         self.assertEqual(info['posegen_solve'], info['compiled'])
         self.assertEqual(info['posegen_experimental'], info['compiled'])
+        self.assertEqual(info['sceneid_scan'], info['compiled'])
         self.assertEqual(info['simulation_solve'], info['compiled'])
         self.assertEqual(info['simulation_constraints_3d'], info['compiled'])
         self.assertEqual(info['compiled'], hasattr(stacking_core, 'CudaContext'))

@@ -16,6 +16,7 @@ void bind_cuda(nb::module_& module) {
     nb::dict result;
     result["posegen_solve"] = false;
     result["posegen_experimental"] = false;
+    result["sceneid_scan"] = false;
     result["simulation_solve"] = false;
     result["simulation_constraints_3d"] = false;
     result["simulation_experimental"] = false;
@@ -30,6 +31,7 @@ void bind_cuda(nb::module_& module) {
     result["simulation_experimental"] = true;
     result["simulation_contacts_4d"] = true;
     result["posegen_experimental"] = true;
+    result["sceneid_scan"] = true;
     result["batch_preparation"] = true;
     result["geometry_queries"] = true;
     result["force_graph_solve"] = true;

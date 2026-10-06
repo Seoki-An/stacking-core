@@ -1,10 +1,13 @@
 add_subdirectory(core)
+add_subdirectory(contact_force)
 add_subdirectory(simulation)
 add_subdirectory(posegen)
+add_subdirectory(sceneid)
 add_subdirectory(planner)
 if(STACKING_CORE_ENABLE_CUDA)
   add_subdirectory(cuda)
   add_subdirectory(posegen/cuda)
+  add_subdirectory(sceneid/cuda)
   add_subdirectory(simulation/cuda)
 endif()
 
@@ -16,6 +19,7 @@ target_link_libraries(
   INTERFACE
     stacking-core-simulation
     stacking-core-posegen
+    stacking-core-sceneid
     stacking-core-planner
 )
 set_target_properties(stacking-core PROPERTIES EXPORT_NAME stacking-core)

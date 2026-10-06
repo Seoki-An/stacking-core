@@ -20,6 +20,7 @@ nanobind_add_module(
   bindings_cuda_simulation.cpp
   bindings_simulation.cpp
   bindings_scene.cpp
+  bindings_sceneid.cpp
   bindings_kinematics.cpp
   bindings_planner_types.cpp
   bindings_planner_grasp.cpp
@@ -33,11 +34,14 @@ target_link_libraries(
   PRIVATE
     stacking-core-simulation
     stacking-core-posegen
+    stacking-core-sceneid
     stacking-core-planner
     stacking-core-planner-excavator
 )
 if(STACKING_CORE_ENABLE_CUDA)
-  target_link_libraries(stacking-core-python PRIVATE stacking-core-posegen-cuda stacking-core-simulation-cuda)
+  target_link_libraries(stacking-core-python PRIVATE
+    stacking-core-posegen-cuda stacking-core-sceneid-cuda
+    stacking-core-simulation-cuda)
   target_compile_definitions(stacking-core-python PRIVATE STACKING_CORE_ENABLE_CUDA=1)
 endif()
 set(

@@ -1,4 +1,4 @@
-#include "cone_qp.hpp"
+#include <stacking_core/contact_force/cone_qp.hpp>
 
 #include <stacking_core/optimization/truncated_conjugate_gradient.hpp>
 
@@ -11,7 +11,7 @@
 #include <limits>
 #include <vector>
 
-namespace stacking_core::posegen_detail {
+namespace stacking_core {
 
 namespace {
 
@@ -27,7 +27,7 @@ Scalar constraint(
     friction * block[2];
 }
 
-bool interior(cone_qp_problem_t const& problem, Eigen::VectorXd const& f) {
+bool interior(contact_cone_qp_t const& problem, Eigen::VectorXd const& f) {
   for (std::size_t e = 0; e < problem.friction.size(); ++e) {
     if (!(constraint(f, e, problem.friction[e], problem.eps) < 0.0)) {
       return false;
@@ -37,7 +37,7 @@ bool interior(cone_qp_problem_t const& problem, Eigen::VectorXd const& f) {
 }
 
 // Purely normal forces sit strictly inside every cone regardless of friction.
-Eigen::VectorXd interior_start(cone_qp_problem_t const& problem) {
+Eigen::VectorXd interior_start(contact_cone_qp_t const& problem) {
   Eigen::VectorXd f = Eigen::VectorXd::Zero(
     static_cast<Eigen::Index>(3 * problem.friction.size()));
   for (std::size_t e = 0; e < problem.friction.size(); ++e) {
@@ -80,7 +80,7 @@ struct newton_matrix_t {
   std::vector<Matrix3> hessian_diagonal;
   std::vector<Eigen::Index> diagonal_index;
 
-  explicit newton_matrix_t(cone_qp_problem_t const& problem) {
+  explicit newton_matrix_t(contact_cone_qp_t const& problem) {
     std::size_t const count = problem.friction.size();
     Eigen::Index const dim = static_cast<Eigen::Index>(3 * count);
     std::vector<Eigen::Triplet<Scalar>> triplets;
@@ -178,13 +178,13 @@ struct scaled_operator_t {
 
 }  // namespace
 
-posegen_force_solver_stats_t solve_cone_qp(
-  cone_qp_problem_t const& problem,
+contact_force_stats_t solve_contact_cone_qp(
+  contact_cone_qp_t const& problem,
   Eigen::VectorXd& forces,
-  posegen_force_solver_config_t const& config) {
+  contact_force_config_t const& config) {
   std::size_t const count = problem.friction.size();
   Eigen::Index const dim = static_cast<Eigen::Index>(3 * count);
-  posegen_force_solver_stats_t stats;
+  contact_force_stats_t stats;
   if (count == 0) {
     forces.resize(0);
     stats.converged = true;
@@ -333,11 +333,11 @@ posegen_force_solver_stats_t solve_cone_qp(
   return stats;
 }
 
-posegen_force_solver_stats_t solve_cone_alm(
-  cone_qp_problem_t const& problem,
+contact_force_stats_t solve_contact_cone_alm(
+  contact_cone_qp_t const& problem,
   Eigen::VectorXd& forces,
   Eigen::VectorXd& multipliers,
-  posegen_force_solver_config_t const& config) {
+  contact_force_config_t const& config) {
   // The penalty grows whenever an outer iteration fails to shrink the primal
   // residual by `feasibility_decrease`.
   constexpr Scalar penalty_init = 10.0;
@@ -355,7 +355,7 @@ posegen_force_solver_stats_t solve_cone_alm(
 
   std::size_t const count = problem.friction.size();
   Eigen::Index const dim = static_cast<Eigen::Index>(3 * count);
-  posegen_force_solver_stats_t stats;
+  contact_force_stats_t stats;
   if (count == 0) {
     forces.resize(0);
     multipliers.resize(0);
@@ -481,4 +481,4 @@ posegen_force_solver_stats_t solve_cone_alm(
   return stats;
 }
 
-}  // namespace stacking_core::posegen_detail
+}  // namespace stacking_core

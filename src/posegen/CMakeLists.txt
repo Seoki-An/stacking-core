@@ -5,7 +5,6 @@ target_sources(
   stacking-core-posegen
   PRIVATE
     force_graph.cpp
-    cone_qp.cpp
     objective.cpp
     pose_generator.cpp
 )
@@ -14,6 +13,7 @@ target_compile_features(stacking-core-posegen PUBLIC cxx_std_20)
 target_link_libraries(
   stacking-core-posegen
   PUBLIC stacking-core-core
+  PRIVATE stacking-core-contact-force
 )
 set_target_properties(
   stacking-core-posegen

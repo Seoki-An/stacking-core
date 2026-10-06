@@ -27,6 +27,16 @@ __all__ = [
     "PosegenHausdorffConfig", "PosegenObjectiveConfig", "PosegenProblem",
     "PosegenResult", "PosegenProfile", "PosegenEvaluationProfile", "PosegenSolverStats", "PosegenTrustRegionConfig",
     "RegraspConfig", "RegraspProblem", "RobotState", "SceneSnapshot",
+    "SceneIdConfig", "SceneIdConsensus", "SceneIdEvidence",
+    "SceneIdEvaluation", "SceneIdGapEvaluation",
+    "SceneIdIcpProxResult", "SceneIdIcpStatus", "SceneIdentifier",
+    "SceneIdForceContact", "SceneIdForceSolverConfig",
+    "SceneIdForceSolverStats",
+    "SceneIdPhysicalProxResult", "SceneIdPhysicalStatus",
+    "SceneIdResult", "SceneIdStatus",
+    "SceneIdProblem", "SceneIdScanEvaluation", "SceneIdScanMatch",
+    "SceneIdStone", "SceneIdStoneFit", "SceneIdSurface", "evaluate_sceneid",
+    "evaluate_sceneid_scan",
     "SceneView", "SimulationConfig", "SimulationResult", "Simulator",
     "SolveStatus", "SolverConfig", "SolverStats", "StablePoseConfig",
     "Trajectory", "TrajectorySample", "UrdfModel", "load_urdf_model",
@@ -53,3 +63,8 @@ if hasattr(_native, "CudaContext"):
                    "CudaForceProblem", "CudaForceStatus", "CudaForceResult", "CudaForceSolver", "CudaPosegenStatus", "CudaPosegenResult", "CudaPoseGenerator"]
     __all__ += _cuda_names
     globals().update({name: getattr(_native, name) for name in _cuda_names})
+
+if hasattr(_native, "evaluate_sceneid_scan_cuda"):
+    __all__.extend(("SceneIdCudaScan", "evaluate_sceneid_scan_cuda"))
+    SceneIdCudaScan = _native.SceneIdCudaScan
+    evaluate_sceneid_scan_cuda = _native.evaluate_sceneid_scan_cuda

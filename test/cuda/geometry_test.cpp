@@ -362,7 +362,9 @@ void synthetic() {
   ground.first = 1;
   ground.bound = .2;
   auto g = query(*w, ground);
+  require(cuda_contact_check_passed(g));
   near(g.gap, g.point_first[2] - .2, 1e-6);
+  near(g.normal[2], 1, 1e-6);
   for (int c = 0; c < 6; ++c)
     near(g.d_gap[c], g.d_point_first[24 + c], 1e-6);
   cuda_query_t box;
@@ -387,6 +389,25 @@ void synthetic() {
     }
     upload(*w, scene);
   }
+  ground.direction[0] = 1;
+  ground.direction[1] = 0;
+  ground.direction[2] = 1;
+  ground.bound = .2;
+  g = query(*w, ground);
+  require(cuda_contact_check_passed(g));
+  near(g.gap, (g.point_first[0] + g.point_first[2] - .2) /
+              std::sqrt(2.), 2e-6);
+  near(g.normal[0], 1 / std::sqrt(2.), 1e-6);
+  for (int c = 0; c < 6; ++c)
+    near(g.d_gap[c], (g.d_point_first[c] + g.d_point_first[24 + c]) /
+                         std::sqrt(2.), 2e-6);
+  auto scaled = ground;
+  for (float &component : scaled.direction) component *= 2;
+  scaled.bound *= 2;
+  near(query(*w, scaled).gap, g.gap, 2e-6);
+  ground.direction[0] = 0;
+  ground.direction[2] = 0;
+  require(query(*w, ground).status == cuda_query_status_e::invalid_input);
   box.bound = 100;
   require(query(*w, box).gap == 0);
   auto bad = contact;
@@ -397,7 +418,9 @@ void synthetic() {
   require(query(*w, bad).status == cuda_query_status_e::inactive_job);
   tight.max_iters = 1;
   tight.dir_tol = 1e-14;
-  require(query(*w, contact, tight).termination == cuda_termination_e::iteration_limit);
+  auto unfinished = query(*w, contact, tight);
+  require(unfinished.termination == cuda_termination_e::iteration_limit);
+  require(!cuda_contact_check_passed(unfinished));
   // A CPU overlap narrower than an FP32 ulp must survive the broad phase.
   double span = a->boundingVolume().maximum().x() - a->boundingVolume().minimum().x();
   auto touching = make_scene(
