@@ -27,14 +27,13 @@ bool positive(Scalar value) {
 bool valid_outer_config(sceneid_config_t const& config) {
   return config.consensus_max_iterations > 0 &&
     positive(config.pose_length_scale) &&
-    positive(config.consensus_penalty) &&
     positive(config.consensus_primal_tolerance) &&
     positive(config.consensus_dual_tolerance) &&
     config.min_placed_inliers > 0 &&
     std::isfinite(config.min_placed_information) &&
     config.min_placed_information >= 0.0 &&
     positive(config.max_placed_rmse_sigma) &&
-    positive(config.max_scan_loss);
+    positive(config.max_mean_scan_cost);
 }
 
 sceneid_status_e icp_failure(sceneid_icp_status_e status) {
@@ -84,6 +83,31 @@ void update_proposal(
       break;
     }
   }
+}
+
+// The penalty balances the two blocks it couples: the geometric mean of the
+// average scan and prior stiffness per stone, both in the pose metric's scaled
+// coordinates. Without scan evidence only the prior is stiff.
+Scalar consensus_penalty(
+  sceneid_problem_t const& problem, sceneid_config_t const& config,
+  std::span<pose_t const> poses, sceneid_scan_evaluation_t const& scan) {
+  auto const information =
+    sceneid_detail::scan_information(problem, config, poses, scan);
+  Scalar const length_sq = config.pose_length_scale * config.pose_length_scale;
+  Scalar scan_stiffness = 0.0;
+  Scalar prior_stiffness = 0.0;
+  for (std::size_t i = 0; i < problem.stones.size(); ++i) {
+    sceneid_stone_t const& stone = problem.stones[i];
+    scan_stiffness += information[i].trace();
+    prior_stiffness +=
+      3.0 * length_sq / (stone.translation_sigma * stone.translation_sigma) +
+      3.0 / (stone.rotation_sigma * stone.rotation_sigma);
+  }
+  Scalar const entries = 6.0 * static_cast<Scalar>(problem.stones.size());
+  scan_stiffness /= entries;
+  prior_stiffness /= entries;
+  return scan_stiffness > 0.0 ? std::sqrt(scan_stiffness * prior_stiffness) :
+                                prior_stiffness;
 }
 
 Scalar dual_norm(
@@ -167,17 +191,19 @@ sceneid_result_t SceneIdentifier::solve(
     vectors_t x(seed.size(), Vector6::Zero());
     vectors_t z = x;
     vectors_t multiplier = x;
+    Scalar const rho = consensus_penalty(problem, config_, seed, scan(seed));
+    result.consensus.penalty = rho;
 
     // The physical block contains the gap restoration routine. Use its
     // feasible proposal as the common chart seed when execution penetrated.
     auto initial_gaps = screen_sceneid_gaps(problem, config_, seed);
     sceneid_detail::progress_log(config_, "initial", "stones=", problem.stones.size(),
       " points=", problem.observation.points.cols(), " worst_gap=", initial_gaps.worst_gap,
-      " nonpenetrating=", initial_gaps.nonpenetrating);
+      " nonpenetrating=", initial_gaps.nonpenetrating, " penalty=", rho);
     if (!initial_gaps.nonpenetrating) {
       sceneid_detail::progress_log(config_, "initial", "restoring penetrating prior");
       auto restored = solve_sceneid_physical_proximal(
-        problem, config_, seed, seed, multiplier, z);
+        problem, config_, seed, seed, multiplier, rho, z);
       result.physical = restored;
       if (!restored.gaps.nonpenetrating) {
         result.status = sceneid_status_e::physically_infeasible;
@@ -200,14 +226,17 @@ sceneid_result_t SceneIdentifier::solve(
         "/", config_.consensus_max_iterations);
       std::vector<pose_t> const previous_poses =
         sceneid_detail::chart_poses(seed, z);
+      // The ICP solve only accepts decreases of its objective, so an
+      // unfinished solve is still an inexact proximal step. Consensus
+      // convergence is claimed only after a converged one.
       result.icp = solve_sceneid_icp_proximal(
-        problem, config_, seed, previous_poses, multiplier, x, scan);
-      if (result.icp.status != sceneid_icp_status_e::converged) {
-        result.status = icp_failure(result.icp.status);
+        problem, config_, seed, previous_poses, multiplier, rho, x, scan);
+      if (result.icp.status == sceneid_icp_status_e::numerical_failure) {
+        result.status = sceneid_status_e::numerical_failure;
         return result;
       }
       result.physical = solve_sceneid_physical_proximal(
-        problem, config_, seed, result.icp.poses, multiplier, z);
+        problem, config_, seed, result.icp.poses, multiplier, rho, z);
       if (result.physical.status != sceneid_physical_status_e::converged ||
           !result.physical.gaps.nonpenetrating) {
         result.status = physical_failure(result.physical.status);
@@ -225,14 +254,13 @@ sceneid_result_t SceneIdentifier::solve(
       for (std::size_t i = 0; i < z.size(); ++i) {
         diff[i] = sceneid_detail::consensus_residual(
           result.icp.poses[i], result.physical.poses[i]);
-        next_multiplier[i] += config_.consensus_penalty * metric * diff[i];
+        next_multiplier[i] += rho * metric * diff[i];
       }
       result.consensus.primal_residual =
         sceneid_detail::metric_norm(diff, metric);
       result.consensus.dual_residual = dual_norm(
         result.icp.poses, result.physical.poses, previous_poses,
-        multiplier, next_multiplier, metric,
-        config_.consensus_penalty);
+        multiplier, next_multiplier, metric, rho);
       if (!std::isfinite(result.consensus.primal_residual) ||
           !std::isfinite(result.consensus.dual_residual)) {
         result.status = sceneid_status_e::numerical_failure;
@@ -253,7 +281,8 @@ sceneid_result_t SceneIdentifier::solve(
         " worst_gap=", result.gap_screen.worst_gap,
         " placed_inliers=", result.placed_evidence.inliers,
         " placed_rmse=", result.placed_evidence.rmse);
-      if (result.consensus.primal_residual <=
+      if (result.icp.status == sceneid_icp_status_e::converged &&
+          result.consensus.primal_residual <=
             config_.consensus_primal_tolerance &&
           result.consensus.dual_residual <=
             config_.consensus_dual_tolerance) {
@@ -262,7 +291,8 @@ sceneid_result_t SceneIdentifier::solve(
       }
     }
     if (!result.consensus.converged) {
-      result.status = sceneid_status_e::iteration_limit;
+      result.status = result.icp.status == sceneid_icp_status_e::converged ?
+        sceneid_status_e::iteration_limit : icp_failure(result.icp.status);
       return result;
     }
 
@@ -281,7 +311,9 @@ sceneid_result_t SceneIdentifier::solve(
     if (!std::isfinite(result.placed_evidence.rmse) ||
         result.placed_evidence.rmse >
           config_.max_placed_rmse_sigma * config_.scan_sigma ||
-        result.proposed_scan.loss > config_.max_scan_loss) {
+        result.proposed_scan.loss * config_.reference_scan_points /
+          static_cast<Scalar>(problem.observation.points.cols()) >
+          config_.max_mean_scan_cost) {
       result.status = sceneid_status_e::poor_fit;
       return result;
     }

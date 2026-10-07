@@ -45,7 +45,6 @@ struct sceneid_config_t {
   Scalar reference_scan_points = 1000.0;
   Scalar penetration_tolerance = 1e-4;
   Scalar pose_length_scale = 0.1;
-  Scalar consensus_penalty = 10.0;
   Scalar icp_trust_radius = 0.5;
   Scalar icp_stationarity_tolerance = 1e-5;
   std::size_t icp_max_iterations = 50;
@@ -58,14 +57,17 @@ struct sceneid_config_t {
   Scalar physical_trust_radius = 0.2;
   Scalar physical_stationarity_tolerance = 1e-4;
   std::size_t physical_max_iterations = 40;
-  contact_force_config_t force_solver;
+  // Cold graph ADMM solves can need thousands of iterations.
+  contact_force_config_t force_solver {.max_iters = 20000};
   std::size_t consensus_max_iterations = 30;
   Scalar consensus_primal_tolerance = 1e-3;
   Scalar consensus_dual_tolerance = 1e-3;
   std::size_t min_placed_inliers = 3;
   Scalar min_placed_information = 1e-3;
   Scalar max_placed_rmse_sigma = 2.0;
-  Scalar max_scan_loss = 2.0;
+  // Mean scan cost per observed point, so the gate does not grow with the
+  // point count. Equals the scan loss when there are reference_scan_points.
+  Scalar max_mean_scan_cost = 2.0;
   bool verbose = false; // Flushed native progress on stderr; no solver changes.
 };
 
@@ -178,6 +180,8 @@ struct sceneid_consensus_t {
   Scalar dual_residual = std::numeric_limits<Scalar>::infinity();
   // Stones order, in the dual of scene translation and body rotation.
   std::vector<Vector6> multiplier;
+  // Penalty set from the scan and prior stiffness at the chart seed.
+  Scalar penalty = 0.0;
   bool converged = false;
 };
 

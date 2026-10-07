@@ -6,7 +6,8 @@ evidence diagnostics, placed-stone fit gates, and an accepted-scene snapshot
 are implemented.
 `identified` means the current numerical gap screen and configured gates
 passed; application rollout and review are still required. The physical
-gradient is a CPU finite difference of the re-solved force cost, including
+gradient is the envelope gradient of the minimized force cost at the converged
+force solve, within a fixed contact set; trial steps re-solve forces, including
 contact topology changes. Exact correspondence ties conservatively stop the
 ICP block, and the current narrow phase has no convergence certificate.
 The optional `stacking-core::sceneid-cuda` now keeps scan/model samples resident,
@@ -323,9 +324,16 @@ fixed-chart rotation Jacobian is
 `-R_i [m_ik]x J_r(phi_i) / sigma`; the translation block is `I / sigma`.
 `J_r` is the SO(3) right Jacobian. Holding matches and Huber weights produces
 an upper bound on the capped scan loss if the exact rigid transform is used;
-the Gauss-Newton linearization is only a local approximation. Recompute all
-matches and evaluate the **actual** scan loss plus the Lie-algebra multiplier
-pairing and quadratic consensus term before accepting a finite step. The
+the Gauss-Newton linearization is only a local approximation. With matches and
+outlier branches frozen, run the trust region on that smooth upper bound plus
+the consensus terms, comparing only frozen costs with each other: accept a
+step on a decrease, and grow the radius only when the actual decrease reaches
+three quarters of the predicted one. Compute cost changes term by term so
+decreases near the optimum stay above the rounding of the totals. Then
+recompute all matches, which cannot increase the actual loss, and freeze
+again. An unchanged assignment at a stationary point ends the block. An
+unfinished block is still an inexact proximal step for the consensus, which
+claims convergence only after a converged one. The
 rotation block of `J_cons` in the fixed chart is
 `J_r(Log(R_z^T R_x))^-1 J_r(phi_x)`. Shrink the trust
 radius when that objective does not decrease. Continue the inner solve until
@@ -347,9 +355,12 @@ ICP distances by scan noise, translation and rotation priors by their
 respective `sigma` values, force residual by `mass * |gravity|`, and torque
 residual by `mass * |gravity| * body_radius`. Scale complementarity by a
 contact force and length scale as well. Normalize force regularization by the
-same force scale. The soft-physics weights and `rho` then compare dimensionless
+same force scale. The soft-physics weights then compare dimensionless
 quantities; calibrate them on held-out scans rather than reusing posegen's
-numerical objective weights.
+numerical objective weights. `rho` is not calibrated: at the seed it is the
+geometric mean of the average scan and prior stiffness per stone, both in the
+`W`-scaled coordinates, which balances the two blocks it couples across scan
+densities and prior scales.
 
 If the initial scene penetrates, first restore it to a numerically feasible
 shared seed by minimum prior-weighted pose changes against linearized gaps.
@@ -391,7 +402,9 @@ final scan fit is poor, or the gap constraint fails, return diagnostics without
 a handoff scene. A large equilibrium or complementarity residual is reported
 but is not, by itself, a hard failure.
 The final fit gate matters: a conflicting scan and physical model can reach
-consensus at a pose that explains the scan poorly.
+consensus at a pose that explains the scan poorly. It bounds the placed
+stone's inlier RMSE and the mean scan cost per observed point, both
+independent of the point count, so one threshold serves scans of any density.
 
 This is a local, inexact two-block consensus ADMM scheme. ICP nearest-neighbour
 assignments, contacts, and force equilibria make the blocks nonconvex and can

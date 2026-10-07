@@ -1,6 +1,8 @@
 #include <stacking_core/sceneid.hpp>
 
 #include "../../src/sceneid/chart.hpp"
+#include "../../src/sceneid/evidence.hpp"
+#include "../../src/sceneid/physical_force.hpp"
 
 #ifdef STACKING_CORE_SCENEID_TEST_CUDA
 #include <stacking_core/sceneid/cuda.hpp>
@@ -256,6 +258,7 @@ void check_icp_proximal() {
   config.outlier_cutoff = 0.2;
   config.reference_scan_points = 2.0;
   config.icp_stationarity_tolerance = 1e-4;
+  Scalar rho = 10.0;
   problem.observation.points(0, 2) += 0.04;
   std::vector<pose_t> seed {
     problem.scene.body(EntityId {1}).frameFromBody(),
@@ -264,7 +267,7 @@ void check_icp_proximal() {
   std::vector<Vector6> zero(2, Vector6::Zero());
   Scalar const original = evaluate_sceneid_scan(problem, config).loss;
   auto prox = solve_sceneid_icp_proximal(
-    problem, config, seed, seed, zero, zero);
+    problem, config, seed, seed, zero, rho, zero);
   require(prox.status == sceneid_icp_status_e::converged);
   require(prox.accepted_steps > 0);
   require(prox.poses[1].position.x() > seed[1].position.x());
@@ -283,10 +286,10 @@ void check_icp_proximal() {
   problem.observation.points.conservativeResize(3, 2);
   Scalar const target = 0.03;
   std::vector<Vector6> multiplier = zero;
-  multiplier[1].x() = -config.consensus_penalty * target /
+  multiplier[1].x() = -rho * target /
                       (config.pose_length_scale * config.pose_length_scale);
   prox = solve_sceneid_icp_proximal(
-    problem, config, seed, seed, multiplier, zero);
+    problem, config, seed, seed, multiplier, rho, zero);
   require(prox.status == sceneid_icp_status_e::converged);
   near(prox.coordinates[1].x(), target, 1e-7);
   near(prox.coordinates[1].tail<3>().norm(), 0.0, 1e-7);
@@ -296,12 +299,12 @@ void check_icp_proximal() {
   // the seed is already rotated.
   problem = make_problem();
   config.outlier_cutoff = 0.3;
-  config.consensus_penalty = 0.01;
+  rho = 0.01;
   seed[0].orientation = Quaternion {
     Eigen::AngleAxisd {0.35, Vector3::UnitZ()}};
   Scalar const rotated_loss = evaluate_sceneid_scan(problem, config, seed).loss;
   prox = solve_sceneid_icp_proximal(
-    problem, config, seed, seed, zero, zero);
+    problem, config, seed, seed, zero, rho, zero);
   require(prox.status == sceneid_icp_status_e::converged);
   require(prox.scan.loss < rotated_loss);
   require(prox.poses[0].orientation.angularDistance(Quaternion::Identity()) <
@@ -315,9 +318,9 @@ void check_icp_proximal() {
   duplicate->points_surface.col(2) = duplicate->points_surface.col(0);
   problem.stones[0].surface = duplicate;
   seed[0] = problem.scene.body(EntityId {1}).frameFromBody();
-  config.consensus_penalty = 1.0;
+  rho = 1.0;
   prox = solve_sceneid_icp_proximal(
-    problem, config, seed, seed, zero, zero);
+    problem, config, seed, seed, zero, rho, zero);
   require(prox.status == sceneid_icp_status_e::stagnated);
   require(prox.ambiguous_matches);
 
@@ -423,6 +426,21 @@ void check_consensus_and_snapshot() {
   auto result = SceneIdentifier {config}.solve(problem);
   require(result.status == sceneid_status_e::identified);
   require(result.consensus.converged);
+  // The penalty is the geometric mean of the average scan and prior
+  // stiffness per stone in the metric's scaled coordinates.
+  std::vector<pose_t> const seed {
+    problem.scene.body(EntityId {1}).frameFromBody(),
+    problem.scene.body(EntityId {2}).frameFromBody(),
+  };
+  auto const information = sceneid_detail::scan_information(
+    problem, config, seed, evaluate_sceneid_scan(problem, config));
+  Scalar const scan_stiffness =
+    (information[0].trace() + information[1].trace()) / 12.0;
+  Scalar const prior_stiffness =
+    (3.0 * 0.01 / (0.01 * 0.01) + 3.0 / (0.1 * 0.1)) / 6.0;
+  require(scan_stiffness > 0.0);
+  near(result.consensus.penalty, std::sqrt(scan_stiffness * prior_stiffness),
+       1e-9 * result.consensus.penalty);
   require(result.consensus.multiplier.size() == 2);
   require(result.consensus.iterations > 0);
   require(result.snapshot != nullptr);
@@ -456,13 +474,13 @@ void check_consensus_and_snapshot() {
   require(insufficient.snapshot == nullptr);
 
   problem.observation.points.col(3) += Vector3 {20.0, 0.0, 0.0};
-  config.max_scan_loss = 0.01;
+  config.max_mean_scan_cost = 0.01;
   auto poor = SceneIdentifier {config}.solve(problem);
   require(poor.status == sceneid_status_e::poor_fit);
   require(poor.snapshot == nullptr);
 
   problem = make_identifiable_problem();
-  config.max_scan_loss = 2.0;
+  config.max_mean_scan_cost = 2.0;
   problem.observation.points.row(0).array() += 0.03;
   auto shifted = SceneIdentifier {config}.solve(problem);
   require(shifted.status == sceneid_status_e::identified);
@@ -474,6 +492,16 @@ void check_consensus_and_snapshot() {
   require(shifted.consensus.multiplier[1].norm() > 0.0);
   require(shifted.snapshot->body(EntityId {2}).frameFromBody().position.x() >
           problem.scene.body(EntityId {2}).frameFromBody().position.x());
+  // An unfinished ICP solve is an inexact proximal step, not a failure;
+  // convergence is claimed only after a converged one.
+  config.icp_max_iterations = 1;
+  config.consensus_max_iterations = 200;
+  auto inexact = SceneIdentifier {config}.solve(problem);
+  require(inexact.status == sceneid_status_e::identified);
+  require(inexact.icp.status == sceneid_icp_status_e::converged);
+  require(inexact.consensus.iterations > shifted.consensus.iterations);
+  config.icp_max_iterations = 50;
+
   config.consensus_max_iterations = 1;
   auto limited = SceneIdentifier {config}.solve(problem);
   require(limited.status == sceneid_status_e::iteration_limit);
@@ -514,7 +542,7 @@ void check_physical_proximal() {
   };
   std::vector<Vector6> zero(2, Vector6::Zero());
   auto physical = solve_sceneid_physical_proximal(
-    problem, config, seed, seed, zero, zero);
+    problem, config, seed, seed, zero, 10.0, zero);
   require(physical.status == sceneid_physical_status_e::converged);
   require(physical.gaps.nonpenetrating);
   require(physical.force_solver.converged);
@@ -523,7 +551,7 @@ void check_physical_proximal() {
 
   config.contact_band = 0.15;
   physical = solve_sceneid_physical_proximal(
-    problem, config, seed, seed, zero, zero);
+    problem, config, seed, seed, zero, 10.0, zero);
   require(physical.force_solver.converged);
   require(!physical.contact_forces.empty());
   for (auto const& contact : physical.contact_forces) {
@@ -535,7 +563,7 @@ void check_physical_proximal() {
 
   zero[1].z() = -0.3;
   physical = solve_sceneid_physical_proximal(
-    problem, config, seed, seed, zero, zero);
+    problem, config, seed, seed, zero, 10.0, zero);
   require(physical.restoration_iterations > 0);
   require(physical.gaps.nonpenetrating);
   require(physical.poses[1].position.z() > 0.39);
@@ -568,7 +596,7 @@ void check_joint_restoration() {
   sceneid_config_t config;
   config.physical_stationarity_tolerance = 1e-3;
   auto result = solve_sceneid_physical_proximal(
-    problem, config, seed, seed, zero, zero);
+    problem, config, seed, seed, zero, 10.0, zero);
   require(result.restoration_iterations > 0);
   require(result.gaps.nonpenetrating);
   require(result.poses[0].position.x() < seed[0].position.x());
@@ -605,10 +633,104 @@ void check_gravity_wrench() {
   config.gravity = Vector3 {0.0, -9.81, 0.0};
   config.equilibrium_weight = 0.0;
   auto result = solve_sceneid_physical_proximal(
-    problem, config, seed, seed, zero, zero);
+    problem, config, seed, seed, zero, 10.0, zero);
   require(result.status == sceneid_physical_status_e::converged);
   near(result.net_wrench[0].y(), -9.81);
   near(result.net_wrench[0][5], -0.981);
+}
+
+// The envelope gradient must match central differences of the re-solved
+// force cost while the contact set is fixed.
+void check_physical_gradient() {
+  sceneid_problem_t problem = make_problem();
+  auto offset_model = make_stone_model(Vector3 {0.05, -0.03, 0.02});
+  std::vector<BodyInstance> bodies;
+  for (std::size_t i = 0; i < problem.scene.snapshot().bodyCount(); ++i) {
+    BodyInstance body = problem.scene.snapshot().body(i);
+    if (body.id() == EntityId {1}) {
+      body.setFrameFromBody(pose_t {
+        Vector3 {0.0, 0.0, 0.43},
+        Quaternion {Eigen::AngleAxisd {0.03, Vector3 {1, 0.5, 0}.normalized()}}});
+    } else if (body.id() == EntityId {2}) {
+      body = BodyInstance {body_instance_config_t {
+        .id = EntityId {2},
+        .model = offset_model,
+        .frame_from_body = pose_t {
+          Vector3 {0.2, 0.1, 1.33},
+          Quaternion {Eigen::AngleAxisd {0.05, Vector3 {0.3, 1, 0.2}.normalized()}}},
+      }};
+    }
+    bodies.push_back(std::move(body));
+  }
+  auto snapshot = std::make_shared<SceneSnapshot>(scene_snapshot_config_t {
+    .frame = FrameId {7},
+    .bodies = std::move(bodies),
+  });
+  problem.scene = SceneView {
+    snapshot, {EntityId {0}, EntityId {1}, EntityId {2}}};
+  std::vector<pose_t> const poses {
+    snapshot->body(EntityId {1}).frameFromBody(),
+    snapshot->body(EntityId {2}).frameFromBody(),
+  };
+  sceneid_config_t config;
+  config.gravity = Vector3 {1.0, -2.0, -9.81};
+  config.contact_band = 0.15;
+  config.complementarity_gap = 0.01;
+  config.force_solver.tol_abs = 1e-12;
+  config.force_solver.tol_rel = 0.0;
+  auto const base = sceneid_detail::evaluate_physical_force(
+    problem, config, poses);
+  require(base.converged);
+  bool ramp = false;
+  for (auto const& contact : base.contacts) {
+    ramp |= contact.activity > 0.0 && contact.activity < 1.0 &&
+            contact.force.norm() > 1e-3;
+  }
+  require(ramp);
+  std::vector<Vector6> const zero(2, Vector6::Zero());
+  for (std::size_t i = 0; i < 2; ++i) {
+    for (int axis = 0; axis < 6; ++axis) {
+      Scalar const h = 1e-6;
+      std::vector<Vector6> plus = zero;
+      std::vector<Vector6> minus = zero;
+      plus[i][axis] = h;
+      minus[i][axis] = -h;
+      auto const above = sceneid_detail::evaluate_physical_force(
+        problem, config, sceneid_detail::chart_poses(poses, plus));
+      auto const below = sceneid_detail::evaluate_physical_force(
+        problem, config, sceneid_detail::chart_poses(poses, minus));
+      require(above.converged && below.converged);
+      require(above.contacts.size() == base.contacts.size() &&
+              below.contacts.size() == base.contacts.size());
+      Scalar const fd = (above.cost - below.cost) / (2.0 * h);
+      near(base.grad[i][axis], fd, 1e-5 * std::max(1.0, std::abs(fd)));
+    }
+  }
+
+  pose_t const x {Vector3 {0.1, -0.2, 0.3},
+    Quaternion {Eigen::AngleAxisd {0.4, Vector3 {1, 2, 3}.normalized()}}};
+  pose_t const z {Vector3 {0.0, 0.1, 0.2},
+    Quaternion {Eigen::AngleAxisd {0.7, Vector3 {-1, 0, 2}.normalized()}}};
+  Vector6 multiplier;
+  multiplier << 0.3, -0.1, 0.2, 0.5, -0.4, 0.1;
+  Matrix6 const metric = sceneid_detail::pose_metric(0.1);
+  Vector6 const covector = sceneid_detail::consensus_z_covector(
+    x, z, multiplier, metric, 2.0);
+  for (int axis = 0; axis < 6; ++axis) {
+    Scalar const h = 1e-6;
+    Vector6 step = Vector6::Zero();
+    step[axis] = h;
+    std::vector<pose_t> const seed {z};
+    auto const above = sceneid_detail::chart_poses(
+      seed, std::vector<Vector6> {step});
+    auto const below = sceneid_detail::chart_poses(
+      seed, std::vector<Vector6> {-step});
+    Scalar const fd = (sceneid_detail::consensus_cost(
+                         x, above[0], multiplier, metric, 2.0) -
+                       sceneid_detail::consensus_cost(
+                         x, below[0], multiplier, metric, 2.0)) / (2.0 * h);
+    near(covector[axis], fd, 1e-6 * std::max(1.0, std::abs(fd)));
+  }
 }
 
 #ifdef STACKING_CORE_SCENEID_TEST_CUDA
@@ -712,6 +834,7 @@ int main() {
   check_physical_proximal();
   check_joint_restoration();
   check_gravity_wrench();
+  check_physical_gradient();
 #ifdef STACKING_CORE_SCENEID_TEST_CUDA
   try {
     check_cuda();

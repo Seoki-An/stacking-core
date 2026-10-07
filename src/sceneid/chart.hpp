@@ -23,5 +23,9 @@ namespace stacking_core::sceneid_detail {
 [[nodiscard]] Vector6 consensus_x_covector(
   pose_t const& x, pose_t const& z, Vector6 const& multiplier,
   Matrix6 const& metric, Scalar rho);
+// The same covector pulled into the right tangent at z.
+[[nodiscard]] Vector6 consensus_z_covector(
+  pose_t const& x, pose_t const& z, Vector6 const& multiplier,
+  Matrix6 const& metric, Scalar rho);
 
 } // namespace stacking_core::sceneid_detail

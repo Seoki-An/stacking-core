@@ -15,12 +15,30 @@ bool positive_finite(Scalar value) {
   return std::isfinite(value) && value > 0.0;
 }
 
+} // namespace
+
 Scalar huber(Scalar value, Scalar delta) {
   return value <= delta ? 0.5 * value * value
                         : delta * (value - 0.5 * delta);
 }
 
-} // namespace
+SampleGrid::SampleGrid(std::span<sample_t const> samples, Scalar cutoff)
+  : width_(cutoff * (1.0 + 1e-6)) {
+  for (std::size_t i = 0; i < samples.size(); ++i) {
+    cells_[cell(samples[i].point)].push_back(i);
+  }
+}
+
+std::size_t SampleGrid::cell_hash_t::operator()(
+  cell_t const& cell) const noexcept {
+  std::uint64_t value =
+    static_cast<std::uint64_t>(cell[0]) * 0x9e3779b185ebca87ull ^
+    static_cast<std::uint64_t>(cell[1]) * 0xc2b2ae3d27d4eb4full ^
+    static_cast<std::uint64_t>(cell[2]) * 0x165667b19e3779f9ull;
+  value ^= value >> 33;
+  value *= 0xff51afd7ed558ccdull;
+  return static_cast<std::size_t>(value ^ (value >> 33));
+}
 
 std::vector<pose_t> validate_and_resolve_poses(
   sceneid_problem_t const& problem,
@@ -198,20 +216,29 @@ sceneid_scan_evaluation_t evaluate_sceneid_scan(
     sceneid_detail::validate_and_resolve_poses(problem, config, poses);
   std::vector<sceneid_detail::sample_t> const samples =
     sceneid_detail::prepare_samples(problem, resolved);
+  // Every sample beyond the cutoff costs the same outlier branch, so only
+  // the nearest sample within it is needed. Ties keep the lowest index.
+  sceneid_detail::SampleGrid const grid(samples, config.outlier_cutoff);
+  Scalar const cutoff_sq = config.outlier_cutoff * config.outlier_cutoff;
   std::vector<sceneid_detail::nearest_t> nearest;
   nearest.reserve(static_cast<std::size_t>(problem.observation.points.cols()));
   for (Eigen::Index i = 0; i < problem.observation.points.cols(); ++i) {
     Vector3 const point = problem.observation.points.col(i);
     sceneid_detail::nearest_t best {
-      .sample_index = 0,
+      .sample_index = std::numeric_limits<std::size_t>::max(),
       .squared_distance = std::numeric_limits<Scalar>::infinity(),
     };
-    for (std::size_t j = 0; j < samples.size(); ++j) {
+    auto const bound = [&] {
+      return std::min(best.squared_distance, cutoff_sq);
+    };
+    grid.visit(point, bound, [&](std::size_t j) {
       Scalar const distance = (point - samples[j].point).squaredNorm();
-      if (distance < best.squared_distance) {
+      if (distance <= cutoff_sq &&
+          (distance < best.squared_distance ||
+           (distance == best.squared_distance && j < best.sample_index))) {
         best = sceneid_detail::nearest_t {j, distance};
       }
-    }
+    });
     nearest.push_back(best);
   }
   return sceneid_detail::reduce_scan_matches(

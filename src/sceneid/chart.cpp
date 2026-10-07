@@ -85,6 +85,18 @@ Vector6 consensus_x_covector(
   return out;
 }
 
+Vector6 consensus_z_covector(
+  pose_t const& x, pose_t const& z, Vector6 const& multiplier,
+  Matrix6 const& metric, Scalar rho) {
+  Vector6 const residual = consensus_residual(x, z);
+  Vector6 const covector = multiplier + rho * metric * residual;
+  Vector6 out;
+  out.head<3>() = -covector.head<3>();
+  out.tail<3>() = -right_jacobian_inverse(residual.tail<3>()) *
+                  covector.tail<3>();
+  return out;
+}
+
 std::vector<pose_t> chart_poses(
   std::span<pose_t const> seed, std::span<Vector6 const> coords) {
   std::vector<pose_t> poses;

@@ -55,7 +55,7 @@ Scalar consensus_cost(
 physical_state_t evaluate_state(
   sceneid_problem_t const& problem, sceneid_config_t const& config,
   std::span<pose_t const> seed, std::span<pose_t const> icp_poses,
-  std::span<Vector6 const> multiplier,
+  std::span<Vector6 const> multiplier, Scalar rho,
   Matrix6 const& metric, vectors_t coords,
   sceneid_detail::force_warm_t const& warm) {
   physical_state_t state;
@@ -66,9 +66,35 @@ physical_state_t evaluate_state(
   if (!state.force.converged) return state;
   state.prior_cost = pose_prior(problem, state.poses);
   state.objective = state.prior_cost + state.force.cost +
-    consensus_cost(icp_poses, state.poses, multiplier, metric,
-                   config.consensus_penalty);
+    consensus_cost(icp_poses, state.poses, multiplier, metric, rho);
   return state;
+}
+
+// Gradient of the objective at a converged force solve, in chart coordinates.
+vectors_t objective_gradient(
+  sceneid_problem_t const& problem, physical_state_t const& state,
+  std::span<pose_t const> icp_poses, std::span<Vector6 const> multiplier,
+  Scalar rho, Matrix6 const& metric) {
+  vectors_t grad(state.poses.size());
+  for (std::size_t i = 0; i < state.poses.size(); ++i) {
+    sceneid_stone_t const& stone = problem.stones[i];
+    pose_t const& pose = state.poses[i];
+    pose_t const& ref = problem.scene.body(stone.entity).frameFromBody();
+    // The prior's rotation log is the relative rotation vector, whose right
+    // Jacobian maps it to itself.
+    Vector6 const prior = sceneid_detail::consensus_residual(pose, ref);
+    Vector6 value = state.force.grad[i] +
+      sceneid_detail::consensus_z_covector(
+        icp_poses[i], pose, multiplier[i], metric, rho);
+    value.head<3>() += prior.head<3>() /
+      (stone.translation_sigma * stone.translation_sigma);
+    value.tail<3>() += prior.tail<3>() /
+      (stone.rotation_sigma * stone.rotation_sigma);
+    grad[i].head<3>() = value.head<3>();
+    grad[i].tail<3>() = sceneid_detail::right_jacobian(
+      state.coordinates[i].tail<3>()).transpose() * value.tail<3>();
+  }
+  return grad;
 }
 
 Scalar penetration_merit(
@@ -82,12 +108,11 @@ Scalar penetration_merit(
 }
 
 std::vector<Matrix6> local_metric(
-  sceneid_problem_t const& problem, sceneid_config_t const& config,
-  Matrix6 const& metric) {
+  sceneid_problem_t const& problem, Scalar rho, Matrix6 const& metric) {
   std::vector<Matrix6> hess;
   hess.reserve(problem.stones.size());
   for (auto const& stone : problem.stones) {
-    Matrix6 h = config.consensus_penalty * metric;
+    Matrix6 h = rho * metric;
     h.topLeftCorner<3, 3>().diagonal().array() +=
       1.0 / (stone.translation_sigma * stone.translation_sigma);
     h.bottomRightCorner<3, 3>().diagonal().array() +=
@@ -134,13 +159,17 @@ std::vector<gap_constraint_t> gap_constraints(
 }
 
 // Projection onto linearized gap halfspaces in the positive definite local
-// metric. Every constraint may depend on both stones in the pair.
+// metric. Every constraint may depend on both stones in the pair. Hildreth's
+// dual coordinate ascent releases a push that a later constraint made
+// unnecessary, so it converges to the projection onto the intersection.
 void project_gaps(
   vectors_t& step, std::span<gap_constraint_t const> constraints,
   std::span<Matrix6 const> inverse_hess, Scalar tolerance) {
-  for (int pass = 0; pass < 16; ++pass) {
+  std::vector<Scalar> multiplier(constraints.size(), 0.0);
+  for (int pass = 0; pass < 100; ++pass) {
     Scalar largest = 0.0;
-    for (auto const& constraint : constraints) {
+    for (std::size_t k = 0; k < constraints.size(); ++k) {
+      auto const& constraint = constraints[k];
       Scalar value = constraint.gap + tolerance;
       Scalar denom = 0.0;
       for (std::size_t i = 0; i < step.size(); ++i) {
@@ -148,9 +177,11 @@ void project_gaps(
         denom += constraint.jac[i].dot(
           inverse_hess[i] * constraint.jac[i]);
       }
-      if (value >= 0.0 || denom <= 1e-16) continue;
-      largest = std::max(largest, -value);
-      Scalar const scale = -value / denom;
+      if (denom <= 1e-16) continue;
+      Scalar const scale = std::max(-multiplier[k], -value / denom);
+      if (scale == 0.0) continue;
+      largest = std::max(largest, std::abs(scale) * denom);
+      multiplier[k] += scale;
       for (std::size_t i = 0; i < step.size(); ++i) {
         step[i] += scale * inverse_hess[i] * constraint.jac[i];
       }
@@ -211,7 +242,7 @@ void copy_state(sceneid_physical_prox_result_t& result,
 sceneid_physical_prox_result_t solve_sceneid_physical_proximal(
   sceneid_problem_t const& problem, sceneid_config_t const& config,
   std::span<pose_t const> chart_seed, std::span<pose_t const> icp_poses,
-  std::span<Vector6 const> multiplier,
+  std::span<Vector6 const> multiplier, Scalar rho,
   std::span<Vector6 const> initial) {
   std::size_t const count = problem.stones.size();
   if (chart_seed.size() != count || icp_poses.size() != count ||
@@ -219,8 +250,7 @@ sceneid_physical_prox_result_t solve_sceneid_physical_proximal(
       initial.size() != count || !valid_config(config) ||
       !std::isfinite(config.pose_length_scale) ||
       config.pose_length_scale <= 0.0 ||
-      !std::isfinite(config.consensus_penalty) ||
-      config.consensus_penalty <= 0.0 || !inside_chart(initial)) {
+      !std::isfinite(rho) || rho <= 0.0 || !inside_chart(initial)) {
     throw std::invalid_argument("sceneid physical proximal inputs are invalid");
   }
   for (std::size_t i = 0; i < count; ++i) {
@@ -235,49 +265,62 @@ sceneid_physical_prox_result_t solve_sceneid_physical_proximal(
     config.pose_length_scale);
   Scalar const projection_tolerance = config.penetration_tolerance -
     std::max(1e-8, 0.5 * config.penetration_tolerance);
-  auto const inverse_hess = local_metric(problem, config, metric);
+  auto const inverse_hess = local_metric(problem, rho, metric);
   sceneid_physical_prox_result_t result;
   sceneid_detail::progress_scope_t progress(config, "physical", result);
   physical_state_t state = evaluate_state(
-    problem, config, chart_seed, icp_poses, multiplier, metric,
+    problem, config, chart_seed, icp_poses, multiplier, rho, metric,
     vectors_t(initial.begin(), initial.end()), {});
   copy_state(result, state);
 
-  // Restore small execution overlaps before minimizing the physical cost.
-  for (std::size_t iter = 0; !state.force.gaps.nonpenetrating && iter < 100;
-       ++iter) {
-    sceneid_detail::progress_log(config, "restoration", "iteration=", iter + 1,
-      "/100 worst_gap=", state.force.gaps.worst_gap);
-    auto constraints = gap_constraints(
-      problem, state.coordinates, state.force.features);
-    vectors_t step(count, Vector6::Zero());
-    project_gaps(step, constraints, inverse_hess, projection_tolerance);
-    Scalar const norm = sceneid_detail::metric_norm(step, metric);
-    if (!std::isfinite(norm) || norm < 1e-9) break;
-    Scalar const scale = std::min(1.0, config.physical_trust_radius / norm);
-    Scalar const old_violation = penetration_merit(
-      state.force.gaps, config.penetration_tolerance);
-    bool accepted = false;
-    for (int trial = 0; trial < 16; ++trial) {
-      Scalar const alpha = scale * std::ldexp(1.0, -trial);
-      vectors_t candidate = add_step(state.coordinates, step, alpha);
-      if (!inside_chart(candidate)) continue;
-      physical_state_t next = evaluate_state(
-        problem, config, chart_seed, icp_poses, multiplier, metric,
-        std::move(candidate), state.force.warm);
-      Scalar const violation = penetration_merit(
-        next.force.gaps, config.penetration_tolerance);
-      if (violation < old_violation - 1e-14 ||
-          next.force.gaps.nonpenetrating) {
-        state = std::move(next);
-        accepted = true;
-        ++result.restoration_iterations;
-        copy_state(result, state);
-        break;
+  // Restore overlaps beyond the projection target: execution overlaps
+  // before the refinement, and curvature drift of the linearized gap
+  // constraints after each refinement step. Restoring to the target, not just
+  // to the gate, leaves the refinement a margin; drift is restored only once
+  // it has used half of that margin. A restoration step never gives up the
+  // gate or a converged force solve that the state already has.
+  auto restore = [&](Scalar trigger) {
+    if (state.force.gaps.worst_gap >= -trigger) return;
+    for (std::size_t iter = 0;
+         state.force.gaps.worst_gap < -projection_tolerance && iter < 100;
+         ++iter) {
+      sceneid_detail::progress_log(config, "restoration", "iteration=",
+        iter + 1, "/100 worst_gap=", state.force.gaps.worst_gap);
+      auto constraints = gap_constraints(
+        problem, state.coordinates, state.force.features);
+      vectors_t step(count, Vector6::Zero());
+      project_gaps(step, constraints, inverse_hess, projection_tolerance);
+      Scalar const norm = sceneid_detail::metric_norm(step, metric);
+      if (!std::isfinite(norm) || norm < 1e-9) return;
+      Scalar const scale = std::min(1.0, config.physical_trust_radius / norm);
+      Scalar const old_violation = penetration_merit(
+        state.force.gaps, projection_tolerance);
+      bool accepted = false;
+      for (int trial = 0; trial < 16; ++trial) {
+        Scalar const alpha = scale * std::ldexp(1.0, -trial);
+        vectors_t candidate = add_step(state.coordinates, step, alpha);
+        if (!inside_chart(candidate)) continue;
+        physical_state_t next = evaluate_state(
+          problem, config, chart_seed, icp_poses, multiplier, rho, metric,
+          std::move(candidate), state.force.warm);
+        if ((state.force.gaps.nonpenetrating &&
+             !next.force.gaps.nonpenetrating) ||
+            (state.force.converged && !next.force.converged)) continue;
+        Scalar const violation = penetration_merit(
+          next.force.gaps, projection_tolerance);
+        if (violation < old_violation - 1e-14 ||
+            next.force.gaps.worst_gap >= -projection_tolerance) {
+          state = std::move(next);
+          accepted = true;
+          ++result.restoration_iterations;
+          copy_state(result, state);
+          break;
+        }
       }
+      if (!accepted) return;
     }
-    if (!accepted) break;
-  }
+  };
+  restore(projection_tolerance);
   if (!state.force.gaps.nonpenetrating) {
     result.status = sceneid_physical_status_e::infeasible;
     return result;
@@ -290,50 +333,25 @@ sceneid_physical_prox_result_t solve_sceneid_physical_proximal(
   Scalar radius = config.physical_trust_radius;
   for (std::size_t iter = 0; iter < config.physical_max_iterations; ++iter) {
     sceneid_detail::progress_log(config, "physical", "iteration=", iter + 1,
-      "/", config.physical_max_iterations, " computing_force_gradient",
+      "/", config.physical_max_iterations,
       " objective=", state.objective, " prior_cost=", state.prior_cost,
       " force_cost=", state.force.cost, " worst_gap=", state.force.gaps.worst_gap,
       " force_iters=", state.force.stats.iters,
       " force_converged=", state.force.converged);
-    vectors_t grad(count, Vector6::Zero());
-    bool derivative_ok = true;
-    for (std::size_t i = 0; i < count && derivative_ok; ++i) {
-      for (int axis = 0; axis < 6; ++axis) {
-        Scalar const h = axis < 3 ?
-          1e-5 * config.pose_length_scale : 1e-5;
-        vectors_t plus = state.coordinates;
-        vectors_t minus = state.coordinates;
-        plus[i][axis] += h;
-        minus[i][axis] -= h;
-        if (!inside_chart(plus) || !inside_chart(minus)) {
-          derivative_ok = false;
-          break;
-        }
-        auto above = evaluate_state(
-          problem, config, chart_seed, icp_poses, multiplier, metric,
-          std::move(plus), state.force.warm);
-        auto below = evaluate_state(
-          problem, config, chart_seed, icp_poses, multiplier, metric,
-          std::move(minus), state.force.warm);
-        if (!above.force.converged || !below.force.converged ||
-            !std::isfinite(above.objective) ||
-            !std::isfinite(below.objective)) {
-          derivative_ok = false;
-          break;
-        }
-        grad[i][axis] = (above.objective - below.objective) / (2.0 * h);
-      }
-    }
-    if (!derivative_ok) {
-      result.status = sceneid_physical_status_e::force_failure;
-      return result;
-    }
+    vectors_t const grad = objective_gradient(
+      problem, state, icp_poses, multiplier, rho, metric);
     vectors_t step(count, Vector6::Zero());
     for (std::size_t i = 0; i < count; ++i) {
       step[i] = -inverse_hess[i] * grad[i];
     }
+    // An accepted state may sit slightly below the projection target. Only
+    // forbid going deeper; pushing it back out would make the projected step
+    // an ascent direction with a nonvanishing stationarity measure.
     auto constraints = gap_constraints(
       problem, state.coordinates, state.force.features);
+    for (auto& constraint : constraints) {
+      constraint.gap = std::max(constraint.gap, -projection_tolerance);
+    }
     project_gaps(step, constraints, inverse_hess, projection_tolerance);
     result.stationarity = sceneid_detail::metric_norm(step, metric);
     result.iterations = iter;
@@ -355,7 +373,7 @@ sceneid_physical_prox_result_t solve_sceneid_physical_proximal(
       vectors_t candidate = add_step(state.coordinates, step, alpha);
       if (!inside_chart(candidate)) continue;
       physical_state_t next = evaluate_state(
-        problem, config, chart_seed, icp_poses, multiplier, metric,
+        problem, config, chart_seed, icp_poses, multiplier, rho, metric,
         std::move(candidate), state.force.warm);
       if (!next.force.converged || !next.force.gaps.nonpenetrating ||
           !std::isfinite(next.objective)) continue;
@@ -366,6 +384,7 @@ sceneid_physical_prox_result_t solve_sceneid_physical_proximal(
         ++result.accepted_steps;
         accepted = true;
         copy_state(result, state);
+        restore(0.5 * (projection_tolerance + config.penetration_tolerance));
         radius = std::min(config.physical_trust_radius, radius * 1.5);
         break;
       }

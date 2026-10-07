@@ -104,7 +104,11 @@ void bind_sceneid(nb::module_& module) {
     .def(nb::init<>())
     .def_rw("max_iters", &contact_force_config_t::max_iters)
     .def_rw("tol_abs", &contact_force_config_t::tol_abs)
-    .def_rw("tol_rel", &contact_force_config_t::tol_rel);
+    .def_rw("tol_rel", &contact_force_config_t::tol_rel)
+    .def_rw("beta_consensus", &contact_force_config_t::beta_consensus)
+    .def_rw("beta_contact", &contact_force_config_t::beta_contact)
+    .def_rw("beta_update_interval",
+            &contact_force_config_t::beta_update_interval);
 
   nb::class_<sceneid_config_t>(module, "SceneIdConfig")
     .def(nb::init<>())
@@ -115,7 +119,6 @@ void bind_sceneid(nb::module_& module) {
     .def_rw("reference_scan_points", &sceneid_config_t::reference_scan_points)
     .def_rw("penetration_tolerance", &sceneid_config_t::penetration_tolerance)
     .def_rw("pose_length_scale", &sceneid_config_t::pose_length_scale)
-    .def_rw("consensus_penalty", &sceneid_config_t::consensus_penalty)
     .def_rw("icp_trust_radius", &sceneid_config_t::icp_trust_radius)
     .def_rw("icp_stationarity_tolerance",
             &sceneid_config_t::icp_stationarity_tolerance)
@@ -146,7 +149,7 @@ void bind_sceneid(nb::module_& module) {
             &sceneid_config_t::min_placed_information)
     .def_rw("max_placed_rmse_sigma",
             &sceneid_config_t::max_placed_rmse_sigma)
-    .def_rw("max_scan_loss", &sceneid_config_t::max_scan_loss);
+    .def_rw("max_mean_scan_cost", &sceneid_config_t::max_mean_scan_cost);
 
   nb::class_<sceneid_problem_t>(module, "SceneIdProblem")
     .def(nb::new_([](SceneView scene,
@@ -276,6 +279,7 @@ void bind_sceneid(nb::module_& module) {
     .def_ro("primal_residual", &sceneid_consensus_t::primal_residual)
     .def_ro("dual_residual", &sceneid_consensus_t::dual_residual)
     .def_ro("multiplier", &sceneid_consensus_t::multiplier)
+    .def_ro("penalty", &sceneid_consensus_t::penalty)
     .def_ro("converged", &sceneid_consensus_t::converged);
   nb::class_<sceneid_evidence_t>(module, "SceneIdEvidence")
     .def_prop_ro("entity_id", [](sceneid_evidence_t const& value) {

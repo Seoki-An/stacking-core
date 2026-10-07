@@ -1,14 +1,16 @@
 #include "physical_force.hpp"
 
+#include "scan.hpp"
 #include "scene_state.hpp"
 
 #include <stacking_core/collision/broad_phase.hpp>
 #include <stacking_core/collision/middle_phase.hpp>
 #include <stacking_core/collision/narrow_phase.hpp>
-#include <stacking_core/sceneid/evaluation.hpp>
+#include <stacking_core/contact_force/graph_admm.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <memory>
 #include <stdexcept>
 #include <unordered_map>
@@ -18,11 +20,6 @@ namespace stacking_core::sceneid_detail {
 namespace {
 
 using Matrix63 = Eigen::Matrix<Scalar, 6, 3>;
-
-contact_key_t contact_key(collision_pair_t const& pair) {
-  return {pair.first.entity.value(), pair.first.geometry.value(),
-          pair.second.entity.value(), pair.second.geometry.value()};
-}
 
 Matrix3 contact_frame(Vector3 const& normal) {
   Vector3 const tangent = normal.unitOrthogonal().normalized();
@@ -36,6 +33,12 @@ Scalar contact_activity(Scalar gap, Scalar band) {
   if (gap >= band) return 0.0;
   Scalar const t = 2.0 * gap / band - 1.0;
   return 1.0 - t * t * (3.0 - 2.0 * t);
+}
+
+Scalar contact_activity_derivative(Scalar gap, Scalar band) {
+  if (gap <= 0.5 * band || gap >= band) return 0.0;
+  Scalar const t = 2.0 * gap / band - 1.0;
+  return -12.0 * t * (1.0 - t) / band;
 }
 
 Vector6 gravity_wrench(BodyInstance const& body, Vector3 const& gravity) {
@@ -73,17 +76,12 @@ bool supports_force(geometry_type_e first, geometry_type_e second) {
 force_evaluation_t evaluate_physical_force(
   sceneid_problem_t const& problem, sceneid_config_t const& config,
   std::span<pose_t const> poses, force_warm_t const& warm) {
+  (void) validate_and_resolve_poses(problem, config, poses);
   force_evaluation_t result;
-  result.gaps = screen_sceneid_gaps(problem, config, poses);
-  auto snapshot = posed_snapshot(problem, poses);
-  std::vector<EntityId> ids;
-  ids.reserve(snapshot->bodyCount());
-  for (std::size_t i = 0; i < snapshot->bodyCount(); ++i) {
-    ids.push_back(snapshot->body(i).id());
-  }
-  SceneView full {snapshot, std::move(ids)};
-  auto body_pairs = bounding_volume_broad_phase(full, config.contact_band);
-  auto geometry_pairs = bounding_volume_middle_phase(
+  auto const snapshot = posed_snapshot(problem, poses);
+  SceneView const full = full_view(snapshot);
+  auto const body_pairs = bounding_volume_broad_phase(full, config.contact_band);
+  auto const geometry_pairs = bounding_volume_middle_phase(
     full, body_pairs, config.contact_band);
   std::unordered_map<EntityId, std::size_t> stone_index;
   for (std::size_t i = 0; i < problem.stones.size(); ++i) {
@@ -97,6 +95,10 @@ force_evaluation_t evaluate_physical_force(
     Scalar activity;
     std::array<Matrix63, 2> jac;
   };
+  // Every queried pair, including those beyond the band, so the gap screen
+  // below can reuse them.
+  std::vector<diffable_contact_feature_t> queried;
+  queried.reserve(geometry_pairs.size());
   std::vector<contact_t> contacts;
   for (collision_pair_t const& pair : geometry_pairs) {
     bool const first_stone = stone_index.contains(pair.first.entity);
@@ -111,8 +113,8 @@ force_evaluation_t evaluate_physical_force(
     Geometry const& first_geom = first.model().geometry(pair.first.geometry);
     Geometry const& second_geom = second.model().geometry(pair.second.geometry);
     if (!supports_force(first_geom.type(), second_geom.type())) continue;
-    diffable_contact_feature_t feature = compute_diffable_contact(
-      *snapshot, pair);
+    diffable_contact_feature_t const& feature = queried.emplace_back(
+      compute_diffable_contact(*snapshot, pair));
     if (!std::isfinite(feature.gap) || !feature.d_gap.allFinite() ||
         !feature.normal.allFinite() || !feature.point_first.allFinite() ||
         !feature.point_second.allFinite()) {
@@ -139,86 +141,119 @@ force_evaluation_t evaluate_physical_force(
         force_wrench_jac(second, feature.point_second, frame, activity, 1.0),
       },
     });
-    result.features.push_back(std::move(feature));
+    result.features.push_back(feature);
   }
+  std::map<contact_key_t, contact_feature_t const*> known;
+  for (diffable_contact_feature_t const& feature : queried) {
+    known.emplace(contact_key(feature.pair), &feature);
+  }
+  result.gaps = screen_gaps(full, config.penetration_tolerance, known);
 
+  // Graph ADMM with one force copy per stone side of a contact; static
+  // supports hold no copy. Forces are in units of the mean stone weight, and
+  // a pair contact splits its diagonal between its two copies.
   std::size_t const count = contacts.size();
-  Eigen::Index const dim = static_cast<Eigen::Index>(3 * count);
-  contact_cone_qp_t qp;
-  qp.hessian = Eigen::MatrixXd::Zero(dim, dim);
-  qp.linear = Eigen::VectorXd::Zero(dim);
-  qp.friction.reserve(count);
-  qp.eps = 1e-9;
   Scalar const g_norm = config.gravity.norm();
   Scalar mass_sum = 0.0;
   for (sceneid_stone_t const& stone : problem.stones) {
     mass_sum += snapshot->body(stone.entity).model().inertial().mass;
   }
   Scalar const force_scale = mass_sum / problem.stones.size() * g_norm;
-  Scalar const inv_force_sq = 1.0 / (force_scale * force_scale);
-  for (contact_t const& contact : contacts) {
-    qp.friction.push_back(contact.friction);
+  contact_graph_t graph;
+  graph.eps = 1e-4;
+  graph.bodies.resize(problem.stones.size());
+  graph.contacts.resize(count);
+  std::vector<Scalar> diag(count);
+  for (std::size_t e = 0; e < count; ++e) {
+    contact_graph_contact_t& node = graph.contacts[e];
+    node.copies = 0;
+    node.friction = contacts[e].friction;
+    for (int side = 0; side < 2; ++side) {
+      EntityId const id = side == 0 ? contacts[e].feature.pair.first.entity :
+                                      contacts[e].feature.pair.second.entity;
+      auto const iter = stone_index.find(id);
+      if (iter == stone_index.end()) continue;
+      contact_graph_body_t& body = graph.bodies[iter->second];
+      node.body[node.copies] = iter->second;
+      node.slot[node.copies] = body.force.size();
+      body.force.push_back(Vector3::Zero());
+      body.consensus_dual.push_back(Vector3::Zero());
+      body.contact_dual.push_back(Vector4::Zero());
+      ++node.copies;
+    }
+    Scalar const positive_gap = std::max(
+      0.0, contacts[e].feature.gap - config.complementarity_gap);
+    diag[e] = config.complementarity_weight * positive_gap * positive_gap /
+      (config.contact_band * config.contact_band) +
+      config.force_regularization;
+    auto const iter = warm.find(contact_key(contacts[e].feature.pair));
+    if (iter == warm.end()) continue;
+    node.force = iter->second.force;
+    for (std::size_t idx = 0; idx < node.copies; ++idx) {
+      contact_graph_body_t& body = graph.bodies[node.body[idx]];
+      body.force[node.slot[idx]] = iter->second.copy_force[idx];
+      body.consensus_dual[node.slot[idx]] = iter->second.consensus_dual[idx];
+      body.contact_dual[node.slot[idx]] = iter->second.contact_dual[idx];
+      node.auxiliary[idx] = iter->second.auxiliary[idx];
+    }
   }
 
   result.net_wrench.resize(problem.stones.size(), Vector6::Zero());
+  std::vector<Matrix6> weights(problem.stones.size());
   for (std::size_t i = 0; i < problem.stones.size(); ++i) {
     BodyInstance const& body = snapshot->body(problem.stones[i].entity);
-    Vector6 const gravity = gravity_wrench(body, config.gravity);
-    result.net_wrench[i] = gravity;
+    result.net_wrench[i] = gravity_wrench(body, config.gravity);
     Scalar const normalizer = body.model().inertial().mass * g_norm;
-    Matrix6 weight = Matrix6::Identity();
-    weight.topLeftCorner<3, 3>() /= normalizer * normalizer;
-    weight.bottomRightCorner<3, 3>() /=
+    weights[i] = Matrix6::Identity();
+    weights[i].topLeftCorner<3, 3>() /= normalizer * normalizer;
+    weights[i].bottomRightCorner<3, 3>() /=
       normalizer * normalizer * config.pose_length_scale *
       config.pose_length_scale;
-    std::vector<std::pair<std::size_t, Matrix63>> incident;
-    for (std::size_t e = 0; e < count; ++e) {
-      if (contacts[e].feature.pair.first.entity == body.id()) {
-        incident.emplace_back(e, contacts[e].jac[0]);
-      }
-      if (contacts[e].feature.pair.second.entity == body.id()) {
-        incident.emplace_back(e, contacts[e].jac[1]);
-      }
-    }
-    result.cost += 0.5 * config.equilibrium_weight *
-      gravity.dot(weight * gravity);
-    for (auto const& [e, jac] : incident) {
-      qp.linear.segment<3>(static_cast<Eigen::Index>(3 * e)) +=
-        config.equilibrium_weight * jac.transpose() * weight * gravity;
-      for (auto const& [other, other_jac] : incident) {
-        qp.hessian.block<3, 3>(static_cast<Eigen::Index>(3 * e),
-                               static_cast<Eigen::Index>(3 * other)) +=
-          config.equilibrium_weight * jac.transpose() * weight * other_jac;
-      }
-    }
+    contact_graph_body_t& node = graph.bodies[i];
+    node.weight = config.equilibrium_weight * weights[i];
+    node.jac.resize(static_cast<Eigen::Index>(3 * node.force.size()), 6);
+    node.diag.resize(node.jac.rows());
   }
   for (std::size_t e = 0; e < count; ++e) {
-    Scalar const positive_gap = std::max(
-      0.0, contacts[e].feature.gap - config.complementarity_gap);
-    Scalar const comp = config.complementarity_weight *
-      positive_gap * positive_gap /
-      (config.contact_band * config.contact_band);
-    qp.hessian.block<3, 3>(static_cast<Eigen::Index>(3 * e),
-                           static_cast<Eigen::Index>(3 * e)).diagonal()
-      .array() += (comp + config.force_regularization) * inv_force_sq;
+    contact_graph_contact_t const& node = graph.contacts[e];
+    for (std::size_t idx = 0; idx < node.copies; ++idx) {
+      contact_graph_body_t& body = graph.bodies[node.body[idx]];
+      int const side = problem.stones[node.body[idx]].entity ==
+        contacts[e].feature.pair.first.entity ? 0 : 1;
+      Eigen::Index const row = static_cast<Eigen::Index>(3 * node.slot[idx]);
+      body.jac.middleRows<3>(row) =
+        force_scale * contacts[e].jac[side].transpose();
+      body.diag.segment<3>(row).setConstant(
+        diag[e] / static_cast<Scalar>(node.copies));
+    }
+  }
+  for (std::size_t i = 0; i < problem.stones.size(); ++i) {
+    contact_graph_body_t& node = graph.bodies[i];
+    node.q = node.jac * node.weight * result.net_wrench[i];
   }
 
-  Eigen::VectorXd forces = Eigen::VectorXd::Zero(dim);
+  result.stats = solve_contact_graph_admm(graph, config.force_solver);
+  Eigen::VectorXd forces(static_cast<Eigen::Index>(3 * count));
   for (std::size_t e = 0; e < count; ++e) {
-    auto const iter = warm.find(contact_key(contacts[e].feature.pair));
-    if (iter != warm.end()) {
-      forces.segment<3>(static_cast<Eigen::Index>(3 * e)) = iter->second;
-    }
+    forces.segment<3>(static_cast<Eigen::Index>(3 * e)) =
+      force_scale * graph.contacts[e].force;
   }
-  result.stats = solve_contact_cone_qp(qp, forces, config.force_solver);
   result.converged = result.stats.converged && forces.allFinite();
   if (!result.converged) return result;
-  result.cost += 0.5 * forces.dot(qp.hessian * forces) + qp.linear.dot(forces);
   result.contacts.reserve(count);
   for (std::size_t e = 0; e < count; ++e) {
+    contact_graph_contact_t const& node = graph.contacts[e];
     Vector3 const local = forces.segment<3>(static_cast<Eigen::Index>(3 * e));
     Vector3 const world = contacts[e].activity * contacts[e].frame * local;
-    result.warm.emplace(contact_key(contacts[e].feature.pair), local);
+    contact_warm_t& saved = result.warm[contact_key(contacts[e].feature.pair)];
+    saved.force = node.force;
+    for (std::size_t idx = 0; idx < node.copies; ++idx) {
+      contact_graph_body_t const& body = graph.bodies[node.body[idx]];
+      saved.copy_force[idx] = body.force[node.slot[idx]];
+      saved.consensus_dual[idx] = body.consensus_dual[node.slot[idx]];
+      saved.contact_dual[idx] = body.contact_dual[node.slot[idx]];
+      saved.auxiliary[idx] = node.auxiliary[idx];
+    }
     result.contacts.push_back(sceneid_force_contact_t {
       .pair = contacts[e].feature.pair,
       .gap = contacts[e].feature.gap,
@@ -231,6 +266,77 @@ force_evaluation_t evaluate_physical_force(
       auto const iter = stone_index.find(id);
       if (iter != stone_index.end()) {
         result.net_wrench[iter->second] += contacts[e].jac[side] * local;
+      }
+    }
+    result.cost += 0.5 * diag[e] *
+      (local / force_scale).squaredNorm();
+  }
+  for (std::size_t i = 0; i < problem.stones.size(); ++i) {
+    result.cost += 0.5 * config.equilibrium_weight *
+      result.net_wrench[i].dot(weights[i] * result.net_wrench[i]);
+  }
+
+  // Envelope gradient of the minimized cost. The cones do not depend on the
+  // poses, so at the force optimum only the explicit pose dependence of the
+  // net wrench residuals and complementarity weights remains. The tangent
+  // basis is a gauge of the isotropic cone, so it rotates minimally with the
+  // normal. Columns are scene translation and right body rotation.
+  std::vector<Vector6> covector(problem.stones.size());
+  result.grad.assign(problem.stones.size(), Vector6::Zero());
+  for (std::size_t i = 0; i < problem.stones.size(); ++i) {
+    BodyInstance const& body = snapshot->body(problem.stones[i].entity);
+    covector[i] = config.equilibrium_weight * weights[i] * result.net_wrench[i];
+    inertial_t const& inertial = body.model().inertial();
+    Vector3 const gravity_body = body.frameFromBody().orientation.conjugate() *
+      (inertial.mass * config.gravity);
+    result.grad[i].tail<3>() +=
+      (skew(inertial.body_from_inertial.position) * skew(gravity_body))
+        .transpose() * covector[i].tail<3>();
+  }
+  for (std::size_t e = 0; e < count; ++e) {
+    contact_t const& contact = contacts[e];
+    diffable_contact_feature_t const& feature = contact.feature;
+    Vector3 const local = forces.segment<3>(static_cast<Eigen::Index>(3 * e));
+    Vector3 const direction = contact.frame * local;
+    Vector3 const force = contact.activity * direction;
+    Vector3 force_covector = Vector3::Zero();
+    Eigen::Matrix<Scalar, 1, 12> grad = Eigen::Matrix<Scalar, 1, 12>::Zero();
+    std::size_t index[2];
+    for (int side = 0; side < 2; ++side) {
+      EntityId const id = side == 0 ? feature.pair.first.entity :
+                                      feature.pair.second.entity;
+      auto const iter = stone_index.find(id);
+      index[side] = iter == stone_index.end() ? problem.stones.size() :
+                                                iter->second;
+      if (iter == stone_index.end()) continue;
+      Scalar const sign = side == 0 ? -1.0 : 1.0;
+      pose_t const& pose = snapshot->body(id).frameFromBody();
+      Vector3 const arm = (side == 0 ? feature.point_first :
+                                       feature.point_second) - pose.position;
+      Vector6 const& lambda = covector[iter->second];
+      Vector3 const torque_covector = pose.orientation * lambda.tail<3>();
+      Vector3 const point_covector = force.cross(torque_covector);
+      force_covector += sign * (lambda.head<3>() + torque_covector.cross(arm));
+      grad += sign * point_covector.transpose() *
+        (side == 0 ? feature.d_point_first : feature.d_point_second);
+      grad.middleCols<3>(6 * side) -= sign * point_covector.transpose();
+      grad.middleCols<3>(6 * side + 3) += sign * lambda.tail<3>()
+        .cross(pose.orientation.conjugate() * arm.cross(force)).transpose();
+    }
+    Scalar const positive_gap = std::max(
+      0.0, feature.gap - config.complementarity_gap);
+    Scalar const d_comp = 2.0 * config.complementarity_weight * positive_gap /
+      (config.contact_band * config.contact_band);
+    grad += (contact_activity_derivative(feature.gap, config.contact_band) *
+               force_covector.dot(direction) +
+             0.5 * (local / force_scale).squaredNorm() * d_comp) *
+            feature.d_gap;
+    grad += contact.activity *
+      direction.cross(force_covector).cross(feature.normal).transpose() *
+      feature.d_normal;
+    for (int side = 0; side < 2; ++side) {
+      if (index[side] < problem.stones.size()) {
+        result.grad[index[side]] += grad.middleCols<6>(6 * side).transpose();
       }
     }
   }
