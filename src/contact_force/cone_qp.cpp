@@ -190,6 +190,7 @@ contact_force_stats_t solve_contact_cone_qp(
     stats.converged = true;
     return stats;
   }
+  stats.converged = false;
   if (forces.size() != dim || !interior(problem, forces)) {
     forces = interior_start(problem);
   }
