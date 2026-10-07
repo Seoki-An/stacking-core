@@ -1,6 +1,7 @@
 #include <stacking_core/sceneid/physical.hpp>
 
 #include "chart.hpp"
+#include "progress.hpp"
 #include "physical_force.hpp"
 #include "scan.hpp"
 
@@ -236,6 +237,7 @@ sceneid_physical_prox_result_t solve_sceneid_physical_proximal(
     std::max(1e-8, 0.5 * config.penetration_tolerance);
   auto const inverse_hess = local_metric(problem, config, metric);
   sceneid_physical_prox_result_t result;
+  sceneid_detail::progress_scope_t progress(config, "physical", result);
   physical_state_t state = evaluate_state(
     problem, config, chart_seed, icp_poses, multiplier, metric,
     vectors_t(initial.begin(), initial.end()), {});
@@ -244,6 +246,8 @@ sceneid_physical_prox_result_t solve_sceneid_physical_proximal(
   // Restore small execution overlaps before minimizing the physical cost.
   for (std::size_t iter = 0; !state.force.gaps.nonpenetrating && iter < 100;
        ++iter) {
+    sceneid_detail::progress_log(config, "restoration", "iteration=", iter + 1,
+      "/100 worst_gap=", state.force.gaps.worst_gap);
     auto constraints = gap_constraints(
       problem, state.coordinates, state.force.features);
     vectors_t step(count, Vector6::Zero());
@@ -285,6 +289,12 @@ sceneid_physical_prox_result_t solve_sceneid_physical_proximal(
 
   Scalar radius = config.physical_trust_radius;
   for (std::size_t iter = 0; iter < config.physical_max_iterations; ++iter) {
+    sceneid_detail::progress_log(config, "physical", "iteration=", iter + 1,
+      "/", config.physical_max_iterations, " computing_force_gradient",
+      " objective=", state.objective, " prior_cost=", state.prior_cost,
+      " force_cost=", state.force.cost, " worst_gap=", state.force.gaps.worst_gap,
+      " force_iters=", state.force.stats.iters,
+      " force_converged=", state.force.converged);
     vectors_t grad(count, Vector6::Zero());
     bool derivative_ok = true;
     for (std::size_t i = 0; i < count && derivative_ok; ++i) {
@@ -327,6 +337,9 @@ sceneid_physical_prox_result_t solve_sceneid_physical_proximal(
     project_gaps(step, constraints, inverse_hess, projection_tolerance);
     result.stationarity = sceneid_detail::metric_norm(step, metric);
     result.iterations = iter;
+    sceneid_detail::progress_log(config, "physical", "iteration=", iter + 1,
+      " stationarity=", result.stationarity, " radius=", radius,
+      " accepted_steps=", result.accepted_steps);
     if (!std::isfinite(result.stationarity)) {
       result.status = sceneid_physical_status_e::numerical_failure;
       return result;

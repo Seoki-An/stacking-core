@@ -501,3 +501,13 @@ No current benchmark establishes universal thresholds for mesh sampling,
 scan fit, DSF penetration, or wrench residual. Set them from commissioned
 model/scan error and replay data, record them in each platform profile, and
 make failures reviewable rather than silently returning an unsafe pose.
+
+## Runtime progress logging
+
+Set `SceneIdConfig.verbose = True` in Python (or `sceneid_config_t::verbose`
+in C++) to stream flushed native progress to stderr. Logging defaults to off
+and does not change solver decisions. CPU and CUDA-assisted solves report
+ICP iterations, physical correction and restoration iterations, consensus
+residuals, and final stage statuses with elapsed seconds. Individual force
+solves are not logged. This is iteration reporting, not a percentage-complete
+estimate.

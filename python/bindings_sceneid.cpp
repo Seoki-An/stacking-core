@@ -108,6 +108,7 @@ void bind_sceneid(nb::module_& module) {
 
   nb::class_<sceneid_config_t>(module, "SceneIdConfig")
     .def(nb::init<>())
+    .def_rw("verbose", &sceneid_config_t::verbose)
     .def_rw("scan_sigma", &sceneid_config_t::scan_sigma)
     .def_rw("huber_delta", &sceneid_config_t::huber_delta)
     .def_rw("outlier_cutoff", &sceneid_config_t::outlier_cutoff)

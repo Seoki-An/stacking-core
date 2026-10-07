@@ -4,6 +4,7 @@
 
 #include "scan.hpp"
 #include "chart.hpp"
+#include "progress.hpp"
 
 #include <Eigen/Cholesky>
 
@@ -152,6 +153,7 @@ sceneid_icp_prox_result_t solve_sceneid_icp_proximal(
   (void) sceneid_detail::validate_and_resolve_poses(problem, config, chart_seed);
   Matrix6 const metric = pose_metric(config.pose_length_scale);
   sceneid_icp_prox_result_t result;
+  sceneid_detail::progress_scope_t progress(config, "icp", result);
   result.coordinates.assign(initial.begin(), initial.end());
   result.poses = chart_poses(chart_seed, result.coordinates);
   result.scan = scan(result.poses);
@@ -212,6 +214,10 @@ sceneid_icp_prox_result_t solve_sceneid_icp_proximal(
     }
     result.stationarity = std::sqrt(std::max(0.0, squared));
     result.iterations = iter;
+    sceneid_detail::progress_log(config, "icp", "iteration=", iter + 1,
+      "/", config.icp_max_iterations, " scan_loss=", result.scan.loss,
+      " objective=", result.objective, " stationarity=", result.stationarity,
+      " radius=", radius, " accepted_steps=", result.accepted_steps);
     if (!std::isfinite(result.stationarity)) {
       result.status = sceneid_icp_status_e::numerical_failure;
       return result;

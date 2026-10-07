@@ -4,6 +4,7 @@
 #include <stacking_core/sceneid/physical.hpp>
 
 #include "chart.hpp"
+#include "progress.hpp"
 #include "evidence.hpp"
 #include "scan.hpp"
 #include "scene_state.hpp"
@@ -152,6 +153,7 @@ sceneid_result_t SceneIdentifier::solve(
   sceneid_problem_t const& problem,
   sceneid_scan_evaluator_t const& scan) const {
   sceneid_result_t result;
+  sceneid_detail::progress_scope_t progress(config_, "solve", result);
   try {
     if (!valid_outer_config(config_)) {
       throw std::invalid_argument("sceneid consensus configuration is invalid");
@@ -169,7 +171,11 @@ sceneid_result_t SceneIdentifier::solve(
     // The physical block contains the gap restoration routine. Use its
     // feasible proposal as the common chart seed when execution penetrated.
     auto initial_gaps = screen_sceneid_gaps(problem, config_, seed);
+    sceneid_detail::progress_log(config_, "initial", "stones=", problem.stones.size(),
+      " points=", problem.observation.points.cols(), " worst_gap=", initial_gaps.worst_gap,
+      " nonpenetrating=", initial_gaps.nonpenetrating);
     if (!initial_gaps.nonpenetrating) {
+      sceneid_detail::progress_log(config_, "initial", "restoring penetrating prior");
       auto restored = solve_sceneid_physical_proximal(
         problem, config_, seed, seed, multiplier, z);
       result.physical = restored;
@@ -190,6 +196,8 @@ sceneid_result_t SceneIdentifier::solve(
       config_.pose_length_scale);
     for (std::size_t iter = 0; iter < config_.consensus_max_iterations;
          ++iter) {
+      sceneid_detail::progress_log(config_, "consensus", "iteration=", iter + 1,
+        "/", config_.consensus_max_iterations);
       std::vector<pose_t> const previous_poses =
         sceneid_detail::chart_poses(seed, z);
       result.icp = solve_sceneid_icp_proximal(
@@ -238,6 +246,13 @@ sceneid_result_t SceneIdentifier::solve(
       result.consensus.iterations = iter + 1;
       update_proposal(result, problem, config_, result.physical.poses, scan);
       update_support_diagnostics(result, problem, config_);
+      sceneid_detail::progress_log(config_, "consensus", "iteration=", iter + 1,
+        " primal=", result.consensus.primal_residual,
+        " dual=", result.consensus.dual_residual,
+        " scan_loss=", result.proposed_scan.loss,
+        " worst_gap=", result.gap_screen.worst_gap,
+        " placed_inliers=", result.placed_evidence.inliers,
+        " placed_rmse=", result.placed_evidence.rmse);
       if (result.consensus.primal_residual <=
             config_.consensus_primal_tolerance &&
           result.consensus.dual_residual <=
@@ -273,9 +288,11 @@ sceneid_result_t SceneIdentifier::solve(
     result.snapshot = sceneid_detail::posed_snapshot(
       problem, result.proposed_poses, true);
     result.status = sceneid_status_e::identified;
-  } catch (std::invalid_argument const&) {
+  } catch (std::invalid_argument const& error) {
+    sceneid_detail::progress_log(config_, "error", error.what());
     result.status = sceneid_status_e::invalid_problem;
-  } catch (std::runtime_error const&) {
+  } catch (std::runtime_error const& error) {
+    sceneid_detail::progress_log(config_, "error", error.what());
     result.status = sceneid_status_e::numerical_failure;
   }
   return result;

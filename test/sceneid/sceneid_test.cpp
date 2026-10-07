@@ -10,6 +10,8 @@
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#include <iostream>
+#include <sstream>
 #include <source_location>
 #include <stdexcept>
 #include <string>
@@ -663,9 +665,45 @@ void check_cuda() {
 }
 #endif
 
+void check_progress_logging() {
+  auto problem = make_identifiable_problem();
+  sceneid_config_t config;
+  config.outlier_cutoff = 0.25;
+  config.reference_scan_points = 4;
+  auto run = [&](bool verbose) {
+    config.verbose = verbose;
+    std::ostringstream stream;
+    auto* previous = std::cerr.rdbuf(stream.rdbuf());
+    sceneid_result_t result;
+    try {
+      result = SceneIdentifier(config).solve(problem);
+    } catch (...) {
+      std::cerr.rdbuf(previous);
+      throw;
+    }
+    std::cerr.rdbuf(previous);
+    return std::make_pair(std::move(result), stream.str());
+  };
+  auto const quiet = run(false);
+  auto const logged = run(true);
+  require(quiet.second.empty());
+  require(logged.second.find("[sceneid][solve] begin") != std::string::npos);
+  require(logged.second.find("[sceneid][icp] iteration=") != std::string::npos);
+  require(logged.second.find("[sceneid][physical] begin") != std::string::npos);
+  require(logged.second.find("[sceneid][solve] end status=identified") != std::string::npos);
+  require(quiet.first.status == logged.first.status);
+  near(quiet.first.proposed_scan.loss, logged.first.proposed_scan.loss);
+  require(quiet.first.proposed_poses.size() == logged.first.proposed_poses.size());
+  for (std::size_t i = 0; i < quiet.first.proposed_poses.size(); ++i) {
+    near((quiet.first.proposed_poses[i].position - logged.first.proposed_poses[i].position).norm(), 0.0);
+    near(quiet.first.proposed_poses[i].orientation.angularDistance(logged.first.proposed_poses[i].orientation), 0.0);
+  }
+}
+
 } // namespace
 
 int main() {
+  check_progress_logging();
   check_cpu();
   check_tilted_plane();
   check_icp_proximal();

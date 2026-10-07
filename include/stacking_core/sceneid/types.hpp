@@ -66,6 +66,7 @@ struct sceneid_config_t {
   Scalar min_placed_information = 1e-3;
   Scalar max_placed_rmse_sigma = 2.0;
   Scalar max_scan_loss = 2.0;
+  bool verbose = false; // Flushed native progress on stderr; no solver changes.
 };
 
 // An invalid entity denotes the fixed-cost outlier branch.
