@@ -398,39 +398,39 @@ the LU form, which also handles zero wrench weights without inverting $W$.
 
 ## 10. Locate each operation in stacking-core
 
-The CPU implementation is in
-[`ForceGraph::solve_graph_admm`](../src/posegen/force_graph.cpp).
-The relevant names map directly to the derivation:
+The CPU implementation is the shared
+[`solve_contact_graph_admm`](../src/contact_force/graph_admm.cpp), which
+posegen's `ForceGraph::solve_graph_admm` and SceneID both call. The relevant
+names map directly to the derivation:
 
 | Derivation | CPU expression/name |
 | --- | --- |
-| $J$ | `node.jac` |
-| $W$ | `k_wrench`, zero for a boundary |
-| $D^{-1}$ | `node.d_inv` |
-| $D^{-1}J$ | `node.d_inv_jac` |
+| $J$ | `body.jac` |
+| $W$ | `body.weight` (posegen: `k_wrench`, zero for a boundary) |
+| $D^{-1}$ | `work.d_inv` |
+| $D^{-1}J$ | `work.d_inv_jac` |
 | $S$ | `capacitance` |
-| Factorization of $S$ | `node.capacitance_lu` |
-| $r$ | `*node.rhs` after subtracting `node.q` |
+| Factorization of $S$ | `work.capacitance_lu` |
+| $r$ | `rhs` after subtracting `body.q` |
 | $y$ | `proj` |
-| $f$ | `*node.force` |
+| $f$ | `force` |
 
 The key CPU operations are:
 
 ```cpp
-node.d_inv =
-  (node.lhs_diag_base.array() + node.lhs_scale->array()).inverse();
-node.d_inv_jac = node.d_inv.asDiagonal() * node.jac;
+work.d_inv = (body.diag.array() + lhs_scale.array()).inverse();
+work.d_inv_jac = work.d_inv.asDiagonal() * body.jac;
 
 Matrix6 capacitance = Matrix6::Identity();
 capacitance.noalias() +=
-  k_wrench * (node.jac.transpose() * node.d_inv_jac);
-node.capacitance_lu.compute(capacitance);
+  body.weight * (body.jac.transpose() * work.d_inv_jac);
+work.capacitance_lu.compute(capacitance);
 
-*node.rhs -= node.q;
-Vector6 const proj = node.capacitance_lu.solve(
-  k_wrench * (node.d_inv_jac.transpose() * *node.rhs));
-*node.force = node.d_inv.array() * node.rhs->array();
-node.force->noalias() -= node.d_inv_jac * proj;
+rhs -= body.q;
+Vector6 const proj = work.capacitance_lu.solve(
+  body.weight * (work.d_inv_jac.transpose() * rhs));
+force = work.d_inv.array() * rhs.array();
+force.noalias() -= work.d_inv_jac * proj;
 ```
 
 The GPU equivalent is the `bodies` kernel in

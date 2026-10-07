@@ -12,6 +12,10 @@ struct contact_force_config_t {
   int max_iters = 1000;
   Scalar tol_abs = 1e-4;
   Scalar tol_rel = 1e-5;
+  // Graph ADMM penalties and their balancing interval.
+  Scalar beta_consensus = 1.0;
+  Scalar beta_contact = 1.0;
+  int beta_update_interval = 20;
 };
 
 struct contact_force_stats_t {

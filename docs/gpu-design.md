@@ -37,11 +37,12 @@ require measurement.
 
 The source anchors are [posegen types](../include/stacking_core/posegen/types.hpp),
 [pose iteration](../src/posegen/pose_generator.cpp),
-[force graph](../src/posegen/force_graph.cpp),
+[force graph](../src/posegen/force_graph.cpp) and its shared
+[graph ADMM](../src/contact_force/graph_admm.cpp),
 [objective](../src/posegen/objective.cpp), and
 [simulation constraint solver](../src/simulation/constraint_solver.cpp).
 The `interior_point` and `augmented_lagrangian` alternatives in
-[cone_qp.cpp](../src/posegen/cone_qp.cpp) assemble a different, dense contact QP
+[cone_qp.cpp](../src/contact_force/cone_qp.cpp) assemble a different, dense contact QP
 path. The initial CUDA backend supports the existing `graph_admm` method.
 An unsupported method must produce an explicit capability error or an explicit
 CPU retry; it must never silently select a different force solver.
@@ -255,7 +256,9 @@ f_i = D_i⁻¹ r_i - D_i⁻¹ J_i S_i⁻¹ W_i J_iᵀ D_i⁻¹ r_i
 A [step-by-step Woodbury derivation](woodbury-force-solve.md) explains why
 the force vector still has `3 d_i` entries while only the factorization is 6×6.
 
-This is already implemented by `ForceGraph::solve_graph_admm`. Keep its
+This is already implemented by
+[`solve_contact_graph_admm`](../src/contact_force/graph_admm.cpp), which
+`ForceGraph::solve_graph_admm` calls. Keep its
 6×6 pivoted LU formulation initially: `S_i` is not generally symmetric, so
 replacing it with Cholesky without reformulating the system would be wrong.
 The diagonal and factorization are reused until geometry, objective weights,

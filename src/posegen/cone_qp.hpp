@@ -13,6 +13,9 @@ inline contact_force_config_t force_config(
     .max_iters = config.max_iters,
     .tol_abs = config.tol_abs,
     .tol_rel = config.tol_rel,
+    .beta_consensus = config.beta_consensus,
+    .beta_contact = config.beta_contact,
+    .beta_update_interval = config.beta_update_interval,
   };
 }
 

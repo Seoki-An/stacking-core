@@ -2,6 +2,8 @@
 
 #include "cone_qp.hpp"
 
+#include <stacking_core/contact_force/graph_admm.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <map>
@@ -11,21 +13,6 @@
 namespace stacking_core::posegen_detail {
 namespace {
 
-Vector4 project_cone(Vector4 const& f, Scalar friction) {
-  Scalar const r = f.head<3>().norm();
-  Scalar n = f[3];
-  if (n < -friction * r) {
-    return Vector4::Zero();
-  }
-  if (r < friction * n) {
-    return f;
-  }
-  n = (friction * r + n) / (friction * friction + 1.0);
-  Vector4 out;
-  out << friction * n * f.head<3>().normalized(), n;
-  return out;
-}
-
 // Gradient of the smoothed friction cone that project_cone() enforces,
 // sqrt(f_0^2 + f_1^2 + eps^2) - friction * f_2, in contact coordinates
 // ordered (tangent_first, tangent_second, normal). The denominator is the
@@ -34,14 +21,6 @@ Vector3 cone_grad(Vector3 const& f, Scalar friction, Scalar eps) {
   Vector3 out;
   out << f.head<2>() / Vector3 {f[0], f[1], eps}.norm(), -friction;
   return out;
-}
-
-Vector4 expand_force(Vector3 const& force, Scalar eps) {
-  return Vector4 {force[0], force[1], eps, force[2]};
-}
-
-Vector3 reduce_force(Vector4 const& force) {
-  return Vector3 {force[0], force[1], force[3]};
 }
 
 bool valid_mass(Scalar mass) {
@@ -288,172 +267,73 @@ posegen_force_solver_stats_t ForceGraph::solve() {
 }
 
 
+// Copies the nodes and edges into the shared graph solver in the order this
+// graph iterates them, ground contacts first, and copies the state back.
 posegen_force_solver_stats_t ForceGraph::solve_graph_admm() {
   posegen_objective_config_t const& obj = config_.objective;
-  posegen_force_solver_config_t const& solver = config_.force_solver;
-  posegen_force_solver_stats_t stats;
   Matrix6 const zero_wrench = Matrix6::Zero();
-  auto node_wrench = [&](force_graph::node_t const& node) -> Matrix6 const& {
-    return node.boundary ? zero_wrench : obj.k_wrench;
+  contact_graph_t graph;
+  graph.eps = obj.eps_cone;
+  std::map<EntityId, std::size_t> body_index;
+  for (auto const& [id, node] : nodes_) {
+    body_index.emplace(id, graph.bodies.size());
+    graph.bodies.push_back(contact_graph_body_t {
+      .weight = node.boundary ? zero_wrench : obj.k_wrench,
+      .jac = node.jac,
+      .q = node.q,
+      .diag = node.lhs_diag_base,
+      .force = node.force_storage,
+      .consensus_dual = node.consensus_dual_storage,
+      .contact_dual = node.contact_dual_storage,
+    });
+  }
+  for_each_factor([&]<force_factor_e factor>() {
+    for (auto const& [entities, edge] : edges<factor>()) {
+      contact_graph_contact_t contact {
+        .copies = edge.cardinality,
+        .friction = edge.friction,
+        .force = edge.representative_force,
+      };
+      for (std::size_t idx = 0; idx < edge.cardinality; ++idx) {
+        contact.body[idx] = body_index.at(entities[idx]);
+        contact.slot[idx] = edge.node_indices[idx];
+        contact.auxiliary[idx] = edge.auxiliary[idx];
+      }
+      graph.contacts.push_back(contact);
+    }
+  });
+
+  contact_graph_admm_stats_t admm;
+  posegen_force_solver_stats_t const stats = force_stats(
+    solve_contact_graph_admm(graph, force_config(config_.force_solver), &admm));
+  admm_stats_ = {
+    .beta_contact = admm.beta_contact,
+    .beta_consensus = admm.beta_consensus,
+    .beta_updates = admm.beta_updates,
+    .factorizations = admm.factorizations,
   };
 
-  Scalar beta_contact = solver.beta_contact;
-  Scalar beta_consensus = solver.beta_consensus;
-  admm_stats_.beta_contact = beta_contact;
-  admm_stats_.beta_consensus = beta_consensus;
-  bool lhs_dirty = true;
-  stats.converged = false;
-  for (int iter = 0; iter < solver.max_iters; ++iter) {
-    Scalar dual_res = 0.0;
-    Scalar primal_res = 0.0;
-    Scalar primal_scale = 1e-3;
-    Scalar dual_scale = 1e-3;
-
-    for (auto& [entities, edge] :
-         edges<force_factor_e::ground_contact>()) {
-      static_cast<void>(entities);
-      edge.representative_force = *edge.force[0];
-      *edge.rhs[0] = reduce_force(
-        beta_contact * edge.auxiliary[0] - *edge.contact_dual[0]);
-      edge.lhs_scale[0]->setConstant(beta_contact);
-    }
-    for (auto& [entities, edge] : edges<force_factor_e::pair_contact>()) {
-      static_cast<void>(entities);
-      edge.representative_force =
-        (*edge.force[0] + *edge.consensus_dual[0] / beta_consensus +
-         *edge.force[1] + *edge.consensus_dual[1] / beta_consensus) /
-        2.0;
-      for (std::size_t idx = 0; idx < 2; ++idx) {
-        *edge.rhs[idx] = reduce_force(
-          beta_contact * edge.auxiliary[idx] - *edge.contact_dual[idx]);
-        edge.lhs_scale[idx]->setConstant(beta_contact);
-        *edge.rhs[idx] += beta_consensus * edge.representative_force -
-          *edge.consensus_dual[idx];
-        edge.lhs_scale[idx]->array() += beta_consensus;
-      }
-    }
-
-    for (auto& [id, node] : nodes_) {
-      static_cast<void>(id);
-      if (node.jac.rows() == 0) {
-        continue;
-      }
-      Matrix6 const& k_wrench = node_wrench(node);
-      if (lhs_dirty) {
-        node.d_inv =
-          (node.lhs_diag_base.array() + node.lhs_scale->array()).inverse();
-        node.d_inv_jac = node.d_inv.asDiagonal() * node.jac;
-        Matrix6 capacitance = Matrix6::Identity();
-        capacitance.noalias() +=
-          k_wrench * (node.jac.transpose() * node.d_inv_jac);
-        node.capacitance_lu.compute(capacitance);
-        ++admm_stats_.factorizations;
-      }
-      *node.rhs -= node.q;
-      Vector6 const proj = node.capacitance_lu.solve(
-        k_wrench * (node.d_inv_jac.transpose() * *node.rhs));
-      *node.force = node.d_inv.array() * node.rhs->array();
-      node.force->noalias() -= node.d_inv_jac * proj;
-
-      node.dual_res = *node.rhs;
-      node.dual_res.array() -=
-        node.lhs_scale->array() * node.force->array();
-      dual_scale = std::max(
-        dual_scale,
-        std::max(
-          node.dual_res.cwiseAbs().maxCoeff(),
-          node.q.cwiseAbs().maxCoeff()));
-      node.dual_res += node.q;
-      node.dual_res += *node.consensus_dual;
-      Eigen::VectorXd const& contact_dual = *node.contact_dual;
-      for (Eigen::Index idx = 0; 3 * idx < node.dual_res.size(); ++idx) {
-        node.dual_res[3 * idx] += contact_dual[4 * idx];
-        node.dual_res[3 * idx + 1] += contact_dual[4 * idx + 1];
-        node.dual_res[3 * idx + 2] += contact_dual[4 * idx + 3];
-      }
-      dual_res += node.dual_res.norm();
-    }
-    lhs_dirty = false;
-
-    for (auto& [entities, edge] :
-         edges<force_factor_e::ground_contact>()) {
-      static_cast<void>(entities);
-      Vector4 const expanded = expand_force(*edge.force[0], obj.eps_cone);
-      edge.auxiliary[0] =
-        expanded + *edge.contact_dual[0] / beta_contact;
-      edge.auxiliary[0] = project_cone(edge.auxiliary[0], edge.friction);
-      *edge.contact_dual[0] +=
-        beta_contact * (expanded - edge.auxiliary[0]);
-
-      primal_res += (*edge.force[0] - edge.representative_force).norm();
-      primal_res += (expanded - edge.auxiliary[0]).norm();
-      primal_scale = std::max(
-        primal_scale, edge.force[0]->cwiseAbs().maxCoeff());
-      primal_scale = std::max(
-        primal_scale, edge.auxiliary[0].cwiseAbs().maxCoeff());
-      dual_scale = std::max(
-        dual_scale,
-        std::max(
-          edge.consensus_dual[0]->cwiseAbs().maxCoeff(),
-          edge.contact_dual[0]->cwiseAbs().maxCoeff()));
-    }
-    for (auto& [entities, edge] : edges<force_factor_e::pair_contact>()) {
-      static_cast<void>(entities);
-      for (std::size_t idx = 0; idx < 2; ++idx) {
-        Vector4 const expanded = expand_force(*edge.force[idx], obj.eps_cone);
-        edge.auxiliary[idx] =
-          expanded + *edge.contact_dual[idx] / beta_contact;
-        edge.auxiliary[idx] = project_cone(
-          edge.auxiliary[idx], edge.friction);
-        *edge.consensus_dual[idx] +=
-          beta_consensus * (*edge.force[idx] - edge.representative_force);
-        *edge.contact_dual[idx] +=
-          beta_contact * (expanded - edge.auxiliary[idx]);
-
-        primal_res +=
-          (*edge.force[idx] - edge.representative_force).norm();
-        primal_res += (expanded - edge.auxiliary[idx]).norm();
-        primal_scale = std::max(
-          primal_scale, edge.force[idx]->cwiseAbs().maxCoeff());
-        primal_scale = std::max(
-          primal_scale, edge.auxiliary[idx].cwiseAbs().maxCoeff());
-        dual_scale = std::max(
-          dual_scale,
-          std::max(
-            edge.consensus_dual[idx]->cwiseAbs().maxCoeff(),
-            edge.contact_dual[idx]->cwiseAbs().maxCoeff()));
-      }
-    }
-
-    if ((iter + 1) % solver.beta_update_interval == 0) {
-      Scalar const primal_ratio =
-        primal_scale > 0.0 ? primal_res / primal_scale : 0.0;
-      Scalar const dual_ratio =
-        dual_scale > 0.0 ? dual_res / dual_scale : 0.0;
-      Scalar const beta_ratio = dual_ratio > 0.0
-        ? std::sqrt(primal_ratio / dual_ratio)
-        : 1.0;
-      if (std::isfinite(beta_ratio) && beta_ratio > 0.0) {
-        beta_consensus *= beta_ratio;
-        beta_contact *= beta_ratio;
-        ++admm_stats_.beta_updates;
-        admm_stats_.beta_contact = beta_contact;
-        admm_stats_.beta_consensus = beta_consensus;
-        lhs_dirty = true;
-      }
-    }
-    Scalar const primal_tol =
-      solver.tol_abs + solver.tol_rel * primal_scale;
-    Scalar const dual_tol = solver.tol_abs + solver.tol_rel * dual_scale;
-    stats.iters = iter + 1;
-    stats.primal_residual = primal_res;
-    stats.dual_residual = dual_res;
-    if (primal_res < primal_tol && dual_res < dual_tol) {
-      stats.converged = true;
-      break;
-    }
+  // Node maps and edge pointers refer to the existing storage.
+  for (auto& [id, node] : nodes_) {
+    contact_graph_body_t const& body = graph.bodies[body_index.at(id)];
+    std::copy(body.force.begin(), body.force.end(),
+              node.force_storage.begin());
+    std::copy(body.consensus_dual.begin(), body.consensus_dual.end(),
+              node.consensus_dual_storage.begin());
+    std::copy(body.contact_dual.begin(), body.contact_dual.end(),
+              node.contact_dual_storage.begin());
   }
-
+  std::size_t index = 0;
+  for_each_factor([&]<force_factor_e factor>() {
+    for (auto& [entities, edge] : edges<factor>()) {
+      static_cast<void>(entities);
+      contact_graph_contact_t const& contact = graph.contacts[index++];
+      edge.representative_force = contact.force;
+      for (std::size_t idx = 0; idx < edge.cardinality; ++idx) {
+        edge.auxiliary[idx] = contact.auxiliary[idx];
+      }
+    }
+  });
   return stats;
 }
 
