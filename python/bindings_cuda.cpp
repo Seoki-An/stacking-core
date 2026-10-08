@@ -9,6 +9,7 @@
 
 namespace stacking_core::python {
 void bind_cuda_force(nb::module_& module);
+void bind_cuda_planner(nb::module_& module);
 void bind_cuda_simulation(nb::module_& module);
 void bind_cuda_posegen(nb::module_& module);
 void bind_cuda(nb::module_& module) {
@@ -249,6 +250,7 @@ void bind_cuda(nb::module_& module) {
       .def("create_workspace", &CudaContext::create_workspace,
            nb::call_guard<nb::gil_scoped_release>());
   bind_cuda_force(module);
+  bind_cuda_planner(module);
   bind_cuda_posegen(module);
   bind_cuda_simulation(module);
 #endif

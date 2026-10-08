@@ -1,0 +1,9 @@
+add_library(stacking-core-planner-cuda STATIC grasp_force.cpp grasp_force.cu)
+add_library(stacking-core::planner-cuda ALIAS stacking-core-planner-cuda)
+target_compile_features(stacking-core-planner-cuda PUBLIC cxx_std_20)
+target_link_libraries(stacking-core-planner-cuda PUBLIC stacking-core-cuda stacking-core-planner PRIVATE CUDA::cudart)
+set_target_properties(stacking-core-planner-cuda PROPERTIES
+  EXPORT_NAME planner-cuda CXX_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON
+  CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
+install(TARGETS stacking-core-planner-cuda EXPORT stacking-core-targets
+  ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")

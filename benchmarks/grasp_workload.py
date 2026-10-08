@@ -384,8 +384,8 @@ def summarize(workload, rows):
                 'tr_iters_per_seed': distribution([s['tr_iters'] for s in seeds]),
                 'geometry_pairs_per_evaluation': distribution(
                     [s['geometry_pairs'] / s['evaluations'] for s in seeds if s['evaluations']]),
-                'force_newton_iters_per_evaluation': distribution(
-                    [s['force_newton_iters'] / s['evaluations'] for s in seeds if s['evaluations']]),
+                'force_iters_per_evaluation': distribution(
+                    [s['force_iters'] / s['evaluations'] for s in seeds if s['evaluations']]),
                 'force_evaluations_per_evaluation': distribution(
                     [s['force_evaluations'] / s['evaluations'] for s in seeds if s['evaluations']]),
                 'seconds_per_evaluation': distribution(

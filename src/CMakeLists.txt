@@ -9,6 +9,7 @@ if(STACKING_CORE_ENABLE_CUDA)
   add_subdirectory(posegen/cuda)
   add_subdirectory(sceneid/cuda)
   add_subdirectory(simulation/cuda)
+  add_subdirectory(planner/cuda)
 endif()
 
 # Convenience target for consumers that want every stacking-core module.

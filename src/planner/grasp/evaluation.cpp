@@ -654,7 +654,13 @@ namespace stacking_core::grasp_detail {
       force.weight.moment < 0.0 || !std::isfinite(force.friction) ||
       force.friction < 0.0 || !std::isfinite(force.wrench_scale) ||
       force.wrench_scale < 0.0 || !std::isfinite(force.damping) ||
-      force.damping <= 0.0) {
+      force.damping <= 0.0 ||
+      (force.solver == grasp_force_solver_e::cone_admm &&
+       (!(force.friction > 0.0) || !std::isfinite(force.rho) ||
+        !(force.rho > 0.0) || !std::isfinite(force.eps) || force.eps < 0.0 ||
+        !(force.admm.beta_contact > 0.0) || !(force.admm.tol_abs >= 0.0) ||
+        !(force.admm.tol_rel >= 0.0) || force.admm.max_iters <= 0 ||
+        force.admm.beta_update_interval <= 0))) {
       return fail("invalid_config", "grasp solver configuration is invalid");
     }
     return std::nullopt;
@@ -868,7 +874,7 @@ namespace stacking_core::grasp_detail {
           terms.force_contacts, target.frameFromBody().position, config.force);
       }
       if (profile != nullptr) {
-        profile->force_newton_iters += force.newton_iters;
+        profile->force_iters += force.iters;
         profile->force_evaluations += force.evaluations;
       }
       out.objective += force.cost;

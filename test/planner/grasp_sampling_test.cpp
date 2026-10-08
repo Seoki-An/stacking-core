@@ -395,7 +395,7 @@ int main() {
     require(seed.evaluations == static_cast<std::size_t>(seed.tr_iters) + 1);
     require(seed.alm_iters >= 1);
     require(seed.geometry_pairs > 0);
-    require(seed.force_newton_iters == 0);
+    require(seed.force_iters == 0);
     require(
       seed.evaluation_seconds >=
       seed.kinematics_seconds + seed.collision_seconds);
@@ -410,8 +410,8 @@ int main() {
       serial_sampling_config, force_config, &force_profile);
   require(force_refined.size() == 2);
   for (grasp_refinement_profile_t const& seed : force_profile.seeds) {
-    require(seed.force_newton_iters > 0);
-    require(seed.force_evaluations >= seed.force_newton_iters);
+    require(seed.force_iters > 0);
+    require(seed.force_evaluations >= seed.force_iters);
     require(
       seed.evaluation_seconds >= seed.kinematics_seconds +
         seed.collision_seconds + seed.force_seconds);

@@ -41,3 +41,9 @@ set_tests_properties(stacking-core.cuda-simulator PROPERTIES SKIP_RETURN_CODE 77
 
 add_executable(stacking-core-cuda-contact-diagnosis EXCLUDE_FROM_ALL ../../benchmarks/cuda_contact_diagnosis.cpp)
 target_link_libraries(stacking-core-cuda-contact-diagnosis PRIVATE stacking-core-cuda CUDA::cudart)
+
+add_executable(stacking-core-cuda-grasp-force-test grasp_force_test.cpp)
+target_link_libraries(stacking-core-cuda-grasp-force-test PRIVATE
+  stacking-core-planner-cuda CUDA::cudart)
+add_test(NAME stacking-core.cuda-grasp-force COMMAND stacking-core-cuda-grasp-force-test)
+set_tests_properties(stacking-core.cuda-grasp-force PROPERTIES SKIP_RETURN_CODE 77)

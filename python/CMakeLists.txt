@@ -16,6 +16,7 @@ nanobind_add_module(
   bindings.cpp
   bindings_cuda.cpp
   bindings_cuda_force.cpp
+  bindings_cuda_planner.cpp
   bindings_cuda_posegen.cpp
   bindings_cuda_simulation.cpp
   bindings_simulation.cpp
@@ -41,7 +42,7 @@ target_link_libraries(
 if(STACKING_CORE_ENABLE_CUDA)
   target_link_libraries(stacking-core-python PRIVATE
     stacking-core-posegen-cuda stacking-core-sceneid-cuda
-    stacking-core-simulation-cuda)
+    stacking-core-simulation-cuda stacking-core-planner-cuda)
   target_compile_definitions(stacking-core-python PRIVATE STACKING_CORE_ENABLE_CUDA=1)
 endif()
 set(

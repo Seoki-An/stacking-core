@@ -110,7 +110,7 @@ target_include_directories(
 )
 target_link_libraries(
   stacking-core-planner-grasp-test
-  PRIVATE stacking-core::planner
+  PRIVATE stacking-core::planner stacking-core::contact-force
 )
 add_test(NAME stacking-core.planner-grasp COMMAND stacking-core-planner-grasp-test)
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stacking_core/body.hpp>
+#include <stacking_core/contact_force/cone_qp.hpp>
 #include <stacking_core/kinematics.hpp>
 #include <stacking_core/planner/types.hpp>
 
@@ -108,6 +109,18 @@ namespace stacking_core {
     Scalar moment = 5.0;
   };
 
+  // How the force subproblem is posed and solved.
+  //  - penalty_newton: world-frame forces with a soft friction cone,
+  //      0.5 cone * |f - proj_cone(f)|^2, minimized by damped Newton from zero.
+  //  - cone_admm: contact-frame forces [tangent, tangent, normal] in the hard
+  //      smoothed cone sqrt(f_t1^2 + f_t2^2 + eps^2) <= friction f_n, with an
+  //      added 0.5 rho |f|^2, solved by single-body ADMM. The CUDA grasp force
+  //      solver runs the same iteration in FP32.
+  enum class grasp_force_solver_e {
+    penalty_newton,
+    cone_admm,
+  };
+
   // Optional bilevel force-closure refinement. For every legacy disturbance
   // wrench, contact forces are minimized first; the resulting value and
   // envelope gradient are then added to the grasp objective.
@@ -116,7 +129,15 @@ namespace stacking_core {
     grasp_force_weights_t weight;
     Scalar friction = 1.0;
     Scalar wrench_scale = 1.0;
+    grasp_force_solver_e solver = grasp_force_solver_e::penalty_newton;
+    // penalty_newton: Newton system damping. The cone weight also applies only
+    // to this solver.
     Scalar damping = 1e-6;
+    // cone_admm: force regularization, cone smoothing, and iteration settings.
+    // admm.beta_contact is the initial beta; admm.beta_consensus is unused.
+    Scalar rho = 1e-2;
+    Scalar eps = 1e-2;
+    contact_force_config_t admm;
   };
 
   struct grasp_generation_config_t {
@@ -190,7 +211,8 @@ namespace stacking_core {
     // unnecessary.
     std::size_t geometry_pairs = 0;
     std::size_t culled_pairs = 0;
-    std::size_t force_newton_iters = 0;
+    // Newton or ADMM iterations of the force refinement.
+    std::size_t force_iters = 0;
     std::size_t force_evaluations = 0;
     // Hand kinematics and scene snapshot construction.
     double kinematics_seconds = 0.0;

@@ -2,6 +2,8 @@
 #include <stacking_core/planner.hpp>
 #include <stacking_core/io/urdf.hpp>
 
+#include <stacking_core/contact_force/graph_admm.hpp>
+
 #include "evaluation.hpp"
 #include "force.hpp"
 
@@ -492,6 +494,102 @@ int main() {
     solve_joint_grasp(joint_problem, test_config());
   require(invalid.status == solve_status_e::invalid_problem);
   require(invalid.failure.code == "joint_phase_count_mismatch");
+
+  // The cone_admm force solve reaches the optimum of an independent solver,
+  // the one-body graph ADMM, and its envelope gradient matches finite
+  // differences of the grasp objective.
+  {
+    grasp_force_config_t admm_force;
+    admm_force.solver = grasp_force_solver_e::cone_admm;
+    admm_force.friction = 0.8;
+    admm_force.weight.wrench = 0.1;
+    admm_force.weight.complementarity = 10.0;
+    admm_force.weight.moment = 10.0;
+    admm_force.admm.tol_abs = 1e-12;
+    admm_force.admm.tol_rel = 1e-13;
+    admm_force.admm.max_iters = 200000;
+
+    Vector3 const center {0.1, -0.2, 0.3};
+    std::vector<Vector3> const points {
+      {0.4, -0.2, 0.35}, {-0.2, -0.15, 0.3}, {0.1, 0.1, 0.25}, {0.1, -0.5, 0.4}};
+    std::vector<Vector3> const normals {
+      Vector3 {-1.0, 0.1, 0.2}.normalized(), Vector3 {1.0, -0.1, 0.3}.normalized(),
+      Vector3 {0.05, -1.0, 0.1}.normalized(), Vector3 {0.0, 1.0, 0.6}.normalized()};
+    std::vector<Scalar> const gaps {0.01, -0.005, 0.02, 0.0};
+    std::vector<Matrix36> jacobians;
+    std::vector<Scalar> diags;
+    for (std::size_t i = 0; i < points.size(); ++i) {
+      jacobians.push_back(
+        grasp_detail::contact_jacobian(points[i], normals[i], center));
+      diags.push_back(
+        admm_force.rho +
+        admm_force.weight.complementarity * gaps[i] * gaps[i]);
+    }
+    Vector6 W = Vector6::Constant(admm_force.weight.wrench);
+    W.tail<3>() *= admm_force.weight.moment;
+    for (Vector6 const& wrench :
+         grasp_detail::disturbance_wrenches(admm_force.wrench_scale)) {
+      grasp_detail::admm_forces_t const solved =
+        grasp_detail::solve_admm_forces(jacobians, diags, wrench, admm_force);
+      require(solved.converged);
+
+      contact_graph_t graph;
+      graph.eps = admm_force.eps;
+      contact_graph_body_t body;
+      body.weight = W.asDiagonal();
+      body.jac.resize(static_cast<Eigen::Index>(3 * points.size()), 6);
+      body.diag.resize(body.jac.rows());
+      for (std::size_t i = 0; i < points.size(); ++i) {
+        Eigen::Index const row = static_cast<Eigen::Index>(3 * i);
+        body.jac.middleRows<3>(row) = jacobians[i];
+        body.diag.segment<3>(row).setConstant(diags[i]);
+        graph.contacts.push_back(contact_graph_contact_t {
+          .copies = 1,
+          .body = {0, 0},
+          .slot = {i, 0},
+          .friction = admm_force.friction,
+        });
+      }
+      body.q = body.jac * body.weight * wrench;
+      body.force.assign(points.size(), Vector3::Zero());
+      body.consensus_dual.assign(points.size(), Vector3::Zero());
+      body.contact_dual.assign(points.size(), Vector4::Zero());
+      graph.bodies.push_back(std::move(body));
+      require(solve_contact_graph_admm(graph, admm_force.admm).converged);
+      for (std::size_t i = 0; i < points.size(); ++i) {
+        Vector4 const& aux = graph.contacts[i].auxiliary[0];
+        require(
+          (solved.forces[i] - Vector3 {aux[0], aux[1], aux[3]}).norm() < 1e-7);
+      }
+    }
+
+    grasp_generation_config_t gradient_config = derivative_config;
+    gradient_config.force = admm_force;
+    gradient_config.force.enabled = true;
+    auto const base = grasp_detail::evaluate_grasp(
+      pose_problem, gradient_config, derivative_grasp);
+    require(base.finite());
+    require(
+      std::abs(
+        base.objective -
+        grasp_detail::evaluate_grasp(pose_problem, derivative_config,
+                                     derivative_grasp)
+          .objective) > 1e-3);
+    constexpr Scalar step_size = 1e-6;
+    for (Eigen::Index axis = 0; axis < 7; ++axis) {
+      grasp_detail::vector7_t step = grasp_detail::vector7_t::Zero();
+      step(axis) = step_size;
+      auto const plus = grasp_detail::evaluate_grasp(
+        pose_problem, gradient_config,
+        grasp_detail::apply_grasp_step(derivative_grasp, step));
+      step(axis) = -step_size;
+      auto const minus = grasp_detail::evaluate_grasp(
+        pose_problem, gradient_config,
+        grasp_detail::apply_grasp_step(derivative_grasp, step));
+      Scalar const fd = (plus.objective - minus.objective) / (2.0 * step_size);
+      require(std::abs(fd - base.grad(axis)) < 1e-4 * (1.0 + std::abs(fd)));
+    }
+  }
 
   // Bound culling must not change the augmented Lagrangian, its gradient, or
   // any multiplier update: culled rows are inactive under their true values.

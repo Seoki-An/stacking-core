@@ -192,13 +192,21 @@ void bind_planner_grasp(nb::module_ &module) {
       .def_rw("cone", &grasp_force_weights_t::cone)
       .def_rw("moment", &grasp_force_weights_t::moment);
 
+  nb::enum_<grasp_force_solver_e>(module, "GraspForceSolver")
+      .value("PENALTY_NEWTON", grasp_force_solver_e::penalty_newton)
+      .value("CONE_ADMM", grasp_force_solver_e::cone_admm);
+
   nb::class_<grasp_force_config_t>(module, "GraspForceConfig")
       .def(nb::init<>())
       .def_rw("enabled", &grasp_force_config_t::enabled)
       .def_rw("weight", &grasp_force_config_t::weight)
       .def_rw("friction", &grasp_force_config_t::friction)
       .def_rw("wrench_scale", &grasp_force_config_t::wrench_scale)
-      .def_rw("damping", &grasp_force_config_t::damping);
+      .def_rw("solver", &grasp_force_config_t::solver)
+      .def_rw("damping", &grasp_force_config_t::damping)
+      .def_rw("rho", &grasp_force_config_t::rho)
+      .def_rw("eps", &grasp_force_config_t::eps)
+      .def_rw("admm", &grasp_force_config_t::admm);
 
   nb::class_<grasp_generation_config_t>(module, "GraspGenerationConfig")
       .def(nb::init<>())
@@ -324,8 +332,7 @@ void bind_planner_grasp(nb::module_ &module) {
       .def_ro("evaluations", &grasp_refinement_profile_t::evaluations)
       .def_ro("geometry_pairs", &grasp_refinement_profile_t::geometry_pairs)
       .def_ro("culled_pairs", &grasp_refinement_profile_t::culled_pairs)
-      .def_ro("force_newton_iters",
-              &grasp_refinement_profile_t::force_newton_iters)
+      .def_ro("force_iters", &grasp_refinement_profile_t::force_iters)
       .def_ro("force_evaluations",
               &grasp_refinement_profile_t::force_evaluations)
       .def_ro("kinematics_seconds",

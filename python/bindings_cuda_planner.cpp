@@ -1,0 +1,51 @@
+#include "bindings_common.hpp"
+#ifdef STACKING_CORE_ENABLE_CUDA
+#include <nanobind/stl/array.h>
+#include <nanobind/stl/vector.h>
+#include <stacking_core/planner/cuda_grasp_force.hpp>
+
+namespace stacking_core::python {
+void bind_cuda_planner(nb::module_ &module) {
+  nb::class_<cuda_grasp_force_contact_t>(module, "CudaGraspForceContact")
+      .def(nb::new_([](Vector3 point, Vector3 normal, Scalar gap) {
+             return cuda_grasp_force_contact_t{
+                 .point = point, .normal = normal, .gap = gap};
+           }),
+           nb::arg("point"), nb::arg("normal"), nb::arg("gap") = 0.0)
+      .def_rw("point", &cuda_grasp_force_contact_t::point)
+      .def_rw("normal", &cuda_grasp_force_contact_t::normal)
+      .def_rw("gap", &cuda_grasp_force_contact_t::gap);
+  nb::class_<cuda_grasp_force_problem_t>(module, "CudaGraspForceProblem")
+      .def(nb::new_([](Vector3 center,
+                       std::vector<cuda_grasp_force_contact_t> contacts,
+                       std::vector<cuda_grasp_force_state_t> warm_start) {
+             return cuda_grasp_force_problem_t{
+                 .center = center,
+                 .contacts = std::move(contacts),
+                 .warm_start = std::move(warm_start)};
+           }),
+           nb::arg("center"), nb::arg("contacts"),
+           nb::arg("warm_start") = std::vector<cuda_grasp_force_state_t>{})
+      .def_rw("center", &cuda_grasp_force_problem_t::center)
+      .def_rw("contacts", &cuda_grasp_force_problem_t::contacts)
+      .def_rw("warm_start", &cuda_grasp_force_problem_t::warm_start);
+  nb::class_<cuda_grasp_force_result_t>(module, "CudaGraspForceResult")
+      .def_ro("forces", &cuda_grasp_force_result_t::forces)
+      .def_ro("state", &cuda_grasp_force_result_t::state)
+      .def_ro("value", &cuda_grasp_force_result_t::value)
+      .def_ro("iters", &cuda_grasp_force_result_t::iters)
+      .def_ro("converged", &cuda_grasp_force_result_t::converged);
+  nb::class_<CudaGraspForceSolver>(module, "CudaGraspForceSolver")
+      .def(nb::init<int>(), nb::arg("device") = 0)
+      .def(
+          "solve",
+          [](CudaGraspForceSolver &solver,
+             std::vector<cuda_grasp_force_problem_t> const &problems,
+             grasp_force_config_t const &config) {
+            return solver.solve(problems, config);
+          },
+          nb::arg("problems"), nb::arg("config"),
+          nb::call_guard<nb::gil_scoped_release>());
+}
+} // namespace stacking_core::python
+#endif
