@@ -538,7 +538,7 @@ namespace stacking_core {
 
     std::vector<joint_grasp_candidate_t> direct_grasps(
       direct_plan_problem_t const& problem, direct_plan_config_t const& config,
-      planner_failure_t& failure, solve_status_e& status,
+      planner_failure_t& failure, solve_status_e& status, Scalar& ik_seconds,
       std::size_t candidate_target = 0) {
       if (!problem.grasp_candidates.empty()) {
         status = solve_status_e::success;
@@ -570,11 +570,13 @@ namespace stacking_core {
         std::size_t count = std::min(batch_size, sampled.candidates.size() - start);
         std::vector<std::optional<joint_grasp_candidate_t>> resolved(count);
         std::vector<planner_failure_t> failures(count);
+        planner_clock_t::time_point const ik_start = planner_clock_t::now();
         detail::planner_parallel_for(count, config.worker_count, [&](std::size_t i) {
           auto const& candidate = sampled.candidates[start + i];
           if (candidate.failure.code.empty())
             resolved[i] = resolve_grasp_ik(problem, candidate, config, failures[i]);
         });
+        ik_seconds += elapsed_seconds(ik_start);
         for (std::size_t i = 0; i < count; ++i) {
           if (resolved[i]) reachable.push_back(std::move(*resolved[i]));
           else if (!failures[i].code.empty()) {
@@ -595,7 +597,7 @@ namespace stacking_core {
         auto extra_config = config;
         extra_config.grasp_sampling.fallback_retreat_distances.clear();
         extra_config.grasp_sampling.retreat_distance = distance;
-        auto extra = direct_grasps(problem, extra_config, failure, status, candidate_target - reachable.size());
+        auto extra = direct_grasps(problem, extra_config, failure, status, ik_seconds, candidate_target - reachable.size());
         if (status == solve_status_e::invalid_problem) return {};
         reachable.insert(reachable.end(), std::make_move_iterator(extra.begin()), std::make_move_iterator(extra.end()));
       }
@@ -645,12 +647,14 @@ namespace stacking_core {
     planner_clock_t::time_point const grasp_start = planner_clock_t::now();
     planner_failure_t grasp_failure;
     solve_status_e grasp_status = solve_status_e::infeasible;
-    std::vector<joint_grasp_candidate_t> grasps =
-      direct_grasps(problem, config, grasp_failure, grasp_status);
+    Scalar grasp_ik_seconds = 0.0;
+    std::vector<joint_grasp_candidate_t> grasps = direct_grasps(
+      problem, config, grasp_failure, grasp_status, grasp_ik_seconds);
     if (grasp_status == solve_status_e::invalid_problem) {
       plan_result_t result =
         invalid_result(grasp_failure.code, grasp_failure.message);
       result.timings.grasp_generation_seconds = elapsed_seconds(grasp_start);
+      result.timings.grasp_ik_seconds = grasp_ik_seconds;
       result.timings.total_seconds = elapsed_seconds(total_start);
       result.timings.grasp_candidates = grasps.size();
       return result;
@@ -671,6 +675,7 @@ namespace stacking_core {
       .timings = {},
     };
     out.timings.grasp_generation_seconds = elapsed_seconds(grasp_start);
+    out.timings.grasp_ik_seconds = grasp_ik_seconds;
     out.timings.grasp_candidates = grasps.size();
     Eigen::Index const dof = problem.robot.initial_state.positions().size();
     grasps.erase(

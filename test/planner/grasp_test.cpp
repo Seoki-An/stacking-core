@@ -6,7 +6,9 @@
 #include "force.hpp"
 
 #include <source_location>
+#include <cmath>
 #include <filesystem>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -490,4 +492,127 @@ int main() {
     solve_joint_grasp(joint_problem, test_config());
   require(invalid.status == solve_status_e::invalid_problem);
   require(invalid.failure.code == "joint_phase_count_mismatch");
+
+  // Bound culling must not change the augmented Lagrangian, its gradient, or
+  // any multiplier update: culled rows are inactive under their true values.
+  {
+    std::vector<geometry_config_t> plane_geometries;
+    plane_geometries.emplace_back(plane_geometry_config_t {
+      .properties =
+        geometry_properties_t {
+          .id = GeometryId {1},
+          .body_from_geometry = {},
+          .material = {},
+        },
+    });
+    auto const plane = std::make_shared<BodyModel>(body_model_config_t {
+      .id = BodyModelId {30},
+      .inertial = std::nullopt,
+      .geometries = std::move(plane_geometries),
+    });
+    auto const obstacle = cube_model(BodyModelId {31}, GeometryId {1}, 0.3);
+    std::vector<BodyInstance> bodies;
+    auto add = [&](EntityId id, std::shared_ptr<BodyModel const> model,
+                   Vector3 position) {
+      bodies.emplace_back(body_instance_config_t {
+        .id = id,
+        .model = std::move(model),
+        .frame_from_body = pose_t {position, Quaternion::Identity()},
+        .motion = {},
+        .mobility = mobility_e::static_body,
+      });
+    };
+    add(EntityId {1}, target_model, Vector3::Zero());
+    add(EntityId {2}, plane, Vector3 {0.0, 0.0, -1.05});
+    add(EntityId {3}, obstacle, Vector3 {1.55, 0.0, 0.5});
+    add(EntityId {4}, obstacle, Vector3 {-1.6, 0.3, 0.0});
+    add(EntityId {5}, obstacle, Vector3 {0.0, 2.0, 0.0});
+    add(EntityId {6}, obstacle, Vector3 {5.0, 5.0, 0.0});
+    auto snapshot = std::make_shared<SceneSnapshot>(scene_snapshot_config_t {
+      .frame = FrameId {1},
+      .bodies = std::move(bodies),
+    });
+    std::vector<EntityId> const ids {
+      EntityId {1}, EntityId {2}, EntityId {3}, EntityId {4}, EntityId {5},
+      EntityId {6}};
+    grasp_problem_t const cull_problem {
+      .phases = {phase_scene_t {SceneView {snapshot, ids}, EntityId {1}}},
+      .gripper = gripper(FrameId {1}),
+      .seed = {},
+    };
+    grasp_generation_config_t cull_config;
+    cull_config.separate_margin = 0.01;
+    cull_config.plane_separate_margin = -0.02;
+    cull_config.force.enabled = true;
+    grasp_detail::grasp_layout_t const layout =
+      grasp_detail::make_grasp_layout(cull_problem);
+
+    auto augmented = [](grasp_detail::grasp_evaluation_t const& eval,
+                        Eigen::VectorXd const& dual, Scalar beta) {
+      Eigen::VectorXd const active =
+        (dual + beta * eval.c_ineq).cwiseMax(0.0);
+      return std::pair {
+        eval.objective +
+          (active.squaredNorm() - dual.squaredNorm()) / (2.0 * beta),
+        (eval.grad + eval.jac_ineq.transpose() * active).eval()};
+    };
+
+    std::size_t culled = 0;
+    std::size_t evaluated = 0;
+    for (int sample = 0; sample < 40; ++sample) {
+      Scalar const s = static_cast<Scalar>(sample);
+      grasp_t const grasp {
+        .frame_from_grasp =
+          pose_t {
+            Vector3 {0.2 * std::sin(1.3 * s), 0.3 * std::cos(0.7 * s),
+                     0.25 * std::sin(0.4 * s)},
+            Quaternion {Eigen::AngleAxis<Scalar> {
+              0.6 * std::sin(0.9 * s),
+              Vector3 {std::cos(s), std::sin(2.0 * s), 1.0}.normalized()}},
+          },
+        .opening = 0.05 * std::sin(1.7 * s),
+      };
+      auto const exhaustive = grasp_detail::evaluate_grasp(
+        cull_problem, cull_config, grasp, layout,
+        std::numeric_limits<Scalar>::infinity());
+      Scalar const beta = 50.0;
+      Eigen::VectorXd dual = Eigen::VectorXd::Zero(exhaustive.c_ineq.size());
+      for (Eigen::Index k = 0; k < exhaustive.obstacle_rows; k += 3) {
+        dual(k) = 0.5 * (1.0 + std::sin(s + static_cast<Scalar>(k)));
+      }
+      Scalar const delta =
+        2.0 * dual.head(exhaustive.obstacle_rows).maxCoeff() / beta + 1e-9;
+      grasp_refinement_profile_t profile;
+      auto const pruned = grasp_detail::evaluate_grasp(
+        cull_problem, cull_config, grasp, layout, delta, &profile);
+      culled += profile.culled_pairs;
+      evaluated += profile.geometry_pairs;
+      require(pruned.obstacle_rows == exhaustive.obstacle_rows);
+      require(pruned.c_ineq.size() == exhaustive.c_ineq.size());
+      require(pruned.objective == exhaustive.objective);
+      require(pruned.score == exhaustive.score);
+      require(pruned.grad == exhaustive.grad);
+      for (Eigen::Index k = 0; k < pruned.c_ineq.size(); ++k) {
+        bool const was_culled = k < pruned.obstacle_rows &&
+          pruned.c_ineq(k) == -delta && pruned.jac_ineq.row(k).isZero(0.0);
+        if (was_culled) {
+          require(dual(k) + beta * exhaustive.c_ineq(k) < 0.0);
+        } else {
+          require(pruned.c_ineq(k) == exhaustive.c_ineq(k));
+          require(pruned.jac_ineq.row(k) == exhaustive.jac_ineq.row(k));
+        }
+      }
+      auto const [pruned_value, pruned_grad] = augmented(pruned, dual, beta);
+      auto const [value, grad] = augmented(exhaustive, dual, beta);
+      require(pruned_value == value);
+      require(pruned_grad == grad);
+      Eigen::VectorXd const pruned_dual =
+        (dual + beta * pruned.c_ineq).cwiseMax(0.0);
+      Eigen::VectorXd const exhaustive_dual =
+        (dual + beta * exhaustive.c_ineq).cwiseMax(0.0);
+      require(pruned_dual == exhaustive_dual);
+    }
+    require(culled > 0);
+    require(evaluated > 0);
+  }
 }

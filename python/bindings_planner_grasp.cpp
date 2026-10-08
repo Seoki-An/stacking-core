@@ -5,6 +5,7 @@
 #include <stacking_core/planner/grasp/simulation.hpp>
 #include <stacking_core/planner/stable_pose.hpp>
 
+#include <nanobind/stl/optional.h>
 #include <nanobind/stl/shared_ptr.h>
 #include <nanobind/stl/vector.h>
 
@@ -276,6 +277,123 @@ void bind_planner_grasp(nb::module_ &module) {
       .def(nb::init<>())
       .def_rw("grasp", &joint_grasp_candidate_t::grasp)
       .def_rw("positions", &joint_grasp_candidate_t::positions);
+
+  nb::class_<grasp_result_t>(module, "GraspResult")
+      .def_ro("status", &grasp_result_t::status)
+      .def_ro("candidates", &grasp_result_t::candidates)
+      .def_ro("selected_index", &grasp_result_t::selected_index)
+      .def_ro("failure", &grasp_result_t::failure);
+
+  nb::class_<grasp_sampling_problem_t>(module, "GraspSamplingProblem")
+      .def(nb::new_([](std::vector<phase_scene_t> phases,
+                       gripper_model_t gripper) {
+             return grasp_sampling_problem_t{
+                 .phases = std::move(phases),
+                 .gripper = std::move(gripper),
+             };
+           }),
+           nb::arg("phases"), nb::arg("gripper"))
+      .def_rw("phases", &grasp_sampling_problem_t::phases)
+      .def_rw("gripper", &grasp_sampling_problem_t::gripper);
+
+  nb::class_<grasp_seed_t>(module, "GraspSeed")
+      .def(nb::new_([](grasp_t grasp, Vector3 contact_positive,
+                       Vector3 contact_negative) {
+             return grasp_seed_t{
+                 .grasp = std::move(grasp),
+                 .contact_positive = contact_positive,
+                 .contact_negative = contact_negative,
+             };
+           }),
+           nb::arg("grasp"), nb::arg("contact_positive") = Vector3::Zero(),
+           nb::arg("contact_negative") = Vector3::Zero())
+      .def_rw("grasp", &grasp_seed_t::grasp)
+      .def_rw("contact_positive", &grasp_seed_t::contact_positive)
+      .def_rw("contact_negative", &grasp_seed_t::contact_negative);
+
+  nb::class_<grasp_seed_result_t>(module, "GraspSeedResult")
+      .def_ro("status", &grasp_seed_result_t::status)
+      .def_ro("seeds", &grasp_seed_result_t::seeds)
+      .def_ro("rejected_width", &grasp_seed_result_t::rejected_width)
+      .def_ro("rejected_clearance", &grasp_seed_result_t::rejected_clearance)
+      .def_ro("failure", &grasp_seed_result_t::failure);
+
+  nb::class_<grasp_refinement_profile_t>(module, "GraspRefinementProfile")
+      .def_ro("alm_iters", &grasp_refinement_profile_t::alm_iters)
+      .def_ro("tr_iters", &grasp_refinement_profile_t::tr_iters)
+      .def_ro("evaluations", &grasp_refinement_profile_t::evaluations)
+      .def_ro("geometry_pairs", &grasp_refinement_profile_t::geometry_pairs)
+      .def_ro("culled_pairs", &grasp_refinement_profile_t::culled_pairs)
+      .def_ro("force_newton_iters",
+              &grasp_refinement_profile_t::force_newton_iters)
+      .def_ro("force_evaluations",
+              &grasp_refinement_profile_t::force_evaluations)
+      .def_ro("kinematics_seconds",
+              &grasp_refinement_profile_t::kinematics_seconds)
+      .def_ro("collision_seconds",
+              &grasp_refinement_profile_t::collision_seconds)
+      .def_ro("force_seconds", &grasp_refinement_profile_t::force_seconds)
+      .def_ro("evaluation_seconds",
+              &grasp_refinement_profile_t::evaluation_seconds)
+      .def_ro("solve_seconds", &grasp_refinement_profile_t::solve_seconds);
+
+  nb::class_<grasp_profile_t>(module, "GraspProfile")
+      .def_ro("seeds", &grasp_profile_t::seeds)
+      .def_ro("refine_seconds", &grasp_profile_t::refine_seconds);
+
+  module.def(
+      "generate_grasp_seeds",
+      [](grasp_sampling_problem_t const &problem,
+         grasp_sampling_config_t const &config) {
+        nb::gil_scoped_release release;
+        return generate_grasp_seeds(problem, config);
+      },
+      nb::arg("problem"), nb::arg("config") = grasp_sampling_config_t{});
+
+  module.def(
+      "refine_grasp_seeds",
+      [](grasp_sampling_problem_t const &problem,
+         std::vector<grasp_seed_t> const &seeds,
+         grasp_sampling_config_t const &sampling_config,
+         grasp_generation_config_t const &generation_config) {
+        nb::gil_scoped_release release;
+        return refine_grasp_seeds(problem, seeds, sampling_config,
+                                  generation_config);
+      },
+      nb::arg("problem"), nb::arg("seeds"),
+      nb::arg("sampling_config") = grasp_sampling_config_t{},
+      nb::arg("generation_config") = grasp_generation_config_t{});
+
+  module.def(
+      "refine_grasp_seeds_profiled",
+      [](grasp_sampling_problem_t const &problem,
+         std::vector<grasp_seed_t> const &seeds,
+         grasp_sampling_config_t const &sampling_config,
+         grasp_generation_config_t const &generation_config) {
+        grasp_profile_t profile;
+        std::vector<std::optional<grasp_candidate_t>> candidates;
+        {
+          nb::gil_scoped_release release;
+          candidates = refine_grasp_seeds(problem, seeds, sampling_config,
+                                          generation_config, &profile);
+        }
+        return nb::make_tuple(std::move(candidates), std::move(profile));
+      },
+      nb::arg("problem"), nb::arg("seeds"),
+      nb::arg("sampling_config") = grasp_sampling_config_t{},
+      nb::arg("generation_config") = grasp_generation_config_t{});
+
+  module.def(
+      "sample_grasps",
+      [](grasp_sampling_problem_t const &problem,
+         grasp_sampling_config_t const &sampling_config,
+         grasp_generation_config_t const &generation_config) {
+        nb::gil_scoped_release release;
+        return sample_grasps(problem, sampling_config, generation_config);
+      },
+      nb::arg("problem"),
+      nb::arg("sampling_config") = grasp_sampling_config_t{},
+      nb::arg("generation_config") = grasp_generation_config_t{});
 }
 
 } // namespace stacking_core::python

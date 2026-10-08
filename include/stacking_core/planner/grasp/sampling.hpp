@@ -4,6 +4,8 @@
 #include <stacking_core/planner/inverse_kinematics.hpp>
 
 #include <cstddef>
+#include <optional>
+#include <span>
 #include <vector>
 
 namespace stacking_core {
@@ -76,9 +78,28 @@ namespace stacking_core {
     inverse_kinematics_initializer_t ik_initializer;
   };
 
+  struct grasp_profile_t {
+    // One entry per seed, in seed order. Seeds that were not refined keep
+    // zero evaluations.
+    std::vector<grasp_refinement_profile_t> seeds;
+    double refine_seconds = 0.0;
+  };
+
   [[nodiscard]] grasp_seed_result_t generate_grasp_seeds(
     grasp_sampling_problem_t const& problem,
     grasp_sampling_config_t const& config = {});
+
+  // Refines every seed independently with solve_grasp_pose. Entry i belongs
+  // to seeds[i] and is empty when the seed was not refined: max_candidates
+  // stopped dispatch first, or the seed's problem was invalid. A returned
+  // candidate is feasible when its failure code is empty.
+  [[nodiscard]] std::vector<std::optional<grasp_candidate_t>>
+  refine_grasp_seeds(
+    grasp_sampling_problem_t const& problem,
+    std::span<grasp_seed_t const> seeds,
+    grasp_sampling_config_t const& sampling_config = {},
+    grasp_generation_config_t const& generation_config = {},
+    grasp_profile_t* profile = nullptr);
 
   // Generates seeds, refines each one with solve_grasp_pose(), ranks feasible
   // candidates by score, and removes converged duplicates.

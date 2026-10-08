@@ -364,77 +364,102 @@ namespace stacking_core {
     throw std::logic_error("unhandled collision geometry pair");
   }
 
+  namespace {
+
+    diffable_contact_feature_t diffable_contact(
+      collision_pair_t pair, geometry_ref_t const& first,
+      geometry_ref_t const& second, narrow_phase_config_t const& config) {
+      if (
+        first.geometry.type() == geometry_type_e::plane &&
+        second.geometry.type() == geometry_type_e::dsf_vert) {
+        return diffable_plane_dsf(pair, first, second);
+      }
+      if (
+        first.geometry.type() == geometry_type_e::dsf_vert &&
+        second.geometry.type() == geometry_type_e::plane) {
+        return reversed(diffable_plane_dsf(pair, second, first), pair);
+      }
+      if (
+        first.geometry.type() != geometry_type_e::dsf_vert ||
+        second.geometry.type() != geometry_type_e::dsf_vert) {
+        throw std::invalid_argument(
+          "diffable contact requires DSF-DSF or plane-DSF geometries");
+      }
+
+      auto const& dsf_1 = static_cast<DsfVertGeometry const&>(first.geometry);
+      auto const& dsf_2 = static_cast<DsfVertGeometry const&>(second.geometry);
+      Vector3 const dir = minimize_dir(
+        geometry_center(second) - geometry_center(first),
+        config.gain_ratio_lower_thresh / 2.0, config,
+        [&](Vector3 const& dir_eval) {
+          diffable_support_t const sup_1 =
+            dsf_1.diffable_support(dir_eval, first.body.frameFromBody());
+          diffable_support_t const sup_2 =
+            dsf_2.diffable_support(-dir_eval, second.body.frameFromBody());
+          diffable_support_t sup;
+          sup.h = sup_1.h + sup_2.h;
+          sup.s = sup_1.s - sup_2.s;
+          sup.ds_dx = sup_1.ds_dx + sup_2.ds_dx;
+          return sup;
+        });
+
+      diffable_support_t const sup_1 =
+        dsf_1.diffable_support(dir, first.body.frameFromBody());
+      diffable_support_t const sup_2 =
+        dsf_2.diffable_support(-dir, second.body.frameFromBody());
+      Vector3 const point_delta = sup_2.s - sup_1.s;
+      Matrix3 const P = Matrix3::Identity() - dir * dir.transpose();
+      Eigen::Matrix<Scalar, 3, 12> support_pose;
+      support_pose << sup_1.ds_dq, -sup_2.ds_dq;
+      Eigen::Matrix<Scalar, 3, 12> const d_dir =
+        (dir * (sup_1.s - sup_2.s).transpose() +
+         dir.dot(sup_1.s - sup_2.s) * Matrix3::Identity() -
+         P * (sup_1.ds_dx + sup_2.ds_dx))
+          .inverse() *
+        P * support_pose;
+
+      diffable_contact_feature_t out;
+      out.pair = pair;
+      out.point_first = sup_1.s;
+      out.point_second = sup_2.s;
+      out.normal = dir;
+      out.d_point_first = sup_1.ds_dx * d_dir;
+      out.d_point_first.leftCols<6>() += sup_1.ds_dq;
+      out.d_point_second = -sup_2.ds_dx * d_dir;
+      out.d_point_second.rightCols<6>() += sup_2.ds_dq;
+      Scalar const sign = point_delta.dot(dir) >= 0.0 ? 1.0 : -1.0;
+      out.gap = sign * point_delta.norm();
+      if (point_delta.norm() > std::numeric_limits<Scalar>::epsilon()) {
+        out.d_gap = sign * point_delta.normalized().transpose() *
+          (out.d_point_second - out.d_point_first);
+      }
+      out.d_normal = P * d_dir;
+      return out;
+    }
+
+  }  // namespace
+
   diffable_contact_feature_t compute_diffable_contact(
     SceneSnapshot const& scene, collision_pair_t pair,
     narrow_phase_config_t const& config) {
-    geometry_ref_t const first = find_geometry(scene, pair.first);
-    geometry_ref_t const second = find_geometry(scene, pair.second);
-    if (
-      first.geometry.type() == geometry_type_e::plane &&
-      second.geometry.type() == geometry_type_e::dsf_vert) {
-      return diffable_plane_dsf(pair, first, second);
-    }
-    if (
-      first.geometry.type() == geometry_type_e::dsf_vert &&
-      second.geometry.type() == geometry_type_e::plane) {
-      return reversed(diffable_plane_dsf(pair, second, first), pair);
-    }
-    if (
-      first.geometry.type() != geometry_type_e::dsf_vert ||
-      second.geometry.type() != geometry_type_e::dsf_vert) {
-      throw std::invalid_argument(
-        "diffable contact requires DSF-DSF or plane-DSF geometries");
-    }
+    return diffable_contact(
+      pair, find_geometry(scene, pair.first), find_geometry(scene, pair.second),
+      config);
+  }
 
-    auto const& dsf_1 = static_cast<DsfVertGeometry const&>(first.geometry);
-    auto const& dsf_2 = static_cast<DsfVertGeometry const&>(second.geometry);
-    Vector3 const dir = minimize_dir(
-      geometry_center(second) - geometry_center(first),
-      config.gain_ratio_lower_thresh / 2.0, config,
-      [&](Vector3 const& dir_eval) {
-        diffable_support_t const sup_1 =
-          dsf_1.diffable_support(dir_eval, first.body.frameFromBody());
-        diffable_support_t const sup_2 =
-          dsf_2.diffable_support(-dir_eval, second.body.frameFromBody());
-        diffable_support_t sup;
-        sup.h = sup_1.h + sup_2.h;
-        sup.s = sup_1.s - sup_2.s;
-        sup.ds_dx = sup_1.ds_dx + sup_2.ds_dx;
-        return sup;
-      });
-
-    diffable_support_t const sup_1 =
-      dsf_1.diffable_support(dir, first.body.frameFromBody());
-    diffable_support_t const sup_2 =
-      dsf_2.diffable_support(-dir, second.body.frameFromBody());
-    Vector3 const point_delta = sup_2.s - sup_1.s;
-    Matrix3 const P = Matrix3::Identity() - dir * dir.transpose();
-    Eigen::Matrix<Scalar, 3, 12> support_pose;
-    support_pose << sup_1.ds_dq, -sup_2.ds_dq;
-    Eigen::Matrix<Scalar, 3, 12> const d_dir =
-      (dir * (sup_1.s - sup_2.s).transpose() +
-       dir.dot(sup_1.s - sup_2.s) * Matrix3::Identity() -
-       P * (sup_1.ds_dx + sup_2.ds_dx))
-        .inverse() *
-      P * support_pose;
-
-    diffable_contact_feature_t out;
-    out.pair = pair;
-    out.point_first = sup_1.s;
-    out.point_second = sup_2.s;
-    out.normal = dir;
-    out.d_point_first = sup_1.ds_dx * d_dir;
-    out.d_point_first.leftCols<6>() += sup_1.ds_dq;
-    out.d_point_second = -sup_2.ds_dx * d_dir;
-    out.d_point_second.rightCols<6>() += sup_2.ds_dq;
-    Scalar const sign = point_delta.dot(dir) >= 0.0 ? 1.0 : -1.0;
-    out.gap = sign * point_delta.norm();
-    if (point_delta.norm() > std::numeric_limits<Scalar>::epsilon()) {
-      out.d_gap = sign * point_delta.normalized().transpose() *
-        (out.d_point_second - out.d_point_first);
-    }
-    out.d_normal = P * d_dir;
-    return out;
+  diffable_contact_feature_t compute_diffable_contact(
+    BodyInstance const& first, GeometryId first_geometry,
+    BodyInstance const& second, GeometryId second_geometry,
+    narrow_phase_config_t const& config) {
+    return diffable_contact(
+      collision_pair_t {
+        .first = {.entity = first.id(), .geometry = first_geometry},
+        .second = {.entity = second.id(), .geometry = second_geometry},
+      },
+      geometry_ref_t {.body = first, .geometry = first.model().geometry(first_geometry)},
+      geometry_ref_t {
+        .body = second, .geometry = second.model().geometry(second_geometry)},
+      config);
   }
 
 }  // namespace stacking_core

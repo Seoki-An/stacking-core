@@ -27,6 +27,9 @@ namespace stacking_core::grasp_detail {
     Scalar cost = 0.0;
     vector7_t grad = vector7_t::Zero();
     std::vector<Vector3> contact_forces;
+    // Newton iterations and evaluate_contact_forces calls over all wrenches.
+    std::size_t newton_iters = 0;
+    std::size_t evaluations = 0;
 
     [[nodiscard]] bool finite() const noexcept;
   };

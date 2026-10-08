@@ -208,7 +208,22 @@ void bind_cuda(nb::module_& module) {
       .def_ro("jobs", &cuda_batch_snapshot_t::jobs)
       .def_ro("bodies", &cuda_batch_snapshot_t::bodies)
       .def_ro("geometries", &cuda_batch_snapshot_t::geometries);
+  nb::class_<cuda_scene_item_t>(module, "CudaSceneItem")
+      .def(nb::new_([](std::uint64_t request_id, SceneView scene,
+                       std::vector<std::uint32_t> body_tags) {
+             return cuda_scene_item_t{.request_id = request_id,
+                                      .scene = std::move(scene),
+                                      .body_tags = std::move(body_tags)};
+           }),
+           nb::arg("request_id"), nb::arg("scene"),
+           nb::arg("body_tags") = std::vector<std::uint32_t>{});
   nb::class_<CudaWorkspace>(module, "CudaWorkspace")
+      .def(
+          "upload",
+          [](CudaWorkspace& self, std::vector<cuda_scene_item_t> const& items) {
+            return self.upload(items);
+          },
+          nb::arg("items"), nb::call_guard<nb::gil_scoped_release>())
       .def(
           "evaluate",
           [](CudaWorkspace& self, std::vector<cuda_query_t> const& queries,

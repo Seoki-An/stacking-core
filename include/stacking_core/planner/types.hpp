@@ -45,6 +45,9 @@ namespace stacking_core {
 
   struct planner_timings_t {
     Scalar grasp_generation_seconds = 0.0;
+    // IK and joint-grasp recovery of sampled direct grasps; included in
+    // grasp_generation_seconds.
+    Scalar grasp_ik_seconds = 0.0;
     Scalar simulation_refinement_seconds = 0.0;
     Scalar trajectory_optimization_seconds = 0.0;
     Scalar total_seconds = 0.0;

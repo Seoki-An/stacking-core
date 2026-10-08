@@ -1,11 +1,14 @@
 #pragma once
 
+#include <stacking_core/geometry/bounding_volume.hpp>
 #include <stacking_core/planner/grasp.hpp>
 
 #include <Eigen/Core>
 
+#include <chrono>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace stacking_core::grasp_detail {
 
@@ -14,6 +17,40 @@ namespace stacking_core::grasp_detail {
   using matrix7_t = Eigen::Matrix<Scalar, 7, 7>;
   using matrix3x7_t = Eigen::Matrix<Scalar, 3, 7>;
   using matrix_x7_t = Eigen::Matrix<Scalar, Eigen::Dynamic, 7>;
+
+  using profile_clock_t = std::chrono::steady_clock;
+
+  // Adds the scope's elapsed time to a profile field, when one is given.
+  class ProfileTimer {
+  public:
+    explicit ProfileTimer(double* seconds)
+        : seconds_(seconds),
+          start_(
+            seconds == nullptr ? profile_clock_t::time_point {}
+                               : profile_clock_t::now()) {
+    }
+
+    ~ProfileTimer() {
+      if (seconds_ != nullptr) {
+        *seconds_ +=
+          std::chrono::duration<double>(profile_clock_t::now() - start_)
+            .count();
+      }
+    }
+
+    ProfileTimer(ProfileTimer const&) = delete;
+    ProfileTimer& operator=(ProfileTimer const&) = delete;
+
+  private:
+    double* seconds_;
+    profile_clock_t::time_point start_;
+  };
+
+  [[nodiscard]] inline double* profile_field(
+    grasp_refinement_profile_t* profile,
+    double grasp_refinement_profile_t::* field) {
+    return profile == nullptr ? nullptr : &(profile->*field);
+  }
 
   struct grasp_evaluation_t {
     Scalar objective = 0.0;
@@ -24,6 +61,9 @@ namespace stacking_core::grasp_detail {
     matrix_x7_t jac_ineq;
     matrix_x7_t jac_eq;
     std::vector<grasp_contact_t> contacts;
+    // Leading c_ineq rows that hold hand/obstacle clearance; only these may
+    // be culled.
+    Eigen::Index obstacle_rows = 0;
 
     [[nodiscard]] bool finite() const noexcept;
   };
@@ -59,6 +99,30 @@ namespace stacking_core::grasp_detail {
   [[nodiscard]] std::optional<planner_failure_t> validate_grasp_problem(
     grasp_problem_t const& problem, grasp_generation_config_t const& config);
 
+  // Obstacles of every phase and their frame-space geometry bounds, shared by
+  // all evaluations of one problem. It refers to the problem's scenes.
+  struct grasp_layout_t {
+    struct phase_t {
+      std::vector<BodyInstance const*> obstacles;
+      std::vector<std::vector<BoundingVolume>> obstacle_bounds;
+    };
+    std::vector<phase_t> phases;
+  };
+
+  [[nodiscard]] grasp_layout_t make_grasp_layout(grasp_problem_t const& problem);
+
+  // An obstacle clearance row whose bounds prove gap > margin + cull_margin
+  // is culled: it stores -cull_margin and a zero Jacobian row instead of a
+  // narrow-phase result. With cull_margin = 2 max(obstacle duals) / beta +
+  // 1e-9, a culled row is inactive and keeps a zero dual under the true and
+  // the stored value alike, so the augmented Lagrangian, its gradient and the
+  // multiplier update are unchanged. An infinite margin evaluates every row.
+  [[nodiscard]] grasp_evaluation_t evaluate_grasp(
+    grasp_problem_t const& problem, grasp_generation_config_t const& config,
+    grasp_t const& grasp, grasp_layout_t const& layout, Scalar cull_margin,
+    grasp_refinement_profile_t* profile = nullptr);
+
+  // Evaluates every row of a one-off problem.
   [[nodiscard]] grasp_evaluation_t evaluate_grasp(
     grasp_problem_t const& problem, grasp_generation_config_t const& config,
     grasp_t const& grasp);

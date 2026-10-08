@@ -180,9 +180,32 @@ namespace stacking_core {
       const noexcept;
   };
 
+  // Optional diagnostic trace of one pose-space refinement. Counts include
+  // every evaluated trial, including rejected trust-region trials.
+  struct grasp_refinement_profile_t {
+    int alm_iters = 0;
+    int tr_iters = 0;
+    std::size_t evaluations = 0;
+    // Narrow-phase calls, and obstacle pairs whose bounds made a call
+    // unnecessary.
+    std::size_t geometry_pairs = 0;
+    std::size_t culled_pairs = 0;
+    std::size_t force_newton_iters = 0;
+    std::size_t force_evaluations = 0;
+    // Hand kinematics and scene snapshot construction.
+    double kinematics_seconds = 0.0;
+    double collision_seconds = 0.0;
+    double force_seconds = 0.0;
+    // Inclusive of kinematics, collision, force, and term assembly.
+    double evaluation_seconds = 0.0;
+    double solve_seconds = 0.0;
+  };
+
+  // A profile, when given, is reset and filled by this call.
   [[nodiscard]] grasp_result_t solve_grasp_pose(
     grasp_problem_t const& problem,
-    grasp_generation_config_t const& config = {});
+    grasp_generation_config_t const& config = {},
+    grasp_refinement_profile_t* profile = nullptr);
 
   [[nodiscard]] joint_grasp_result_t solve_joint_grasp(
     joint_grasp_problem_t const& problem,

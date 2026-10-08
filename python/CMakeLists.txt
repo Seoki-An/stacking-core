@@ -102,6 +102,15 @@ if(BUILD_TESTING)
       "${PROJECT_SOURCE_DIR}/benchmarks/test_posegen_workload.py"
   )
   add_test(
+    NAME stacking-core.grasp-workload
+    COMMAND
+      "${CMAKE_COMMAND}" -E env
+      "PYTHONPATH=${stacking_core_python_path}"
+      "OPENBLAS_NUM_THREADS=1" "OMP_NUM_THREADS=1" "MKL_NUM_THREADS=1"
+      "${Python_EXECUTABLE}"
+      "${PROJECT_SOURCE_DIR}/benchmarks/test_grasp_workload.py"
+  )
+  add_test(
     NAME stacking-core-python-test
     COMMAND
       "${CMAKE_COMMAND}" -E env

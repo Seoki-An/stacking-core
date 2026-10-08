@@ -254,83 +254,120 @@ namespace stacking_core::grasp_detail {
       };
     }
 
+    // Adds one clearance row per hand/obstacle geometry pair, in the order of
+    // brute_force_middle_phase over hand-major body pairs. Only bodies that
+    // move with the opening contribute when only_moving is set.
+    void add_hand_clearance(
+      std::vector<hand_body_t> const& hand, bool only_moving,
+      grasp_layout_t::phase_t const& phase,
+      grasp_generation_config_t const& config, Scalar cull_margin,
+      contact_terms_t& terms, grasp_refinement_profile_t* profile) {
+      bool const culling = std::isfinite(cull_margin);
+      std::vector<BoundingVolume> hand_bounds;
+      for (hand_body_t const& value : hand) {
+        if (only_moving && !value.moves_with_opening) {
+          continue;
+        }
+        BodyModel const& model = value.body.model();
+        hand_bounds.clear();
+        if (culling) {
+          for (std::size_t i = 0; i < model.geometryCount(); ++i) {
+            Geometry const& geometry = model.geometry(i);
+            hand_bounds.push_back(transformed(
+              geometry.boundingVolume(),
+              value.body.frameFromGeometry(geometry.id())));
+          }
+        }
+        for (std::size_t o = 0; o < phase.obstacles.size(); ++o) {
+          BodyInstance const& obstacle = *phase.obstacles[o];
+          for (std::size_t i = 0; i < model.geometryCount(); ++i) {
+            Geometry const& geometry = model.geometry(i);
+            for (std::size_t j = 0; j < obstacle.model().geometryCount(); ++j) {
+              Geometry const& other = obstacle.model().geometry(j);
+              if (!supports_collision_pair(geometry.type(), other.type())) {
+                continue;
+              }
+              Scalar const margin = geometry.type() == geometry_type_e::plane ||
+                  other.type() == geometry_type_e::plane
+                ? config.plane_separate_margin
+                : config.separate_margin;
+              if (
+                culling &&
+                !bounds_may_intersect(
+                  geometry, value.body, hand_bounds[i], other, obstacle,
+                  phase.obstacle_bounds[o][j], margin + cull_margin)) {
+                terms.clearance.push_back({-cull_margin, vector7_t::Zero()});
+                if (profile != nullptr) {
+                  ++profile->culled_pairs;
+                }
+                continue;
+              }
+              diffable_contact_feature_t const feature =
+                compute_diffable_contact(
+                  value.body, geometry.id(), obstacle, other.id());
+              vector7_t const d_gap =
+                (feature.d_gap.leftCols<6>() * value.jac).transpose();
+              terms.clearance.push_back({margin - feature.gap, -d_gap});
+              if (profile != nullptr) {
+                ++profile->geometry_pairs;
+              }
+            }
+          }
+        }
+      }
+    }
+
     void add_obstacle_clearance(
       grasp_problem_t const& problem, grasp_generation_config_t const& config,
-      grasp_t const& grasp, contact_terms_t& terms) {
+      grasp_t const& grasp, grasp_layout_t const& layout, Scalar cull_margin,
+      contact_terms_t& terms, grasp_refinement_profile_t* profile) {
       phase_scene_t const& ref = problem.phases.front();
-      for (phase_scene_t const& phase : problem.phases) {
+      for (std::size_t index = 0; index < problem.phases.size(); ++index) {
+        phase_scene_t const& phase = problem.phases[index];
         pose_t const phase_from_ref = compose(
           phase.scene.body(phase.target).frameFromBody(),
           inverse(ref.scene.body(ref.target).frameFromBody()));
         matrix7_t const map = phase_map(phase_from_ref);
         grasp_t const local_grasp = phase_grasp(ref, phase, grasp);
-        std::vector<hand_body_t> hand =
-          instantiate_hand(problem.gripper, local_grasp, true);
-        for (hand_body_t& value : hand) {
-          value.jac *= map;
-        }
-
-        std::vector<EntityId> obstacles;
-        for (EntityId id : phase.scene.entityIds()) {
-          if (id != phase.target) {
-            obstacles.push_back(id);
+        std::vector<hand_body_t> hand;
+        std::vector<hand_body_t> open_hand;
+        {
+          ProfileTimer const timer {profile_field(
+            profile, &grasp_refinement_profile_t::kinematics_seconds)};
+          hand = instantiate_hand(problem.gripper, local_grasp, true);
+          for (hand_body_t& value : hand) {
+            value.jac *= map;
+          }
+          open_hand = instantiate_hand(problem.gripper, local_grasp, false);
+          for (hand_body_t& value : open_hand) {
+            value.jac *= map;
           }
         }
-        std::vector<EntityId> ids;
-        auto snapshot = combined_snapshot(phase, hand, ids);
-        SceneView const view {snapshot, ids};
-        for (collision_pair_t const& pair :
-             geometry_pairs(view, hand, obstacles)) {
-          diffable_contact_feature_t const feature =
-            compute_diffable_contact(*snapshot, pair);
-          vector7_t const d_gap = (feature.d_gap.leftCols<6>() *
-                                   body_jacobian(hand, pair.first.entity))
-                                    .transpose();
-          Scalar const margin = is_plane_pair(*snapshot, pair)
-            ? config.plane_separate_margin
-            : config.separate_margin;
-          terms.clearance.push_back({margin - feature.gap, -d_gap});
-        }
-
-        std::vector<hand_body_t> open_hand =
-          instantiate_hand(problem.gripper, local_grasp, false);
-        for (hand_body_t& value : open_hand) {
-          value.jac *= map;
-        }
-        auto open_snapshot = combined_snapshot(phase, open_hand, ids);
-        SceneView const open_view {open_snapshot, ids};
-        for (collision_pair_t const& pair :
-             geometry_pairs(open_view, open_hand, obstacles)) {
-          auto const body_iter = std::find_if(
-            open_hand.begin(), open_hand.end(), [&](hand_body_t const& value) {
-              return value.body.id() == pair.first.entity;
-            });
-          if (body_iter == open_hand.end() || !body_iter->moves_with_opening) {
-            continue;
-          }
-          diffable_contact_feature_t const feature =
-            compute_diffable_contact(*open_snapshot, pair);
-          vector7_t const d_gap =
-            (feature.d_gap.leftCols<6>() * body_iter->jac).transpose();
-          Scalar const margin = is_plane_pair(*open_snapshot, pair)
-            ? config.plane_separate_margin
-            : config.separate_margin;
-          terms.clearance.push_back({margin - feature.gap, -d_gap});
-        }
+        ProfileTimer const timer {profile_field(
+          profile, &grasp_refinement_profile_t::collision_seconds)};
+        add_hand_clearance(
+          hand, false, layout.phases[index], config, cull_margin, terms,
+          profile);
+        add_hand_clearance(
+          open_hand, true, layout.phases[index], config, cull_margin, terms,
+          profile);
       }
     }
 
     void add_target_contacts(
       grasp_problem_t const& problem, grasp_generation_config_t const& config,
-      grasp_t const& grasp, contact_terms_t& terms) {
+      grasp_t const& grasp, contact_terms_t& terms,
+      grasp_refinement_profile_t* profile) {
       phase_scene_t const& phase = problem.phases.front();
-      std::vector<hand_body_t> const hand =
-        instantiate_hand(problem.gripper, grasp, true);
-      std::vector<EntityId> ids;
-      auto snapshot = combined_snapshot(phase, hand, ids);
-      SceneView const view {snapshot, ids};
-      std::vector<collision_pair_t> const pairs =
-        geometry_pairs(view, hand, {phase.target});
+      BodyInstance const& target = phase.scene.body(phase.target);
+      std::vector<hand_body_t> hand;
+      {
+        ProfileTimer const timer {profile_field(
+          profile, &grasp_refinement_profile_t::kinematics_seconds)};
+        hand = instantiate_hand(problem.gripper, grasp, true);
+      }
+      ProfileTimer const timer {profile_field(
+        profile, &grasp_refinement_profile_t::collision_seconds)};
 
       for (hand_body_t const& hand_body : hand) {
         for (std::size_t geometry_index = 0;
@@ -338,22 +375,25 @@ namespace stacking_core::grasp_detail {
              ++geometry_index) {
           Geometry const& geometry =
             hand_body.body.model().geometry(geometry_index);
-          collision_pair_t const* min_pair = nullptr;
+          std::optional<collision_pair_t> min_pair;
           diffable_contact_feature_t min_feature;
-          for (collision_pair_t const& pair : pairs) {
-            if (
-              pair.first.entity != hand_body.body.id() ||
-              pair.first.geometry != geometry.id()) {
+          for (std::size_t target_index = 0;
+               target_index < target.model().geometryCount(); ++target_index) {
+            Geometry const& other = target.model().geometry(target_index);
+            if (!supports_collision_pair(geometry.type(), other.type())) {
               continue;
             }
-            diffable_contact_feature_t const feature =
-              compute_diffable_contact(*snapshot, pair);
-            if (min_pair == nullptr || feature.gap < min_feature.gap) {
-              min_pair = &pair;
+            diffable_contact_feature_t const feature = compute_diffable_contact(
+              hand_body.body, geometry.id(), target, other.id());
+            if (profile != nullptr) {
+              ++profile->geometry_pairs;
+            }
+            if (!min_pair.has_value() || feature.gap < min_feature.gap) {
+              min_pair = feature.pair;
               min_feature = feature;
             }
           }
-          if (min_pair == nullptr || !std::isfinite(min_feature.gap)) {
+          if (!min_pair.has_value() || !std::isfinite(min_feature.gap)) {
             continue;
           }
 
@@ -387,9 +427,7 @@ namespace stacking_core::grasp_detail {
           }
 
           Vector3 const target_center =
-            snapshot->body(min_pair->second.entity)
-              .frameFromGeometry(min_pair->second.geometry)
-              .position;
+            target.frameFromGeometry(min_pair->second.geometry).position;
           Vector3 const r = min_feature.point_second - target_center;
           terms.flatness.push_back(-r.dot(min_feature.normal));
           terms.d_flatness.push_back(
@@ -622,14 +660,54 @@ namespace stacking_core::grasp_detail {
     return std::nullopt;
   }
 
+  grasp_layout_t make_grasp_layout(grasp_problem_t const& problem) {
+    grasp_layout_t layout;
+    layout.phases.reserve(problem.phases.size());
+    for (phase_scene_t const& phase : problem.phases) {
+      grasp_layout_t::phase_t& out = layout.phases.emplace_back();
+      for (EntityId id : phase.scene.entityIds()) {
+        if (id == phase.target) {
+          continue;
+        }
+        BodyInstance const& body = phase.scene.body(id);
+        out.obstacles.push_back(&body);
+        std::vector<BoundingVolume>& bounds = out.obstacle_bounds.emplace_back();
+        for (std::size_t i = 0; i < body.model().geometryCount(); ++i) {
+          Geometry const& geometry = body.model().geometry(i);
+          bounds.push_back(transformed(
+            geometry.boundingVolume(), body.frameFromGeometry(geometry.id())));
+        }
+      }
+    }
+    return layout;
+  }
+
   grasp_evaluation_t evaluate_grasp(
     grasp_problem_t const& problem, grasp_generation_config_t const& config,
     grasp_t const& grasp) {
+    return evaluate_grasp(
+      problem, config, grasp, make_grasp_layout(problem),
+      std::numeric_limits<Scalar>::infinity());
+  }
+
+  grasp_evaluation_t evaluate_grasp(
+    grasp_problem_t const& problem, grasp_generation_config_t const& config,
+    grasp_t const& grasp, grasp_layout_t const& layout, Scalar cull_margin,
+    grasp_refinement_profile_t* profile) {
+    ProfileTimer const timer {
+      profile_field(profile, &grasp_refinement_profile_t::evaluation_seconds)};
+    if (profile != nullptr) {
+      ++profile->evaluations;
+    }
     contact_terms_t terms;
-    add_obstacle_clearance(problem, config, grasp, terms);
-    add_target_contacts(problem, config, grasp, terms);
+    add_obstacle_clearance(
+      problem, config, grasp, layout, cull_margin, terms, profile);
+    Eigen::Index const obstacle_rows =
+      static_cast<Eigen::Index>(terms.clearance.size());
+    add_target_contacts(problem, config, grasp, terms, profile);
 
     grasp_evaluation_t out;
+    out.obstacle_rows = obstacle_rows;
     out.contacts = std::move(terms.contacts);
     Vector3 s_left;
     Vector3 s_right;
@@ -782,8 +860,17 @@ namespace stacking_core::grasp_detail {
       weight.teeth_align * d_teeth_align + weight.flatness * d_flatness;
 
     if (config.force.enabled) {
-      force_refinement_t const force = refine_contact_forces(
-        terms.force_contacts, target.frameFromBody().position, config.force);
+      force_refinement_t force;
+      {
+        ProfileTimer const force_timer {
+          profile_field(profile, &grasp_refinement_profile_t::force_seconds)};
+        force = refine_contact_forces(
+          terms.force_contacts, target.frameFromBody().position, config.force);
+      }
+      if (profile != nullptr) {
+        profile->force_newton_iters += force.newton_iters;
+        profile->force_evaluations += force.evaluations;
+      }
       out.objective += force.cost;
       out.grad += force.grad;
       for (std::size_t i = 0; i < terms.force_contacts.size(); ++i) {

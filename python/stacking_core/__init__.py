@@ -11,7 +11,9 @@ __all__ = [
     "GraspContact", "GraspContactGeometry", "GraspContactSide",
     "GraspContactType", "GraspCostWeights", "GraspEvent", "GraspEventType",
     "GraspForceConfig", "GraspForceWeights", "GraspGenerationConfig",
-    "GraspLinkBody", "GraspSamplingConfig", "GraspSamplingStrategy",
+    "GraspLinkBody", "GraspProfile", "GraspRefinementProfile", "GraspResult",
+    "GraspSamplingConfig", "GraspSamplingProblem", "GraspSamplingStrategy",
+    "GraspSeed", "GraspSeedResult",
     "GraspScoreWeights", "GraspSimulationConfig", "GraspTrustRegionConfig",
     "GraspedMotionProblem", "GripperModel", "InhandPlanConfig",
     "InhandPlanProblem", "InverseKinematicsConfig",
@@ -40,6 +42,8 @@ __all__ = [
     "SceneView", "SimulationConfig", "SimulationResult", "Simulator",
     "SolveStatus", "SolverConfig", "SolverStats", "StablePoseConfig",
     "Trajectory", "TrajectorySample", "UrdfModel", "load_urdf_model",
+    "generate_grasp_seeds", "refine_grasp_seeds",
+    "refine_grasp_seeds_profiled", "sample_grasps",
     "solve_direct", "solve_free_motion", "solve_grasped_motion",
     "solve_inhand", "solve_inverse_kinematics", "solve_pick_place",
     "solve_regrasp",
@@ -48,7 +52,7 @@ __all__ = [
 globals().update({name: getattr(_native, name) for name in __all__})
 
 if hasattr(_native, "CudaContext"):
-    _cuda_names = ["CudaContext", "CudaWorkspace", "CudaCapacity", "CudaStatus",
+    _cuda_names = ["CudaContext", "CudaWorkspace", "CudaSceneItem", "CudaCapacity", "CudaStatus",
                    "CudaResource", "CudaJobStatus", "CudaPosegenBatchItem",
                    "CudaQueryKind", "CudaQueryStatus", "CudaTermination",
                    "CudaDirectionConfig", "CudaQuery", "CudaQueryResult",

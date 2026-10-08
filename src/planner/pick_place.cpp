@@ -23,6 +23,7 @@ namespace stacking_core {
     void accumulate_timings(
       planner_timings_t& out, planner_timings_t const& value) {
       out.grasp_generation_seconds += value.grasp_generation_seconds;
+      out.grasp_ik_seconds += value.grasp_ik_seconds;
       out.simulation_refinement_seconds += value.simulation_refinement_seconds;
       out.trajectory_optimization_seconds +=
         value.trajectory_optimization_seconds;

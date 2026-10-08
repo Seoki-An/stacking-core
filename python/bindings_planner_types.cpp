@@ -59,6 +59,7 @@ void bind_planner_types(nb::module_ &module) {
       .def(nb::init<>())
       .def_rw("grasp_generation_seconds",
               &planner_timings_t::grasp_generation_seconds)
+      .def_rw("grasp_ik_seconds", &planner_timings_t::grasp_ik_seconds)
       .def_rw("simulation_refinement_seconds",
               &planner_timings_t::simulation_refinement_seconds)
       .def_rw("trajectory_optimization_seconds",

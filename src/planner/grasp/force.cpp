@@ -98,58 +98,100 @@ namespace stacking_core::grasp_detail {
       [](Vector3 const& force) { return force.allFinite(); });
   }
 
+  namespace {
+
+    // Terms that stay fixed while one refinement varies the forces: the
+    // contact wrench maps, the wrench weight, and the wrench Hessian blocks.
+    struct force_model_t {
+      std::vector<Eigen::Matrix<Scalar, 6, 3>> maps;
+      Matrix6 W = Matrix6::Identity();
+      Eigen::MatrixXd wrench_hess;
+    };
+
+    force_model_t make_force_model(
+      std::vector<force_contact_t> const& contacts, Vector3 const& center,
+      grasp_force_config_t const& config) {
+      Eigen::Index const count = static_cast<Eigen::Index>(contacts.size());
+      force_model_t model;
+      model.W.bottomRightCorner<3, 3>() *= config.weight.moment;
+      model.maps.reserve(contacts.size());
+      for (force_contact_t const& contact : contacts) {
+        model.maps.push_back(wrench_map(contact.feature.point_second, center));
+      }
+      model.wrench_hess = Eigen::MatrixXd::Zero(3 * count, 3 * count);
+      for (Eigen::Index i = 0; i < count; ++i) {
+        auto const& G_i = model.maps[static_cast<std::size_t>(i)];
+        for (Eigen::Index j = 0; j < count; ++j) {
+          auto const& G_j = model.maps[static_cast<std::size_t>(j)];
+          model.wrench_hess.block<3, 3>(3 * i, 3 * j) +=
+            config.weight.wrench * G_i.transpose() * model.W * G_j;
+        }
+      }
+      return model;
+    }
+
+    // Writes into out without reallocating it. The Hessian is skipped when
+    // with_hess is false; bracketing trials only read the gradient.
+    void evaluate_forces(
+      force_model_t const& model, Eigen::Ref<Eigen::VectorXd const> forces,
+      std::vector<force_contact_t> const& contacts, Vector6 const& wrench,
+      grasp_force_config_t const& config, bool with_hess,
+      force_evaluation_t& out) {
+      Eigen::Index const count = static_cast<Eigen::Index>(contacts.size());
+      out.cost = 0.0;
+      out.grad.setZero(3 * count);
+      if (with_hess) {
+        out.hess = model.wrench_hess;
+      }
+
+      Vector6 total = Vector6::Zero();
+      for (Eigen::Index i = 0; i < count; ++i) {
+        total += model.maps[static_cast<std::size_t>(i)] *
+          forces.segment<3>(3 * i);
+      }
+      Vector6 const residual = wrench + total;
+      out.cost += config.weight.wrench * 0.5 * residual.dot(model.W * residual);
+      for (Eigen::Index i = 0; i < count; ++i) {
+        auto const& G_i = model.maps[static_cast<std::size_t>(i)];
+        out.grad.segment<3>(3 * i) +=
+          config.weight.wrench * G_i.transpose() * model.W * residual;
+      }
+
+      for (Eigen::Index i = 0; i < count; ++i) {
+        force_contact_t const& contact = contacts[static_cast<std::size_t>(i)];
+        Vector3 const force = forces.segment<3>(3 * i);
+        Scalar const gap = contact.feature.gap;
+        out.cost +=
+          config.weight.complementarity * 0.5 * gap * gap * force.squaredNorm();
+        out.grad.segment<3>(3 * i) +=
+          config.weight.complementarity * gap * gap * force;
+        if (with_hess) {
+          out.hess.block<3, 3>(3 * i, 3 * i) +=
+            config.weight.complementarity * gap * gap * Matrix3::Identity();
+        }
+
+        cone_projection_t const projection =
+          project_friction_cone(force, contact.feature.normal, config.friction);
+        Vector3 const cone_residual = force - projection.force;
+        out.cost += config.weight.cone * 0.5 * cone_residual.squaredNorm();
+        out.grad.segment<3>(3 * i) += config.weight.cone * cone_residual;
+        if (with_hess) {
+          out.hess.block<3, 3>(3 * i, 3 * i) += config.weight.cone *
+            (Matrix3::Identity() - projection.d_force_d_force);
+        }
+      }
+    }
+
+  }  // namespace
+
   force_evaluation_t evaluate_contact_forces(
     Eigen::Ref<Eigen::VectorXd const> forces,
     std::vector<force_contact_t> const& contacts, Vector6 const& wrench,
     Vector3 const& center, grasp_force_config_t const& config) {
-    Eigen::Index const count = static_cast<Eigen::Index>(contacts.size());
     force_evaluation_t out;
-    out.grad = Eigen::VectorXd::Zero(3 * count);
-    out.hess = Eigen::MatrixXd::Zero(3 * count, 3 * count);
-
-    Matrix6 W = Matrix6::Identity();
-    W.bottomRightCorner<3, 3>() *= config.weight.moment;
-    Vector6 total = Vector6::Zero();
-    std::vector<Eigen::Matrix<Scalar, 6, 3>> maps;
-    maps.reserve(contacts.size());
-    for (Eigen::Index i = 0; i < count; ++i) {
-      auto const& contact = contacts[static_cast<std::size_t>(i)];
-      auto const G = wrench_map(contact.feature.point_second, center);
-      maps.push_back(G);
-      total += G * forces.segment<3>(3 * i);
-    }
-    Vector6 const residual = wrench + total;
-    out.cost += config.weight.wrench * 0.5 * residual.dot(W * residual);
-    for (Eigen::Index i = 0; i < count; ++i) {
-      auto const& G_i = maps[static_cast<std::size_t>(i)];
-      out.grad.segment<3>(3 * i) +=
-        config.weight.wrench * G_i.transpose() * W * residual;
-      for (Eigen::Index j = 0; j < count; ++j) {
-        auto const& G_j = maps[static_cast<std::size_t>(j)];
-        out.hess.block<3, 3>(3 * i, 3 * j) +=
-          config.weight.wrench * G_i.transpose() * W * G_j;
-      }
-    }
-
-    for (Eigen::Index i = 0; i < count; ++i) {
-      force_contact_t const& contact = contacts[static_cast<std::size_t>(i)];
-      Vector3 const force = forces.segment<3>(3 * i);
-      Scalar const gap = contact.feature.gap;
-      out.cost +=
-        config.weight.complementarity * 0.5 * gap * gap * force.squaredNorm();
-      out.grad.segment<3>(3 * i) +=
-        config.weight.complementarity * gap * gap * force;
-      out.hess.block<3, 3>(3 * i, 3 * i) +=
-        config.weight.complementarity * gap * gap * Matrix3::Identity();
-
-      cone_projection_t const projection =
-        project_friction_cone(force, contact.feature.normal, config.friction);
-      Vector3 const cone_residual = force - projection.force;
-      out.cost += config.weight.cone * 0.5 * cone_residual.squaredNorm();
-      out.grad.segment<3>(3 * i) += config.weight.cone * cone_residual;
-      out.hess.block<3, 3>(3 * i, 3 * i) +=
-        config.weight.cone * (Matrix3::Identity() - projection.d_force_d_force);
-    }
+    evaluate_forces(
+      make_force_model(contacts, center, config), forces, contacts, wrench,
+      config, true, out);
     return out;
   }
 
@@ -164,27 +206,33 @@ namespace stacking_core::grasp_detail {
 
     force_refinement_t out;
     Eigen::Index const count = static_cast<Eigen::Index>(contacts.size());
-    Eigen::VectorXd const initial = Eigen::VectorXd::Zero(3 * count);
+    force_model_t const model = make_force_model(contacts, center, config);
+    force_evaluation_t point;
+    force_evaluation_t trial;
+    Eigen::MatrixXd H;
+    Eigen::LDLT<Eigen::MatrixXd> ldlt;
+    Eigen::VectorXd step;
+    Eigen::VectorXd trial_forces;
     for (Vector6 const& wrench : disturbance_wrenches(config.wrench_scale)) {
-      Eigen::VectorXd forces = initial;
+      Eigen::VectorXd forces = Eigen::VectorXd::Zero(3 * count);
       for (int iter = 0; iter < max_iters; ++iter) {
-        force_evaluation_t const eval =
-          evaluate_contact_forces(forces, contacts, wrench, center, config);
-        if (eval.grad.norm() < grad_tol) {
+        evaluate_forces(model, forces, contacts, wrench, config, true, point);
+        ++out.newton_iters;
+        ++out.evaluations;
+        if (point.grad.norm() < grad_tol) {
           break;
         }
 
-        Eigen::MatrixXd H = 0.5 * (eval.hess + eval.hess.transpose());
+        H = 0.5 * (point.hess + point.hess.transpose());
         H.diagonal().array() += config.damping;
-        Eigen::LDLT<Eigen::MatrixXd> ldlt(H);
-        Eigen::VectorXd step;
+        ldlt.compute(H);
         if (ldlt.info() == Eigen::Success) {
-          step = ldlt.solve(-eval.grad);
+          step = ldlt.solve(-point.grad);
         } else {
-          step = -eval.grad;
+          step = -point.grad;
         }
         if (!step.allFinite()) {
-          step = -eval.grad;
+          step = -point.grad;
         }
 
         Scalar low = 0.0;
@@ -192,8 +240,10 @@ namespace stacking_core::grasp_detail {
         bool found_interval = false;
         for (int interval_iter = 0; interval_iter < max_interval_iters;
              ++interval_iter) {
-          force_evaluation_t const trial = evaluate_contact_forces(
-            forces + high * step, contacts, wrench, center, config);
+          trial_forces = forces + high * step;
+          evaluate_forces(
+            model, trial_forces, contacts, wrench, config, false, trial);
+          ++out.evaluations;
           if (step.dot(trial.grad) > 0.0) {
             found_interval = true;
             break;
@@ -206,9 +256,10 @@ namespace stacking_core::grasp_detail {
 
         Scalar alpha = 0.5 * (low + high);
         for (int line_iter = 0; line_iter < max_line_iters; ++line_iter) {
-          Eigen::VectorXd const trial_forces = forces + alpha * step;
-          force_evaluation_t const trial = evaluate_contact_forces(
-            trial_forces, contacts, wrench, center, config);
+          trial_forces = forces + alpha * step;
+          evaluate_forces(
+            model, trial_forces, contacts, wrench, config, true, trial);
+          ++out.evaluations;
           Scalar const dir_grad = step.dot(trial.grad);
           if (std::abs(dir_grad) < line_tol) {
             forces = trial_forces;
@@ -229,12 +280,10 @@ namespace stacking_core::grasp_detail {
         }
       }
 
-      Matrix6 W = Matrix6::Identity();
-      W.bottomRightCorner<3, 3>() *= config.weight.moment;
+      Matrix6 const& W = model.W;
       Vector6 total = Vector6::Zero();
       for (Eigen::Index i = 0; i < count; ++i) {
-        auto const& contact = contacts[static_cast<std::size_t>(i)];
-        total += wrench_map(contact.feature.point_second, center) *
+        total += model.maps[static_cast<std::size_t>(i)] *
           forces.segment<3>(3 * i);
       }
       Vector6 const residual = wrench + total;

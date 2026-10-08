@@ -7,6 +7,7 @@
 #include <memory>
 #include <numbers>
 #include <source_location>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -354,6 +355,66 @@ int main() {
       concurrent_candidate.grasp.frame_from_grasp.orientation.angularDistance(
         serial_candidate.grasp.frame_from_grasp.orientation) < 1e-12);
     require(concurrent_candidate.failure.code == serial_candidate.failure.code);
+  }
+
+  // Seed refinement is independent per seed: serial, threaded, and profiled
+  // runs must agree exactly, and the profile must account for every trial.
+  grasp_seed_result_t const frozen_seeds =
+    generate_grasp_seeds(problem, serial_sampling_config);
+  require(frozen_seeds.status == solve_status_e::success);
+  std::vector<std::optional<grasp_candidate_t>> const serial_refined =
+    refine_grasp_seeds(
+      problem, frozen_seeds.seeds, serial_sampling_config, generation_config);
+  grasp_profile_t profile;
+  std::vector<std::optional<grasp_candidate_t>> const concurrent_refined =
+    refine_grasp_seeds(
+      problem, frozen_seeds.seeds, concurrent_sampling_config,
+      generation_config, &profile);
+  require(serial_refined.size() == frozen_seeds.seeds.size());
+  require(concurrent_refined.size() == serial_refined.size());
+  require(profile.seeds.size() == serial_refined.size());
+  require(profile.refine_seconds > 0.0);
+  for (std::size_t i = 0; i < serial_refined.size(); ++i) {
+    require(serial_refined[i].has_value());
+    require(concurrent_refined[i].has_value());
+    grasp_candidate_t const& lhs = *serial_refined[i];
+    grasp_candidate_t const& rhs = *concurrent_refined[i];
+    require(
+      lhs.grasp.frame_from_grasp.position ==
+      rhs.grasp.frame_from_grasp.position);
+    require(
+      lhs.grasp.frame_from_grasp.orientation.coeffs() ==
+      rhs.grasp.frame_from_grasp.orientation.coeffs());
+    require(lhs.grasp.opening == rhs.grasp.opening);
+    require(lhs.score == rhs.score);
+    require(lhs.solver.iters == rhs.solver.iters);
+    require(lhs.failure.code == rhs.failure.code);
+
+    grasp_refinement_profile_t const& seed = profile.seeds[i];
+    require(seed.tr_iters == rhs.solver.iters);
+    require(seed.evaluations == static_cast<std::size_t>(seed.tr_iters) + 1);
+    require(seed.alm_iters >= 1);
+    require(seed.geometry_pairs > 0);
+    require(seed.force_newton_iters == 0);
+    require(
+      seed.evaluation_seconds >=
+      seed.kinematics_seconds + seed.collision_seconds);
+    require(seed.solve_seconds >= seed.evaluation_seconds);
+  }
+  grasp_generation_config_t force_config = generation_config;
+  force_config.force.enabled = true;
+  grasp_profile_t force_profile;
+  std::vector<std::optional<grasp_candidate_t>> const force_refined =
+    refine_grasp_seeds(
+      problem, std::span {frozen_seeds.seeds}.first(2),
+      serial_sampling_config, force_config, &force_profile);
+  require(force_refined.size() == 2);
+  for (grasp_refinement_profile_t const& seed : force_profile.seeds) {
+    require(seed.force_newton_iters > 0);
+    require(seed.force_evaluations >= seed.force_newton_iters);
+    require(
+      seed.evaluation_seconds >= seed.kinematics_seconds +
+        seed.collision_seconds + seed.force_seconds);
   }
 
   grasp_simulation_config_t simulation_config;

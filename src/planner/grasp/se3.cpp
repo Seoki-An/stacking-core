@@ -34,6 +34,15 @@ namespace stacking_core {
       };
     }
 
+    // Margin under which culled obstacle rows stay exact; see evaluate_grasp.
+    Scalar cull_margin(
+      Eigen::VectorXd const& dual_ineq, Eigen::Index obstacle_rows,
+      Scalar beta_ineq) {
+      Scalar const max_dual =
+        obstacle_rows == 0 ? 0.0 : dual_ineq.head(obstacle_rows).maxCoeff();
+      return 2.0 * max_dual / beta_ineq + 1e-9;
+    }
+
     Scalar max_inequality(Eigen::VectorXd const& values) {
       return values.size() == 0 ? -std::numeric_limits<Scalar>::infinity()
                                 : values.maxCoeff();
@@ -73,7 +82,13 @@ namespace stacking_core {
   }  // namespace
 
   grasp_result_t solve_grasp_pose(
-    grasp_problem_t const& problem, grasp_generation_config_t const& config) {
+    grasp_problem_t const& problem, grasp_generation_config_t const& config,
+    grasp_refinement_profile_t* profile) {
+    if (profile != nullptr) {
+      *profile = {};
+    }
+    grasp_detail::ProfileTimer const timer {grasp_detail::profile_field(
+      profile, &grasp_refinement_profile_t::solve_seconds)};
     if (
       auto const failure =
         grasp_detail::validate_grasp_problem(problem, config)) {
@@ -85,9 +100,13 @@ namespace stacking_core {
       };
     }
 
+    grasp_detail::grasp_layout_t const layout =
+      grasp_detail::make_grasp_layout(problem);
     grasp_t grasp = problem.seed;
-    grasp_detail::grasp_evaluation_t eval =
-      grasp_detail::evaluate_grasp(problem, config, grasp);
+    // No multiplier exists before the first evaluation.
+    grasp_detail::grasp_evaluation_t eval = grasp_detail::evaluate_grasp(
+      problem, config, grasp, layout, cull_margin(Eigen::VectorXd {}, 0, 1.0),
+      profile);
     Eigen::VectorXd dual_ineq = Eigen::VectorXd::Zero(eval.c_ineq.size());
     Eigen::VectorXd dual_eq = Eigen::VectorXd::Zero(eval.c_eq.size());
     Scalar beta_ineq = config.alm.inequality_penalty_init;
@@ -97,6 +116,11 @@ namespace stacking_core {
     int total_iters = 0;
 
     for (int alm_iter = 0; alm_iter < config.alm.max_iters; ++alm_iter) {
+      if (profile != nullptr) {
+        ++profile->alm_iters;
+      }
+      Scalar const cull =
+        cull_margin(dual_ineq, eval.obstacle_rows, beta_ineq);
       Scalar radius = config.trust_region.radius_init;
       grasp_detail::matrix7_t hess = grasp_detail::matrix7_t::Identity();
       for (int iter = 0; iter < config.trust_region.max_iters; ++iter) {
@@ -107,7 +131,8 @@ namespace stacking_core {
           -current.grad, hess, config.trust_region.subproblem_tol, radius);
         grasp_t const next_grasp = grasp_detail::apply_grasp_step(grasp, step);
         grasp_detail::grasp_evaluation_t const next_eval =
-          grasp_detail::evaluate_grasp(problem, config, next_grasp);
+          grasp_detail::evaluate_grasp(
+            problem, config, next_grasp, layout, cull, profile);
         augmented_value_t const next =
           augmented_value(next_eval, dual_ineq, dual_eq, beta_ineq, beta_eq);
         Scalar const model = current.objective + current.grad.dot(step) +
@@ -180,6 +205,9 @@ namespace stacking_core {
     bool const solved = feasible(eval, config.alm);
     planner_failure_t const failure =
       solved ? planner_failure_t {} : solve_failure(eval, config.alm);
+    if (profile != nullptr) {
+      profile->tr_iters = total_iters;
+    }
     grasp_candidate_t candidate {
       .grasp = grasp,
       .score = eval.score,

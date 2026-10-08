@@ -36,11 +36,6 @@ namespace stacking_core {
       Vector3 midpoint = Vector3::Zero();
     };
 
-    struct grasp_evaluation_t {
-      bool feasible = false;
-      grasp_candidate_t candidate;
-    };
-
     struct joint_grasp_evaluation_t {
       bool feasible = false;
       joint_grasp_candidate_t candidate;
@@ -637,6 +632,58 @@ namespace stacking_core {
     return out;
   }
 
+  std::vector<std::optional<grasp_candidate_t>> refine_grasp_seeds(
+    grasp_sampling_problem_t const& problem,
+    std::span<grasp_seed_t const> seeds,
+    grasp_sampling_config_t const& sampling_config,
+    grasp_generation_config_t const& generation_config,
+    grasp_profile_t* profile) {
+    if (profile != nullptr) {
+      *profile = {};
+      profile->seeds.resize(seeds.size());
+    }
+    grasp_detail::ProfileTimer const timer {
+      profile == nullptr ? nullptr : &profile->refine_seconds};
+    std::vector<std::optional<grasp_candidate_t>> out(seeds.size());
+    std::atomic<std::size_t> accepted_count {0};
+    std::vector<grasp_t> accepted;
+    std::mutex accepted_mutex;
+    auto enough_candidates = [&]() {
+      return sampling_config.max_candidates > 0 &&
+        accepted_count.load(std::memory_order_relaxed) >=
+        static_cast<std::size_t>(sampling_config.max_candidates);
+    };
+    detail::planner_parallel_for(
+      seeds.size(), sampling_config.worker_count, enough_candidates,
+      [&](std::size_t i) {
+        grasp_result_t result = solve_grasp_pose(
+          grasp_problem_t {
+            .phases = problem.phases,
+            .gripper = problem.gripper,
+            .seed = seeds[i].grasp,
+          },
+          generation_config,
+          profile == nullptr ? nullptr : &profile->seeds[i]);
+        if (result.candidates.empty()) {
+          return;
+        }
+        grasp_candidate_t candidate = std::move(result.candidates.front());
+        if (result.status == solve_status_e::success) {
+          std::lock_guard lock {accepted_mutex};
+          bool const duplicate = std::any_of(
+            accepted.begin(), accepted.end(), [&](grasp_t const& other) {
+              return same_grasp(candidate.grasp, other);
+            });
+          if (!duplicate) {
+            accepted.push_back(candidate.grasp);
+            accepted_count.store(accepted.size(), std::memory_order_relaxed);
+          }
+        }
+        out[i] = std::move(candidate);
+      });
+    return out;
+  }
+
   static grasp_result_t sample_grasps_once(
     grasp_sampling_problem_t const& problem,
     grasp_sampling_config_t const& sampling_config,
@@ -656,59 +703,19 @@ namespace stacking_core {
           {problem.phases, problem.gripper, seeds.seeds.front().grasp}, generation_config)) {
       return {.status = solve_status_e::invalid_problem, .failure = *error};
     }
-    std::vector<std::optional<grasp_evaluation_t>> evaluated(
-      seeds.seeds.size());
-    std::atomic<std::size_t> accepted_count {0};
-    std::vector<grasp_t> accepted;
-    std::mutex accepted_mutex;
-    auto enough_candidates = [&]() {
-      return sampling_config.max_candidates > 0 &&
-        accepted_count.load(std::memory_order_relaxed) >=
-        static_cast<std::size_t>(sampling_config.max_candidates);
-    };
-    detail::planner_parallel_for(
-      seeds.seeds.size(), sampling_config.worker_count, enough_candidates,
-      [&](std::size_t i) {
-        grasp_seed_t const& seed = seeds.seeds[i];
-        grasp_result_t result = solve_grasp_pose(
-          grasp_problem_t {
-            .phases = problem.phases,
-            .gripper = problem.gripper,
-            .seed = seed.grasp,
-          },
-          generation_config);
-        if (result.candidates.empty()) {
-          return;
-        }
-        grasp_candidate_t candidate = std::move(result.candidates.front());
-        bool const is_feasible = result.status == solve_status_e::success;
-        if (is_feasible) {
-          std::lock_guard lock {accepted_mutex};
-          bool const duplicate = std::any_of(
-            accepted.begin(), accepted.end(), [&](grasp_t const& other) {
-              return same_grasp(candidate.grasp, other);
-            });
-          if (!duplicate) {
-            accepted.push_back(candidate.grasp);
-            accepted_count.store(accepted.size(), std::memory_order_relaxed);
-          }
-        }
-        evaluated[i] = grasp_evaluation_t {
-          .feasible = is_feasible,
-          .candidate = std::move(candidate),
-        };
-      });
+    std::vector<std::optional<grasp_candidate_t>> refined = refine_grasp_seeds(
+      problem, seeds.seeds, sampling_config, generation_config);
 
     std::vector<grasp_candidate_t> feasible;
     std::vector<grasp_candidate_t> failed;
-    for (std::optional<grasp_evaluation_t>& value : evaluated) {
+    for (std::optional<grasp_candidate_t>& value : refined) {
       if (!value.has_value()) {
         continue;
       }
-      if (value->feasible) {
-        feasible.push_back(std::move(value->candidate));
+      if (value->failure.code.empty()) {
+        feasible.push_back(std::move(*value));
       } else {
-        failed.push_back(std::move(value->candidate));
+        failed.push_back(std::move(*value));
       }
     }
 

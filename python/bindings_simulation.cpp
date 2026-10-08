@@ -1,6 +1,7 @@
 #include "bindings_common.hpp"
 #include "bindings_posegen.hpp"
 
+#include <stacking_core/geometry.hpp>
 #include <stacking_core/posegen.hpp>
 #include <stacking_core/simulation.hpp>
 
@@ -257,11 +258,48 @@ void stacking_core::python::bind_simulation(nb::module_ &module) {
                      }
                      return nb::float_(model.inertial().mass);
                    })
-      .def_prop_ro("inertia", [](BodyModel const &model) -> nb::object {
-        if (!model.hasInertial()) {
-          return nb::none();
+      .def_prop_ro("inertia",
+                   [](BodyModel const &model) -> nb::object {
+                     if (!model.hasInertial()) {
+                       return nb::none();
+                     }
+                     return nb::cast(model.inertial().inertia);
+                   })
+      // Read-only geometry data, e.g. for freezing benchmark workloads. DSF
+      // nodes are centered; body_from_geometry carries their offset.
+      .def_prop_ro("geometries", [](BodyModel const &model) {
+        nb::list out;
+        for (std::size_t i = 0; i < model.geometryCount(); ++i) {
+          Geometry const &geometry = model.geometry(i);
+          nb::dict value;
+          value["id"] = geometry.id().value();
+          value["body_from_geometry"] =
+              pose_vector(geometry.bodyFromGeometry());
+          value["friction"] = geometry.material().friction;
+          if (BoundingVolume const &bounds = geometry.boundingVolume();
+              bounds.is_finite()) {
+            value["bounds_min"] = Vector3(bounds.minimum());
+            value["bounds_max"] = Vector3(bounds.maximum());
+          }
+          switch (geometry.type()) {
+          case geometry_type_e::dsf_vert: {
+            auto const &dsf = static_cast<DsfVertGeometry const &>(geometry);
+            value["type"] = "dsf_vert";
+            value["nodes"] = Matrix3X(dsf.nodes());
+            value["sharpness"] = dsf.sharpness();
+            value["epsilon"] = dsf.epsilon();
+            break;
+          }
+          case geometry_type_e::plane:
+            value["type"] = "plane";
+            break;
+          case geometry_type_e::point:
+            value["type"] = "point";
+            break;
+          }
+          out.append(value);
         }
-        return nb::cast(model.inertial().inertia);
+        return out;
       });
 
   nb::class_<BodyInstance>(module, "BodyInstance")
@@ -291,6 +329,7 @@ void stacking_core::python::bind_simulation(nb::module_ &module) {
       .def_prop_ro(
           "model_id",
           [](BodyInstance const &body) { return body.model().id().value(); })
+      .def_prop_ro("model", &BodyInstance::modelPtr)
       .def_prop_ro("pose",
                    [](BodyInstance const &body) {
                      return pose_vector(body.frameFromBody());

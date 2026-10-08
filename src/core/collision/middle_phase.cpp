@@ -33,6 +33,25 @@ bool plane_intersects(
   return center_distance <= radius + margin + 1e-12;
 }
 
+void validate_body_pair(
+  SceneView const& scene,
+  collision_body_pair_t const& body_pair,
+  BodyInstance const*& first_body,
+  BodyInstance const*& second_body) {
+  if (body_pair.first == body_pair.second) {
+    throw std::invalid_argument(
+      "collision middle-phase body pair must contain distinct entities");
+  }
+  first_body = scene.findBody(body_pair.first);
+  second_body = scene.findBody(body_pair.second);
+  if (first_body == nullptr || second_body == nullptr) {
+    throw std::invalid_argument(
+      "collision middle-phase body pair must belong to the scene view");
+  }
+}
+
+}  // namespace
+
 bool bounds_may_intersect(
   Geometry const& first_geometry,
   BodyInstance const& first_body,
@@ -67,25 +86,6 @@ bool bounds_may_intersect(
     (second_bounds.minimum().array() <=
      (first_bounds.maximum().array() + margin)).all();
 }
-
-void validate_body_pair(
-  SceneView const& scene,
-  collision_body_pair_t const& body_pair,
-  BodyInstance const*& first_body,
-  BodyInstance const*& second_body) {
-  if (body_pair.first == body_pair.second) {
-    throw std::invalid_argument(
-      "collision middle-phase body pair must contain distinct entities");
-  }
-  first_body = scene.findBody(body_pair.first);
-  second_body = scene.findBody(body_pair.second);
-  if (first_body == nullptr || second_body == nullptr) {
-    throw std::invalid_argument(
-      "collision middle-phase body pair must belong to the scene view");
-  }
-}
-
-}  // namespace
 
 std::vector<collision_pair_t> brute_force_middle_phase(
   SceneView const& scene,
