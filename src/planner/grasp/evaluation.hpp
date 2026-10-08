@@ -96,6 +96,20 @@ namespace stacking_core::grasp_detail {
     std::optional<grasp_contact_side_e> side;
   };
 
+  // A collision body of the gripper at a grasp. jac maps the grasp variables
+  // [translation, rotation in the grasp frame, opening] to the body twist
+  // [translation velocity in the frame, angular velocity in the body frame].
+  struct hand_body_t {
+    BodyInstance body;
+    matrix67_t jac = matrix67_t::Zero();
+    bool moves_with_opening = false;
+  };
+
+  // The closed hand at grasp.opening, or the open hand at opening_upper with
+  // a zero opening column when include_opening is false.
+  [[nodiscard]] std::vector<hand_body_t> instantiate_hand(
+    gripper_model_t const& gripper, grasp_t const& grasp, bool include_opening);
+
   [[nodiscard]] std::optional<planner_failure_t> validate_grasp_problem(
     grasp_problem_t const& problem, grasp_generation_config_t const& config);
 
@@ -111,6 +125,29 @@ namespace stacking_core::grasp_detail {
 
   [[nodiscard]] grasp_layout_t make_grasp_layout(grasp_problem_t const& problem);
 
+  // One inequality row: its value and gradient in the grasp variables.
+  struct grasp_row_t {
+    Scalar value = 0.0;
+    vector7_t jac = vector7_t::Zero();
+  };
+
+  // One hand geometry of the closed hand at the unshifted grasp, against
+  // every supported target geometry in order.
+  struct grasp_target_pairs_t {
+    std::size_t body = 0;
+    GeometryId geometry;
+    std::vector<diffable_contact_feature_t> features;
+  };
+
+  // The narrow-phase part of one evaluation: obstacle clearance rows in
+  // their fixed order, and the target features from which assembly picks
+  // each hand geometry's contact.
+  struct grasp_features_t {
+    std::vector<grasp_row_t> obstacle_rows;
+    std::vector<hand_body_t> target_hand;
+    std::vector<grasp_target_pairs_t> target;
+  };
+
   // An obstacle clearance row whose bounds prove gap > margin + cull_margin
   // is culled: it stores -cull_margin and a zero Jacobian row instead of a
   // narrow-phase result. With cull_margin = 2 max(obstacle duals) / beta +
@@ -120,6 +157,17 @@ namespace stacking_core::grasp_detail {
   [[nodiscard]] grasp_evaluation_t evaluate_grasp(
     grasp_problem_t const& problem, grasp_generation_config_t const& config,
     grasp_t const& grasp, grasp_layout_t const& layout, Scalar cull_margin,
+    grasp_refinement_profile_t* profile = nullptr);
+
+  // evaluate_grasp() is assemble_grasp_evaluation(collect_grasp_features()).
+  [[nodiscard]] grasp_features_t collect_grasp_features(
+    grasp_problem_t const& problem, grasp_generation_config_t const& config,
+    grasp_t const& grasp, grasp_layout_t const& layout, Scalar cull_margin,
+    grasp_refinement_profile_t* profile = nullptr);
+
+  [[nodiscard]] grasp_evaluation_t assemble_grasp_evaluation(
+    grasp_problem_t const& problem, grasp_generation_config_t const& config,
+    grasp_t const& grasp, grasp_features_t features,
     grasp_refinement_profile_t* profile = nullptr);
 
   // Evaluates every row of a one-off problem.

@@ -18,12 +18,6 @@
 namespace stacking_core::grasp_detail {
   namespace {
 
-    struct hand_body_t {
-      BodyInstance body;
-      matrix67_t jac = matrix67_t::Zero();
-      bool moves_with_opening = false;
-    };
-
     struct pad_accumulator_t {
       Vector3 point_sum = Vector3::Zero();
       Vector3 normal_sum = Vector3::Zero();
@@ -62,11 +56,6 @@ namespace stacking_core::grasp_detail {
       }
     };
 
-    struct scalar_constraint_t {
-      Scalar value = 0.0;
-      vector7_t jac = vector7_t::Zero();
-    };
-
     struct tooth_contact_t {
       int order = 0;
       Vector3 point = Vector3::Zero();
@@ -76,7 +65,7 @@ namespace stacking_core::grasp_detail {
     };
 
     struct contact_terms_t {
-      std::vector<scalar_constraint_t> clearance;
+      std::vector<grasp_row_t> clearance;
       std::vector<Scalar> contact_gaps;
       std::vector<vector7_t> d_contact_gaps;
       std::vector<Scalar> flatness;
@@ -128,43 +117,47 @@ namespace stacking_core::grasp_detail {
       return J;
     }
 
-    std::vector<hand_body_t> instantiate_hand(
-      gripper_model_t const& gripper, grasp_t const& grasp,
-      bool include_opening) {
-      KinematicState state = gripper.state;
-      Scalar const opening =
-        include_opening ? grasp.opening : gripper.opening_upper;
-      state.setPositions(
-        gripper.opening_offset + opening * gripper.opening_direction);
-      state.setFrameFromRoot(
-        gripper.root_link,
-        compose(grasp.frame_from_grasp, gripper.grasp_from_root));
-      KinematicSnapshot const snapshot = forward_kinematics(state);
+  }  // namespace
 
-      std::vector<hand_body_t> out;
-      out.reserve(gripper.collision_bodies.size());
-      for (grasp_link_body_t const& binding : gripper.collision_bodies) {
-        matrix67_t J = grasp_body_jacobian(
-          grasp.frame_from_grasp, snapshot, binding, gripper.opening_direction,
-          true);
-        bool const moves = J.col(6).cwiseAbs().maxCoeff() > 1e-12;
-        if (!include_opening) {
-          J.col(6).setZero();
-        }
-        out.push_back(hand_body_t {
-          .body = BodyInstance {body_instance_config_t {
-            .id = binding.entity,
-            .model = binding.body_model,
-            .frame_from_body = snapshot.frameFromLink(binding.link),
-            .motion = {},
-            .mobility = mobility_e::kinematic,
-          }},
-          .jac = std::move(J),
-          .moves_with_opening = moves,
-        });
+  std::vector<hand_body_t> instantiate_hand(
+    gripper_model_t const& gripper, grasp_t const& grasp,
+    bool include_opening) {
+    KinematicState state = gripper.state;
+    Scalar const opening =
+      include_opening ? grasp.opening : gripper.opening_upper;
+    state.setPositions(
+      gripper.opening_offset + opening * gripper.opening_direction);
+    state.setFrameFromRoot(
+      gripper.root_link,
+      compose(grasp.frame_from_grasp, gripper.grasp_from_root));
+    KinematicSnapshot const snapshot = forward_kinematics(state);
+
+    std::vector<hand_body_t> out;
+    out.reserve(gripper.collision_bodies.size());
+    for (grasp_link_body_t const& binding : gripper.collision_bodies) {
+      matrix67_t J = grasp_body_jacobian(
+        grasp.frame_from_grasp, snapshot, binding, gripper.opening_direction,
+        true);
+      bool const moves = J.col(6).cwiseAbs().maxCoeff() > 1e-12;
+      if (!include_opening) {
+        J.col(6).setZero();
       }
-      return out;
+      out.push_back(hand_body_t {
+        .body = BodyInstance {body_instance_config_t {
+          .id = binding.entity,
+          .model = binding.body_model,
+          .frame_from_body = snapshot.frameFromLink(binding.link),
+          .motion = {},
+          .mobility = mobility_e::kinematic,
+        }},
+        .jac = std::move(J),
+        .moves_with_opening = moves,
+      });
     }
+    return out;
+  }
+
+  namespace {
 
     matrix67_t const& body_jacobian(
       std::vector<hand_body_t> const& hand, EntityId entity) {
@@ -261,7 +254,7 @@ namespace stacking_core::grasp_detail {
       std::vector<hand_body_t> const& hand, bool only_moving,
       grasp_layout_t::phase_t const& phase,
       grasp_generation_config_t const& config, Scalar cull_margin,
-      contact_terms_t& terms, grasp_refinement_profile_t* profile) {
+      std::vector<grasp_row_t>& rows, grasp_refinement_profile_t* profile) {
       bool const culling = std::isfinite(cull_margin);
       std::vector<BoundingVolume> hand_bounds;
       for (hand_body_t const& value : hand) {
@@ -296,7 +289,7 @@ namespace stacking_core::grasp_detail {
                 !bounds_may_intersect(
                   geometry, value.body, hand_bounds[i], other, obstacle,
                   phase.obstacle_bounds[o][j], margin + cull_margin)) {
-                terms.clearance.push_back({-cull_margin, vector7_t::Zero()});
+                rows.push_back({-cull_margin, vector7_t::Zero()});
                 if (profile != nullptr) {
                   ++profile->culled_pairs;
                 }
@@ -307,7 +300,7 @@ namespace stacking_core::grasp_detail {
                   value.body, geometry.id(), obstacle, other.id());
               vector7_t const d_gap =
                 (feature.d_gap.leftCols<6>() * value.jac).transpose();
-              terms.clearance.push_back({margin - feature.gap, -d_gap});
+              rows.push_back({margin - feature.gap, -d_gap});
               if (profile != nullptr) {
                 ++profile->geometry_pairs;
               }
@@ -320,7 +313,7 @@ namespace stacking_core::grasp_detail {
     void add_obstacle_clearance(
       grasp_problem_t const& problem, grasp_generation_config_t const& config,
       grasp_t const& grasp, grasp_layout_t const& layout, Scalar cull_margin,
-      contact_terms_t& terms, grasp_refinement_profile_t* profile) {
+      std::vector<grasp_row_t>& rows, grasp_refinement_profile_t* profile) {
       phase_scene_t const& ref = problem.phases.front();
       for (std::size_t index = 0; index < problem.phases.size(); ++index) {
         phase_scene_t const& phase = problem.phases[index];
@@ -346,130 +339,144 @@ namespace stacking_core::grasp_detail {
         ProfileTimer const timer {profile_field(
           profile, &grasp_refinement_profile_t::collision_seconds)};
         add_hand_clearance(
-          hand, false, layout.phases[index], config, cull_margin, terms,
+          hand, false, layout.phases[index], config, cull_margin, rows,
           profile);
         add_hand_clearance(
-          open_hand, true, layout.phases[index], config, cull_margin, terms,
+          open_hand, true, layout.phases[index], config, cull_margin, rows,
           profile);
       }
     }
 
-    void add_target_contacts(
-      grasp_problem_t const& problem, grasp_generation_config_t const& config,
-      grasp_t const& grasp, contact_terms_t& terms,
-      grasp_refinement_profile_t* profile) {
+    void collect_target_pairs(
+      grasp_problem_t const& problem, grasp_t const& grasp,
+      grasp_features_t& features, grasp_refinement_profile_t* profile) {
       phase_scene_t const& phase = problem.phases.front();
       BodyInstance const& target = phase.scene.body(phase.target);
-      std::vector<hand_body_t> hand;
       {
         ProfileTimer const timer {profile_field(
           profile, &grasp_refinement_profile_t::kinematics_seconds)};
-        hand = instantiate_hand(problem.gripper, grasp, true);
+        features.target_hand = instantiate_hand(problem.gripper, grasp, true);
       }
       ProfileTimer const timer {profile_field(
         profile, &grasp_refinement_profile_t::collision_seconds)};
-
-      for (hand_body_t const& hand_body : hand) {
+      for (std::size_t body = 0; body < features.target_hand.size(); ++body) {
+        BodyInstance const& hand_body = features.target_hand[body].body;
         for (std::size_t geometry_index = 0;
-             geometry_index < hand_body.body.model().geometryCount();
+             geometry_index < hand_body.model().geometryCount();
              ++geometry_index) {
-          Geometry const& geometry =
-            hand_body.body.model().geometry(geometry_index);
-          std::optional<collision_pair_t> min_pair;
-          diffable_contact_feature_t min_feature;
+          Geometry const& geometry = hand_body.model().geometry(geometry_index);
+          grasp_target_pairs_t& pairs = features.target.emplace_back();
+          pairs.body = body;
+          pairs.geometry = geometry.id();
           for (std::size_t target_index = 0;
                target_index < target.model().geometryCount(); ++target_index) {
             Geometry const& other = target.model().geometry(target_index);
             if (!supports_collision_pair(geometry.type(), other.type())) {
               continue;
             }
-            diffable_contact_feature_t const feature = compute_diffable_contact(
-              hand_body.body, geometry.id(), target, other.id());
+            pairs.features.push_back(compute_diffable_contact(
+              hand_body, geometry.id(), target, other.id()));
             if (profile != nullptr) {
               ++profile->geometry_pairs;
             }
-            if (!min_pair.has_value() || feature.gap < min_feature.gap) {
-              min_pair = feature.pair;
-              min_feature = feature;
-            }
           }
-          if (!min_pair.has_value() || !std::isfinite(min_feature.gap)) {
-            continue;
-          }
+        }
+      }
+    }
 
-          matrix67_t const& J = body_jacobian(hand, hand_body.body.id());
-          vector7_t const d_gap =
-            (min_feature.d_gap.leftCols<6>() * J).transpose();
-          terms.clearance.push_back(
-            {config.separate_margin - min_feature.gap, -d_gap});
-
-          grasp_contact_geometry_t const* role =
-            contact_role(problem.gripper, min_pair->first);
-          if (role == nullptr) {
-            continue;
+    void add_target_terms(
+      grasp_problem_t const& problem, grasp_generation_config_t const& config,
+      grasp_t const& grasp, grasp_features_t const& features,
+      contact_terms_t& terms) {
+      phase_scene_t const& phase = problem.phases.front();
+      BodyInstance const& target = phase.scene.body(phase.target);
+      std::vector<hand_body_t> const& hand = features.target_hand;
+      for (grasp_target_pairs_t const& pairs : features.target) {
+        hand_body_t const& hand_body = hand[pairs.body];
+        std::optional<collision_pair_t> min_pair;
+        diffable_contact_feature_t min_feature;
+        for (diffable_contact_feature_t const& feature : pairs.features) {
+          if (!min_pair.has_value() || feature.gap < min_feature.gap) {
+            min_pair = feature.pair;
+            min_feature = feature;
           }
-          matrix3x7_t const d_point =
-            min_feature.d_point_second.leftCols<6>() * J;
-          matrix3x7_t const d_normal = min_feature.d_normal.leftCols<6>() * J;
-          terms.contact_gaps.push_back(min_feature.gap);
-          terms.d_contact_gaps.push_back(d_gap);
-          std::size_t const contact_index = terms.contacts.size();
-          terms.contacts.push_back(grasp_contact_t {
+        }
+        if (!min_pair.has_value() || !std::isfinite(min_feature.gap)) {
+          continue;
+        }
+
+        matrix67_t const& J = body_jacobian(hand, hand_body.body.id());
+        vector7_t const d_gap =
+          (min_feature.d_gap.leftCols<6>() * J).transpose();
+        terms.clearance.push_back(
+          {config.separate_margin - min_feature.gap, -d_gap});
+
+        grasp_contact_geometry_t const* role =
+          contact_role(problem.gripper, min_pair->first);
+        if (role == nullptr) {
+          continue;
+        }
+        matrix3x7_t const d_point =
+          min_feature.d_point_second.leftCols<6>() * J;
+        matrix3x7_t const d_normal = min_feature.d_normal.leftCols<6>() * J;
+        terms.contact_gaps.push_back(min_feature.gap);
+        terms.d_contact_gaps.push_back(d_gap);
+        std::size_t const contact_index = terms.contacts.size();
+        terms.contacts.push_back(grasp_contact_t {
+          .feature = min_feature,
+          .force = std::nullopt,
+        });
+        if (role->contributes_force) {
+          terms.force_contacts.push_back(force_contact_t {
             .feature = min_feature,
-            .force = std::nullopt,
+            .body_jac = J,
+            .contact_index = contact_index,
           });
-          if (role->contributes_force) {
-            terms.force_contacts.push_back(force_contact_t {
-              .feature = min_feature,
-              .body_jac = J,
-              .contact_index = contact_index,
-            });
-          }
+        }
 
-          Vector3 const target_center =
-            target.frameFromGeometry(min_pair->second.geometry).position;
-          Vector3 const r = min_feature.point_second - target_center;
-          terms.flatness.push_back(-r.dot(min_feature.normal));
-          terms.d_flatness.push_back(
-            -(d_point.transpose() * min_feature.normal +
-              d_normal.transpose() * r));
+        Vector3 const target_center =
+          target.frameFromGeometry(min_pair->second.geometry).position;
+        Vector3 const r = min_feature.point_second - target_center;
+        terms.flatness.push_back(-r.dot(min_feature.normal));
+        terms.d_flatness.push_back(
+          -(d_point.transpose() * min_feature.normal +
+            d_normal.transpose() * r));
 
-          if (role->type == grasp_contact_type_e::pad) {
-            Scalar const side_score = -min_feature.gap *
-              std::abs(grasp.frame_from_grasp.orientation.toRotationMatrix()
-                         .col(0)
-                         .dot(min_feature.normal));
-            terms.score += side_score;
-            pad_accumulator_t& accumulator =
-              role->side == grasp_contact_side_e::left ? terms.left
-                                                       : terms.right;
-            accumulator.add(
-              min_feature.point_second, min_feature.normal, d_point, d_normal);
-          } else {
-            tooth_contact_t tooth {
-              .order = role->order,
-              .point = min_feature.point_second,
-              .normal = min_feature.normal,
-              .d_point = d_point,
-              .d_normal = d_normal,
-            };
-            std::vector<tooth_contact_t>& teeth =
-              role->side == grasp_contact_side_e::left ? terms.left_teeth
-                                                       : terms.right_teeth;
-            teeth.push_back(std::move(tooth));
-            terms.score += config.score.teeth_gap * (-min_feature.gap);
-          }
-          if (role->enforce_contact) {
-            Scalar& min_gap = role->side == grasp_contact_side_e::left
-              ? terms.min_left
-              : terms.min_right;
-            vector7_t& d_min_gap = role->side == grasp_contact_side_e::left
-              ? terms.d_min_left
-              : terms.d_min_right;
-            if (min_feature.gap < min_gap) {
-              min_gap = min_feature.gap;
-              d_min_gap = d_gap;
-            }
+        if (role->type == grasp_contact_type_e::pad) {
+          Scalar const side_score = -min_feature.gap *
+            std::abs(grasp.frame_from_grasp.orientation.toRotationMatrix()
+                       .col(0)
+                       .dot(min_feature.normal));
+          terms.score += side_score;
+          pad_accumulator_t& accumulator =
+            role->side == grasp_contact_side_e::left ? terms.left
+                                                     : terms.right;
+          accumulator.add(
+            min_feature.point_second, min_feature.normal, d_point, d_normal);
+        } else {
+          tooth_contact_t tooth {
+            .order = role->order,
+            .point = min_feature.point_second,
+            .normal = min_feature.normal,
+            .d_point = d_point,
+            .d_normal = d_normal,
+          };
+          std::vector<tooth_contact_t>& teeth =
+            role->side == grasp_contact_side_e::left ? terms.left_teeth
+                                                     : terms.right_teeth;
+          teeth.push_back(std::move(tooth));
+          terms.score += config.score.teeth_gap * (-min_feature.gap);
+        }
+        if (role->enforce_contact) {
+          Scalar& min_gap = role->side == grasp_contact_side_e::left
+            ? terms.min_left
+            : terms.min_right;
+          vector7_t& d_min_gap = role->side == grasp_contact_side_e::left
+            ? terms.d_min_left
+            : terms.d_min_right;
+          if (min_feature.gap < min_gap) {
+            min_gap = min_feature.gap;
+            d_min_gap = d_gap;
           }
         }
       }
@@ -705,12 +712,32 @@ namespace stacking_core::grasp_detail {
     if (profile != nullptr) {
       ++profile->evaluations;
     }
-    contact_terms_t terms;
+    return assemble_grasp_evaluation(
+      problem, config, grasp,
+      collect_grasp_features(problem, config, grasp, layout, cull_margin, profile),
+      profile);
+  }
+
+  grasp_features_t collect_grasp_features(
+    grasp_problem_t const& problem, grasp_generation_config_t const& config,
+    grasp_t const& grasp, grasp_layout_t const& layout, Scalar cull_margin,
+    grasp_refinement_profile_t* profile) {
+    grasp_features_t out;
     add_obstacle_clearance(
-      problem, config, grasp, layout, cull_margin, terms, profile);
+      problem, config, grasp, layout, cull_margin, out.obstacle_rows, profile);
+    collect_target_pairs(problem, grasp, out, profile);
+    return out;
+  }
+
+  grasp_evaluation_t assemble_grasp_evaluation(
+    grasp_problem_t const& problem, grasp_generation_config_t const& config,
+    grasp_t const& grasp, grasp_features_t features,
+    grasp_refinement_profile_t* profile) {
+    contact_terms_t terms;
+    terms.clearance = std::move(features.obstacle_rows);
     Eigen::Index const obstacle_rows =
       static_cast<Eigen::Index>(terms.clearance.size());
-    add_target_contacts(problem, config, grasp, terms, profile);
+    add_target_terms(problem, config, grasp, features, terms);
 
     grasp_evaluation_t out;
     out.obstacle_rows = obstacle_rows;
