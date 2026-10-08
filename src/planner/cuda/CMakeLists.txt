@@ -1,4 +1,4 @@
-add_library(stacking-core-planner-cuda STATIC grasp_force.cpp grasp_force.cu)
+add_library(stacking-core-planner-cuda STATIC assembly.cpp grasp_force.cpp grasp_force.cu hand.cpp)
 add_library(stacking-core::planner-cuda ALIAS stacking-core-planner-cuda)
 target_compile_features(stacking-core-planner-cuda PUBLIC cxx_std_20)
 target_link_libraries(stacking-core-planner-cuda PUBLIC stacking-core-cuda stacking-core-planner PRIVATE CUDA::cudart)
