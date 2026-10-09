@@ -1,6 +1,10 @@
 #pragma once
 #include <cuda_runtime.h>
 
+namespace stacking_core {
+struct grasp_force_config_t;
+}
+
 namespace stacking_core::cuda_detail {
 struct grasp_force_contact_t {
   // Row-major 3x6 map from the body wrench space to contact coordinates.
@@ -20,6 +24,8 @@ struct grasp_force_params_t {
   float friction, eps, beta, beta_factor_max, tol_abs, tol_rel;
   int max_iters, interval;
 };
+// Throws std::invalid_argument unless config is a valid cone_admm setup.
+[[nodiscard]] grasp_force_params_t pack_grasp_force_params(grasp_force_config_t const& config);
 // Each state row is the lifted auxiliary [t1, t2, eps, n] and its dual.
 void launch_grasp_force(grasp_force_job_t* jobs, int job_count,
                         grasp_force_contact_t const* contacts, float* state,

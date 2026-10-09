@@ -37,8 +37,12 @@ template <int R, int C> __device__ mat_t<R, C> operator*(mat_t<R, C> a, float b)
 template <int R, int C> __device__ mat_t<R, C> operator-(mat_t<R, C> a) {
   return a * -1.f;
 }
+// NVCC 13.0 miscompiles products whose operands are temporaries of 7x7 or
+// larger mat_t: t * t * trans(t) is zero for the 7x7 identity t. Taking the
+// operands by reference avoids that case but not every context, so large
+// matrix kernels spell such products as loops.
 template <int R, int C, int K>
-__device__ mat_t<R, K> operator*(mat_t<R, C> a, mat_t<C, K> b) {
+__device__ mat_t<R, K> operator*(mat_t<R, C> const& a, mat_t<C, K> const& b) {
   mat_t<R, K> out;
   for (int r = 0; r < R; ++r)
     for (int c = 0; c < K; ++c)
@@ -214,16 +218,18 @@ __device__ inline float power_integer(float value, int exponent) {
   }
   return result;
 }
-struct step_t {
-  mat_t<2> value;
+template <int N> struct step_t {
+  mat_t<N> value;
   bool boundary = false;
 };
-__device__ inline step_t tcg(mat_t<2> b, mat_t<2, 2> H, float tol, float radius) {
-  mat_t<2> v, r = b, p = r;
+// The FP32 form of truncated_conjugate_gradient.
+template <int N>
+__device__ step_t<N> tcg(mat_t<N> b, mat_t<N, N> H, float tol, float radius) {
+  mat_t<N> v, r = b, p = r;
   float init = norm(r);
   if (init == 0)
     return {v, false};
-  for (int i = 0; i < 52; ++i) {
+  for (int i = 0; i < N + 50; ++i) {
     auto Hp = H * p;
     float curvature = dot(p, Hp), rr = dot(r, r);
     float a = curvature > 0 ? rr / curvature : 0;

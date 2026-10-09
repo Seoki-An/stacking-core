@@ -1,0 +1,55 @@
+#pragma once
+
+#include <stacking_core/planner/grasp/sampling.hpp>
+
+#include <memory>
+#include <span>
+#include <vector>
+
+namespace stacking_core {
+
+  struct cuda_grasp_refinement_profile_t {
+    // Lockstep rounds run on the device, including those after the last lane
+    // finished before its check.
+    int rounds = 0;
+    double setup_seconds = 0.0;
+    double device_seconds = 0.0;
+    // The FP64 CPU evaluation of every final grasp.
+    double validation_seconds = 0.0;
+  };
+
+  // One problem and the seeds to refine for it.
+  struct cuda_grasp_refinement_item_t {
+    grasp_sampling_problem_t problem;
+    std::vector<grasp_t> seeds;
+  };
+
+  // Runs solve_grasp_pose from every seed of every item as GPU lanes in
+  // lockstep, in FP32: hand kinematics, culled contact queries, assembly,
+  // the cone_admm force term (the only supported force solver), and the
+  // trust-region BFGS ALM step all stay on the device. Each final grasp is
+  // evaluated on the CPU in FP64, so status, score and contacts mean what
+  // they mean for solve_grasp_pose. Gripper and target geometries must be
+  // DSF vertex sets and obstacles DSF vertex sets or planes.
+  class CudaGraspRefiner {
+  public:
+    explicit CudaGraspRefiner(int device = 0);
+    ~CudaGraspRefiner();
+    CudaGraspRefiner(CudaGraspRefiner const&) = delete;
+    CudaGraspRefiner& operator=(CudaGraspRefiner const&) = delete;
+
+    // One result list per item, with one result per seed in seed order. A
+    // lane does not depend on the others, so batching items changes no
+    // result. An invalid problem yields invalid_problem results.
+    [[nodiscard]] std::vector<std::vector<grasp_result_t>> refine(
+      std::span<cuda_grasp_refinement_item_t const> items,
+      grasp_generation_config_t const& config,
+      cuda_grasp_refinement_profile_t* profile = nullptr);
+
+  private:
+    class Impl;
+    std::unique_ptr<Impl> impl_;
+    friend struct cuda_grasp_refiner_access_t;
+  };
+
+}  // namespace stacking_core

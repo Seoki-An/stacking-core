@@ -21,19 +21,7 @@ namespace stacking_core {
       return out;
     }
 
-    void validate(
-      std::span<cuda_grasp_force_problem_t const> problems,
-      grasp_force_config_t const& config) {
-      contact_force_config_t const& admm = config.admm;
-      if (config.solver != grasp_force_solver_e::cone_admm) {
-        throw std::invalid_argument("CUDA grasp force solves only cone_admm");
-      }
-      if (
-        !(config.rho > 0.0) || !(config.eps >= 0.0) ||
-        !(config.friction > 0.0) || !(admm.beta_contact > 0.0) ||
-        admm.max_iters <= 0 || admm.beta_update_interval <= 0) {
-        throw std::invalid_argument("invalid CUDA grasp force configuration");
-      }
+    void validate(std::span<cuda_grasp_force_problem_t const> problems) {
       for (cuda_grasp_force_problem_t const& problem : problems) {
         std::size_t const count = problem.contacts.size();
         if (count > cuda_grasp_force_max_contacts) {
@@ -77,6 +65,35 @@ namespace stacking_core {
 
   }  // namespace
 
+  namespace cuda_detail {
+    grasp_force_params_t pack_grasp_force_params(grasp_force_config_t const& config) {
+      contact_force_config_t const& admm = config.admm;
+      if (config.solver != grasp_force_solver_e::cone_admm) {
+        throw std::invalid_argument("CUDA grasp force solves only cone_admm");
+      }
+      if (
+        !(config.rho > 0.0) || !(config.eps >= 0.0) ||
+        !(config.friction > 0.0) || !(admm.beta_contact > 0.0) ||
+        admm.max_iters <= 0 || admm.beta_update_interval <= 0) {
+        throw std::invalid_argument("invalid CUDA grasp force configuration");
+      }
+      Vector6 const W = weight(config);
+      grasp_force_params_t params {};
+      for (int c = 0; c < 6; ++c) {
+        params.weight[c] = pack_scalar(W[c]);
+      }
+      params.friction = pack_scalar(config.friction);
+      params.eps = pack_scalar(config.eps);
+      params.beta = pack_scalar(admm.beta_contact);
+      params.beta_factor_max = pack_scalar(grasp_detail::admm_beta_factor_max);
+      params.tol_abs = pack_scalar(admm.tol_abs);
+      params.tol_rel = pack_scalar(admm.tol_rel);
+      params.max_iters = admm.max_iters;
+      params.interval = admm.beta_update_interval;
+      return params;
+    }
+  }  // namespace cuda_detail
+
   class CudaGraspForceSolver::Impl {
   public:
     int device;
@@ -118,7 +135,7 @@ namespace stacking_core {
   std::vector<cuda_grasp_force_result_t> CudaGraspForceSolver::solve(
     std::span<cuda_grasp_force_problem_t const> problems,
     grasp_force_config_t const& config) {
-    validate(problems, config);
+    validate(problems);
     std::array<Vector6, 5> const wrenches =
       grasp_detail::disturbance_wrenches(config.wrench_scale);
     Vector6 const W = weight(config);
@@ -154,18 +171,7 @@ namespace stacking_core {
       }
     }
 
-    grasp_force_params_t params {};
-    for (int c = 0; c < 6; ++c) {
-      params.weight[c] = pack_scalar(W[c]);
-    }
-    params.friction = pack_scalar(config.friction);
-    params.eps = pack_scalar(config.eps);
-    params.beta = pack_scalar(config.admm.beta_contact);
-    params.beta_factor_max = pack_scalar(grasp_detail::admm_beta_factor_max);
-    params.tol_abs = pack_scalar(config.admm.tol_abs);
-    params.tol_rel = pack_scalar(config.admm.tol_rel);
-    params.max_iters = config.admm.max_iters;
-    params.interval = config.admm.beta_update_interval;
+    grasp_force_params_t const params = pack_grasp_force_params(config);
 
     std::vector<grasp_force_job_t> solved;
     std::vector<float> rows_out;

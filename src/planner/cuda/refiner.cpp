@@ -1,0 +1,461 @@
+#include "refiner_access.hpp"
+#include "../../cuda/packing.hpp"
+#include "../../cuda/workspace_access.hpp"
+#include "../grasp/evaluation.hpp"
+#include "../grasp/se3.hpp"
+#include "../parallel.hpp"
+
+#include <stacking_core/collision.hpp>
+#include <stacking_core/cuda/context.hpp>
+#include <stacking_core/geometry/plane.hpp>
+#include <stacking_core/planner/cuda_grasp_refiner.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <limits>
+#include <stdexcept>
+
+namespace stacking_core {
+  using namespace cuda_detail;
+
+  namespace {
+
+    using refine_clock_t = std::chrono::steady_clock;
+
+    double seconds_since(refine_clock_t::time_point start) {
+      return std::chrono::duration<double>(refine_clock_t::now() - start).count();
+    }
+
+    cuda_query_t contact_query(std::uint32_t first, std::uint32_t geometry_first,
+                               std::uint32_t second, std::uint32_t geometry_second) {
+      cuda_query_t query;
+      query.kind = cuda_query_kind_e::contact;
+      query.first = first;
+      query.geometry_first = geometry_first;
+      query.second = second;
+      query.geometry_second = geometry_second;
+      return query;
+    }
+
+    // One problem's tables before padding, and the job view of each phase.
+    struct problem_tables_t {
+      grasp_problem_layout_t layout;
+      grasp_hand_t hand;
+      grasp_assembly_t assembly;
+      std::vector<cuda_pose_t> phase_from_ref;
+      std::vector<int> hand_view;
+      std::vector<std::vector<cuda_query_t>> queries;
+      std::vector<std::vector<float>> margins;
+      std::vector<int> supports;
+      std::vector<grasp_obstacle_row_t> rows;
+      std::vector<SceneView> views;
+      std::size_t bodies = 0, geometries = 0;
+    };
+
+    // The views, queries and rows of evaluate_grasp for one problem, with
+    // hand_stride hand body slots per phase.
+    problem_tables_t make_problem(grasp_problem_t const& problem,
+                                  grasp_generation_config_t const& config, int hand_stride) {
+      gripper_model_t const& gripper = problem.gripper;
+      problem_tables_t out;
+      out.hand = pack_grasp_hand(gripper);
+      out.assembly = pack_grasp_assembly(problem, config);
+      int const B = static_cast<int>(gripper.collision_bodies.size());
+      int const S = hand_stride;
+      std::size_t const phases = problem.phases.size();
+      out.layout.phases = static_cast<int>(phases);
+      out.layout.hand_bodies = B;
+      std::vector<grasp_detail::hand_body_t> const seed_hand =
+        grasp_detail::instantiate_hand(gripper, problem.seed, true);
+
+      // Open copies need entity IDs of their own.
+      std::uint64_t next_id = 0;
+      for (phase_scene_t const& phase : problem.phases) {
+        for (EntityId id : phase.scene.entityIds()) {
+          next_id = std::max(next_id, id.value());
+        }
+      }
+      for (grasp_link_body_t const& binding : gripper.collision_bodies) {
+        next_id = std::max(next_id, binding.entity.value());
+      }
+
+      phase_scene_t const& ref = problem.phases.front();
+      pose_t const ref_target = ref.scene.body(ref.target).frameFromBody();
+      out.queries.resize(phases);
+      out.margins.resize(phases);
+      out.supports.assign(phases, 0);
+      out.hand_view.assign(phases * 2 * S, -1);
+      for (std::size_t p = 0; p < phases; ++p) {
+        phase_scene_t const& phase = problem.phases[p];
+        std::vector<cuda_query_t>& queries = out.queries[p];
+        out.phase_from_ref.push_back(pack_pose(compose(
+          phase.scene.body(phase.target).frameFromBody(), inverse(ref_target))));
+
+        std::vector<EntityId> ids;
+        std::vector<BodyInstance> bodies;
+        for (EntityId id : phase.scene.entityIds()) {
+          BodyInstance const& source = phase.scene.body(id);
+          ids.push_back(id);
+          bodies.emplace_back(body_instance_config_t {
+            .id = source.id(),
+            .model = source.modelPtr(),
+            .frame_from_body = source.frameFromBody(),
+            .motion = source.motion(),
+            .mobility = source.mobility(),
+          });
+        }
+        auto add_hand = [&](int slot, EntityId id,
+                            std::shared_ptr<BodyModel const> const& model) {
+          out.hand_view[p * 2 * S + slot] = static_cast<int>(ids.size());
+          ids.push_back(id);
+          bodies.emplace_back(body_instance_config_t {
+            .id = id,
+            .model = model,
+            .frame_from_body = {},
+            .motion = {},
+            .mobility = mobility_e::kinematic,
+          });
+        };
+        for (int b = 0; b < B; ++b) {
+          add_hand(b, gripper.collision_bodies[b].entity,
+                   gripper.collision_bodies[b].body_model);
+        }
+        for (int b = 0; b < B; ++b) {
+          if (seed_hand[b].moves_with_opening) {
+            add_hand(S + b, EntityId {++next_id}, gripper.collision_bodies[b].body_model);
+          }
+        }
+        std::size_t geometries = 0;
+        for (BodyInstance const& body : bodies) {
+          geometries += body.model().geometryCount();
+        }
+        out.bodies = std::max(out.bodies, bodies.size());
+        out.geometries = std::max(out.geometries, geometries);
+        auto snapshot = std::make_shared<SceneSnapshot>(scene_snapshot_config_t {
+          .frame = phase.scene.frame(),
+          .bodies = std::move(bodies),
+        });
+        out.views.emplace_back(snapshot, ids);
+        auto view_index = [&](EntityId id) {
+          return static_cast<std::uint32_t>(
+            std::find(ids.begin(), ids.end(), id) - ids.begin());
+        };
+
+        // The rows of add_obstacle_clearance, in its order.
+        for (int i = 0; i < 2 * B; ++i) {
+          int const slot = i < B ? i : S + i - B;
+          int const hand_view = out.hand_view[p * 2 * S + slot];
+          if (hand_view < 0) {
+            continue;
+          }
+          BodyModel const& hand_model = *gripper.collision_bodies[i % B].body_model;
+          for (EntityId id : phase.scene.entityIds()) {
+            if (id == phase.target) {
+              continue;
+            }
+            BodyInstance const& obstacle = phase.scene.body(id);
+            for (std::size_t g = 0; g < hand_model.geometryCount(); ++g) {
+              Geometry const& geometry = hand_model.geometry(g);
+              for (std::size_t j = 0; j < obstacle.model().geometryCount(); ++j) {
+                Geometry const& other = obstacle.model().geometry(j);
+                if (!supports_collision_pair(geometry.type(), other.type())) {
+                  continue;
+                }
+                if (geometry.type() != geometry_type_e::dsf_vert) {
+                  throw std::invalid_argument(
+                    "CUDA grasp refinement needs DSF gripper geometries");
+                }
+                bool const plane = other.type() == geometry_type_e::plane;
+                if (!plane && other.type() != geometry_type_e::dsf_vert) {
+                  throw std::invalid_argument(
+                    "CUDA grasp refinement needs DSF or plane obstacles");
+                }
+                cuda_query_t query = contact_query(
+                  static_cast<std::uint32_t>(hand_view), static_cast<std::uint32_t>(g),
+                  view_index(id), static_cast<std::uint32_t>(j));
+                if (plane) {
+                  auto const& surface = static_cast<PlaneGeometry const&>(other);
+                  Vector3 const normal = surface.normal(obstacle.frameFromBody());
+                  query.kind = cuda_query_kind_e::ground;
+                  query.second = 0;
+                  query.geometry_second = 0;
+                  for (int k = 0; k < 3; ++k) {
+                    query.direction[k] = pack_scalar(normal[k]);
+                  }
+                  query.bound =
+                    pack_scalar(normal.dot(surface.center(obstacle.frameFromBody())));
+                  ++out.supports[p];
+                }
+                float const margin = pack_scalar(
+                  plane ? config.plane_separate_margin : config.separate_margin);
+                out.rows.push_back(grasp_obstacle_row_t {
+                  .phase = static_cast<int>(p),
+                  .query = static_cast<int>(queries.size()),
+                  .hand = slot,
+                  .margin = margin,
+                });
+                queries.push_back(query);
+                out.margins[p].push_back(margin);
+              }
+            }
+          }
+        }
+        if (p != 0) {
+          continue;
+        }
+        // The target pairs of pack_grasp_assembly, in its order.
+        out.layout.target_query = static_cast<int>(queries.size());
+        BodyInstance const& target = phase.scene.body(phase.target);
+        for (int b = 0; b < B; ++b) {
+          BodyModel const& hand_model = *gripper.collision_bodies[b].body_model;
+          for (std::size_t g = 0; g < hand_model.geometryCount(); ++g) {
+            for (std::size_t t = 0; t < target.model().geometryCount(); ++t) {
+              Geometry const& other = target.model().geometry(t);
+              if (!supports_collision_pair(hand_model.geometry(g).type(), other.type())) {
+                continue;
+              }
+              if (other.type() != geometry_type_e::dsf_vert) {
+                throw std::invalid_argument("CUDA grasp refinement needs a DSF target");
+              }
+              queries.push_back(contact_query(
+                static_cast<std::uint32_t>(out.hand_view[b]), static_cast<std::uint32_t>(g),
+                view_index(phase.target), static_cast<std::uint32_t>(t)));
+              out.margins[p].push_back(0.f);
+            }
+          }
+        }
+      }
+      out.layout.obstacle_rows = static_cast<int>(out.rows.size());
+      out.layout.row_count = out.layout.obstacle_rows + out.assembly.slot_count + 4;
+      return out;
+    }
+
+    // The batch layout and the job view of each phase of every problem.
+    struct batch_scene_t {
+      grasp_batch_t batch;
+      std::vector<std::vector<SceneView>> views;
+      std::size_t bodies = 0, geometries = 0;
+    };
+
+    batch_scene_t make_batch(std::span<grasp_problem_t const> problems,
+                             grasp_generation_config_t const& config) {
+      batch_scene_t out;
+      grasp_batch_t& batch = out.batch;
+      for (grasp_problem_t const& problem : problems) {
+        batch.hand_stride = std::max(
+          batch.hand_stride, static_cast<int>(problem.gripper.collision_bodies.size()));
+      }
+      std::vector<problem_tables_t> tables;
+      int contacts = 0, row_stride = 0;
+      for (grasp_problem_t const& problem : problems) {
+        problem_tables_t& t = tables.emplace_back(make_problem(problem, config, batch.hand_stride));
+        for (std::size_t p = 0; p < t.queries.size(); ++p) {
+          batch.support_capacity = std::max(batch.support_capacity, t.supports[p]);
+          contacts = std::max(contacts, static_cast<int>(t.queries[p].size()) - t.supports[p]);
+        }
+        row_stride = std::max(row_stride, t.layout.row_count);
+        out.bodies = std::max(out.bodies, t.bodies);
+        out.geometries = std::max(out.geometries, t.geometries);
+      }
+      int const cap = std::max(1, batch.support_capacity + contacts);
+      batch.query_capacity = cap;
+      for (problem_tables_t& t : tables) {
+        t.layout.phase_offset = static_cast<int>(batch.phase_from_ref.size());
+        t.layout.row_offset = static_cast<int>(batch.rows.size());
+        batch.problems.push_back(t.layout);
+        batch.hands.push_back(t.hand);
+        batch.assemblies.push_back(t.assembly);
+        batch.phase_from_ref.insert(batch.phase_from_ref.end(), t.phase_from_ref.begin(),
+                                    t.phase_from_ref.end());
+        batch.hand_view.insert(batch.hand_view.end(), t.hand_view.begin(), t.hand_view.end());
+        for (std::size_t p = 0; p < t.queries.size(); ++p) {
+          batch.query_counts.push_back(static_cast<int>(t.queries[p].size()));
+          t.queries[p].resize(cap);
+          t.margins[p].resize(cap);
+          batch.queries.insert(batch.queries.end(), t.queries[p].begin(), t.queries[p].end());
+          batch.query_margin.insert(batch.query_margin.end(), t.margins[p].begin(),
+                                    t.margins[p].end());
+        }
+        batch.rows.insert(batch.rows.end(), t.rows.begin(), t.rows.end());
+        out.views.push_back(std::move(t.views));
+      }
+      batch.solve = pack_grasp_solve_params(config, row_stride);
+      batch.force_enabled = config.force.enabled;
+      if (config.force.enabled) {
+        batch.force = pack_grasp_force_params(config.force);
+      }
+      return out;
+    }
+
+    grasp_result_t invalid_result(planner_failure_t failure) {
+      return grasp_result_t {
+        .status = solve_status_e::invalid_problem,
+        .candidates = {},
+        .selected_index = std::nullopt,
+        .failure = std::move(failure),
+      };
+    }
+
+    grasp_t unpack_grasp(cuda_pose_t const& pose, float opening) {
+      return grasp_t {
+        .frame_from_grasp =
+          pose_t {
+            Vector3 {pose.value[0], pose.value[1], pose.value[2]},
+            Quaternion {pose.value[6], pose.value[3], pose.value[4], pose.value[5]}
+              .normalized()},
+        .opening = opening,
+      };
+    }
+
+  }  // namespace
+
+  class CudaGraspRefiner::Impl {
+  public:
+    CudaContext context;
+    std::unique_ptr<CudaWorkspace> workspace;
+    GraspLaneRunner runner;
+
+    explicit Impl(int device) : context(device) {
+    }
+
+    // Uploads one job per lane and phase of its problem, growing the
+    // workspace when needed.
+    void upload(batch_scene_t const& scene, std::span<int const> lane_problem) {
+      std::vector<cuda_scene_item_t> items;
+      for (int k : lane_problem) {
+        for (SceneView const& view : scene.views[k]) {
+          items.push_back(cuda_scene_item_t {
+            .request_id = items.size(), .scene = view, .body_tags = {}});
+        }
+      }
+      cuda_capacity_t needed;
+      needed.batch = items.size();
+      needed.bodies = scene.bodies;
+      needed.geometries = scene.geometries;
+      needed.pairs = needed.contacts = needed.incidences = 1;
+      if (workspace) {
+        cuda_capacity_t const have = workspace->capacity();
+        if (have.batch < needed.batch || have.bodies < needed.bodies ||
+            have.geometries < needed.geometries) {
+          workspace.reset();
+        }
+      }
+      if (!workspace) {
+        workspace = context.create_workspace(needed);
+      }
+      for (cuda_job_t const& job : workspace->upload(items)) {
+        if (job.status != cuda_status_e::ready) {
+          throw std::runtime_error("a CUDA grasp refinement job failed to upload");
+        }
+      }
+    }
+  };
+
+  std::vector<grasp_device_evaluation_t> cuda_grasp_refiner_access_t::evaluate(
+    CudaGraspRefiner& refiner, grasp_problem_t const& problem, std::span<grasp_t const> grasps,
+    grasp_generation_config_t const& config) {
+    CudaGraspRefiner::Impl& impl = *refiner.impl_;
+    batch_scene_t const scene = make_batch(std::span {&problem, 1}, config);
+    std::vector<int> const lane_problem(grasps.size(), 0);
+    impl.upload(scene, lane_problem);
+    std::vector<cuda_pose_t> poses;
+    std::vector<float> openings;
+    for (grasp_t const& grasp : grasps) {
+      poses.push_back(pack_pose(grasp.frame_from_grasp));
+      openings.push_back(pack_scalar(grasp.opening));
+    }
+    std::vector<grasp_device_evaluation_t> out;
+    workspace_access_t::run(*impl.workspace, [&](scene_data_t data, cuda_body_t* bodies,
+                                                 cudaStream_t stream) {
+      out = impl.runner.evaluate(scene.batch, lane_problem, poses, openings, data, bodies, stream);
+    });
+    return out;
+  }
+
+  CudaGraspRefiner::CudaGraspRefiner(int device) : impl_(std::make_unique<Impl>(device)) {
+  }
+
+  CudaGraspRefiner::~CudaGraspRefiner() = default;
+
+  std::vector<std::vector<grasp_result_t>> CudaGraspRefiner::refine(
+    std::span<cuda_grasp_refinement_item_t const> items, grasp_generation_config_t const& config,
+    cuda_grasp_refinement_profile_t* profile) {
+    if (profile != nullptr) {
+      *profile = {};
+    }
+    auto const setup_start = refine_clock_t::now();
+    std::vector<std::vector<grasp_result_t>> out(items.size());
+    // Valid problems with seeds become the batch's problems.
+    std::vector<grasp_problem_t> problems;
+    std::vector<std::size_t> item_of_problem;
+    std::vector<int> lane_problem;
+    std::vector<cuda_pose_t> poses;
+    std::vector<float> openings;
+    for (std::size_t i = 0; i < items.size(); ++i) {
+      cuda_grasp_refinement_item_t const& item = items[i];
+      if (item.seeds.empty()) {
+        continue;
+      }
+      grasp_problem_t problem {
+        .phases = item.problem.phases, .gripper = item.problem.gripper,
+        .seed = item.seeds.front()};
+      if (auto failure = grasp_detail::validate_grasp_problem(problem, config)) {
+        out[i].assign(item.seeds.size(), invalid_result(*failure));
+        continue;
+      }
+      for (grasp_t const& seed : item.seeds) {
+        lane_problem.push_back(static_cast<int>(problems.size()));
+        poses.push_back(pack_pose(seed.frame_from_grasp));
+        openings.push_back(pack_scalar(seed.opening));
+      }
+      problems.push_back(std::move(problem));
+      item_of_problem.push_back(i);
+    }
+    if (problems.empty()) {
+      return out;
+    }
+    batch_scene_t const scene = make_batch(problems, config);
+    impl_->upload(scene, lane_problem);
+    double const setup = seconds_since(setup_start);
+
+    auto const device_start = refine_clock_t::now();
+    std::vector<grasp_lane_outcome_t> outcomes;
+    int rounds = 0;
+    workspace_access_t::run(*impl_->workspace, [&](scene_data_t data, cuda_body_t* bodies,
+                                                   cudaStream_t stream) {
+      rounds = impl_->runner.solve(scene.batch, lane_problem, poses, openings, data, bodies,
+                                   stream, outcomes);
+    });
+    double const device = seconds_since(device_start);
+
+    // The FP64 evaluation of every final grasp decides its result.
+    auto const validation_start = refine_clock_t::now();
+    std::vector<grasp_detail::grasp_layout_t> layouts;
+    std::vector<std::size_t> first_lane;
+    for (std::size_t k = 0, lane = 0; k < problems.size(); ++k) {
+      layouts.push_back(grasp_detail::make_grasp_layout(problems[k]));
+      first_lane.push_back(lane);
+      std::size_t const seeds = items[item_of_problem[k]].seeds.size();
+      out[item_of_problem[k]].resize(seeds);
+      lane += seeds;
+    }
+    detail::planner_parallel_for(outcomes.size(), 0, [] { return false; }, [&](std::size_t l) {
+      int const k = lane_problem[l];
+      grasp_detail::grasp_lane_t lane;
+      lane.grasp = unpack_grasp(outcomes[l].frame_from_grasp, outcomes[l].opening);
+      lane.eval = grasp_detail::evaluate_grasp(problems[k], config, lane.grasp, layouts[k],
+                                               std::numeric_limits<Scalar>::infinity());
+      lane.total_iters = outcomes[l].total_iters;
+      out[item_of_problem[k]][l - first_lane[k]] =
+        grasp_detail::finish_grasp_lane(std::move(lane), config);
+    });
+    if (profile != nullptr) {
+      profile->rounds = rounds;
+      profile->setup_seconds = setup;
+      profile->device_seconds = device;
+      profile->validation_seconds = seconds_since(validation_start);
+    }
+    return out;
+  }
+
+}  // namespace stacking_core

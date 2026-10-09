@@ -61,3 +61,14 @@ target_link_libraries(stacking-core-cuda-grasp-assembly-test PRIVATE stacking-co
 set_target_properties(stacking-core-cuda-grasp-assembly-test PROPERTIES CUDA_STANDARD 20 CUDA_STANDARD_REQUIRED ON)
 add_test(NAME stacking-core.cuda-grasp-assembly COMMAND stacking-core-cuda-grasp-assembly-test)
 set_tests_properties(stacking-core.cuda-grasp-assembly PROPERTIES SKIP_RETURN_CODE 77)
+
+add_executable(stacking-core-cuda-grasp-lane-test grasp_lane_test.cu)
+target_link_libraries(stacking-core-cuda-grasp-lane-test PRIVATE stacking-core-planner-cuda CUDA::cudart)
+set_target_properties(stacking-core-cuda-grasp-lane-test PROPERTIES CUDA_STANDARD 20 CUDA_STANDARD_REQUIRED ON)
+add_test(NAME stacking-core.cuda-grasp-lane COMMAND stacking-core-cuda-grasp-lane-test)
+set_tests_properties(stacking-core.cuda-grasp-lane PROPERTIES SKIP_RETURN_CODE 77)
+
+add_executable(stacking-core-cuda-grasp-refiner-test grasp_refiner_test.cpp)
+target_link_libraries(stacking-core-cuda-grasp-refiner-test PRIVATE stacking-core-planner-cuda CUDA::cudart)
+add_test(NAME stacking-core.cuda-grasp-refiner COMMAND stacking-core-cuda-grasp-refiner-test)
+set_tests_properties(stacking-core.cuda-grasp-refiner PROPERTIES SKIP_RETURN_CODE 77)
