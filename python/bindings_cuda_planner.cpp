@@ -1,8 +1,10 @@
 #include "bindings_common.hpp"
 #ifdef STACKING_CORE_ENABLE_CUDA
 #include <nanobind/stl/array.h>
+#include <nanobind/stl/pair.h>
 #include <nanobind/stl/vector.h>
 #include <stacking_core/planner/cuda_grasp_force.hpp>
+#include <stacking_core/planner/cuda_grasp_refiner.hpp>
 
 namespace stacking_core::python {
 void bind_cuda_planner(nb::module_ &module) {
@@ -46,6 +48,37 @@ void bind_cuda_planner(nb::module_ &module) {
           },
           nb::arg("problems"), nb::arg("config"),
           nb::call_guard<nb::gil_scoped_release>());
+  nb::class_<cuda_grasp_refinement_profile_t>(module, "CudaGraspRefinementProfile")
+      .def_ro("rounds", &cuda_grasp_refinement_profile_t::rounds)
+      .def_ro("setup_seconds", &cuda_grasp_refinement_profile_t::setup_seconds)
+      .def_ro("device_seconds", &cuda_grasp_refinement_profile_t::device_seconds)
+      .def_ro("validation_seconds", &cuda_grasp_refinement_profile_t::validation_seconds);
+  nb::class_<cuda_grasp_refinement_item_t>(module, "CudaGraspRefinementItem")
+      .def(nb::new_([](grasp_sampling_problem_t problem, std::vector<grasp_t> seeds) {
+             return cuda_grasp_refinement_item_t{.problem = std::move(problem),
+                                                 .seeds = std::move(seeds)};
+           }),
+           nb::arg("problem"), nb::arg("seeds"))
+      .def_rw("problem", &cuda_grasp_refinement_item_t::problem)
+      .def_rw("seeds", &cuda_grasp_refinement_item_t::seeds);
+  nb::class_<CudaGraspRefiner>(module, "CudaGraspRefiner")
+      .def(nb::init<int>(), nb::arg("device") = 0)
+      .def(
+          "refine",
+          [](CudaGraspRefiner &refiner, std::vector<cuda_grasp_refinement_item_t> const &items,
+             grasp_generation_config_t const &config) {
+            return refiner.refine(items, config);
+          },
+          nb::arg("items"), nb::arg("config"), nb::call_guard<nb::gil_scoped_release>())
+      .def(
+          "refine_profiled",
+          [](CudaGraspRefiner &refiner, std::vector<cuda_grasp_refinement_item_t> const &items,
+             grasp_generation_config_t const &config) {
+            cuda_grasp_refinement_profile_t profile;
+            auto results = refiner.refine(items, config, &profile);
+            return std::pair{std::move(results), profile};
+          },
+          nb::arg("items"), nb::arg("config"), nb::call_guard<nb::gil_scoped_release>());
 }
 } // namespace stacking_core::python
 #endif

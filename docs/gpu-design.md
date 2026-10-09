@@ -59,14 +59,16 @@ stacking-core::core
   ├── stacking-core::simulation
   └── stacking-core::cuda
         ├── stacking-core::posegen-cuda     also uses posegen types
-        └── stacking-core::simulation-cuda  also uses simulation types
+        ├── stacking-core::simulation-cuda  also uses simulation types
+        └── stacking-core::planner-cuda     also uses planner types
 ```
 
 Proposed implementation locations are `src/cuda`, `src/posegen/cuda`, and
 `src/simulation/cuda`; shared device math is private implementation code.
 `stacking-core::cuda` supplies model packing, device allocation, collision
 kernels, and small matrix operations. Generic planner targets acquire no CUDA
-or robot-specific dependency. The existing CPU targets remain usable without
+or robot-specific dependency; GPU grasp refinement lives in the optional
+`stacking-core::planner-cuda` target, which depends on the planner. The existing CPU targets remain usable without
 a CUDA toolkit.
 
 A `CudaContext` owns the device, streams, model cache, and bounded workspaces.
@@ -1710,3 +1712,121 @@ and the remaining barrier publishes the status and protects reduction scratch.
 4; every query writes only its own result. Replaying 1275 recorded placements
 gave identical results with native time falling from 32.10 to 27.75 seconds.
 The iterative 4D friction projection remains about a quarter of each iteration.
+
+## GPU grasp sampling
+
+`sample_grasps` refines 30 to 120 seeds per pass with `solve_grasp_pose`: an
+augmented Lagrangian (ALM) around a 7-variable trust-region BFGS, one
+evaluation per iteration. An evaluation runs hand kinematics, the hand/obstacle
+clearance rows of every phase, the target contact terms, and an optional
+force-closure subproblem over five disturbance wrenches.
+`CudaGraspRefiner` (`include/stacking_core/planner/cuda_grasp_refiner.hpp`)
+runs every seed of one or more problems as GPU lanes, all lanes in lockstep,
+entirely in FP32 on the device. A lane depends on no other lane, so batching
+problems changes no result. Each final grasp is evaluated on the CPU in FP64 through the
+shared result builder, so status, score and contacts keep their CPU meaning.
+
+### CPU groundwork
+
+- Exact culling. An obstacle row whose bounds prove
+  `gap > margin + 2 max(obstacle duals) / beta + 1e-9` stores that negative
+  margin and a zero Jacobian: it stays inactive and keeps a zero multiplier
+  under its true value too, so the ALM is unchanged. Rows stay dense and in
+  order. With the force-term reuse this made CPU refinement 4.4x (tabletop) and
+  4.9x (excavator) faster, bitwise identical.
+- `cone_admm` force solver (`grasp_force_solver_e`). The default
+  `penalty_newton` minimizes a soft friction-cone penalty by damped Newton.
+  `cone_admm` solves the hard smoothed cone
+  `sqrt(f_t1^2 + f_t2^2 + eps^2) <= mu f_n` with `0.5 rho |f|^2` by
+  single-body ADMM: a Woodbury 6x6 force update, the lifted 4-D cone
+  projection, and residual-balanced beta bounded to a factor of 10 per update.
+  Its value has the envelope gradient `dF = [(F.n) I - n F^T] dn`. It is not
+  posegen's multi-body graph ADMM: grasp force closure balances one body.
+- The pose solve is a resumable lane (`grasp_lane_t`: start, propose,
+  advance, finish), and evaluation splits into feature collection and
+  assembly. Both refactors are bitwise identical on the corpora; the lane is
+  the CPU reference of the device solver.
+
+### Device round
+
+Setup builds one workspace job per lane and phase of its problem. Problems
+may differ in phases, rows and gripper: each lane carries its row counts,
+lane buffers use the largest row count as their stride, and per-problem
+tables (gripper, assembly constants, query templates, rows) are indexed by the
+lane's problem. A job's view holds the phase scene, the closed hand, and open copies of the bodies that move with the
+opening, with a fixed query list in the CPU row order: planes become `ground`
+queries, DSF pairs `contact` queries, and the target pairs follow in the first
+phase. One round, captured once as a CUDA Graph and replayed, runs:
+
+1. `propose`: truncated CG trust-region step (one warp per lane).
+2. Hand kinematics per lane and phase; hand poses go to the workspace, and the
+   6x7 Jacobians are mapped to the first phase's grasp variables.
+3. Culling (one warp per job): outward-rounded FP32 bounds and the lane's
+   culling margin; survivors are compacted in query order into support and
+   contact queues.
+4. `launch_queued_queries`.
+5. Assembly (one warp per lane): obstacle rows across the warp, target terms,
+   score and force contacts on one thread. A query without `success` status
+   makes its row NaN, so the trial is rejected.
+6. The ADMM force kernel (one warp per lane and wrench), warm-started from
+   the lane's previous solve unless its contact set changed, then the
+   envelope value and gradient.
+7. `advance`: gain ratio, transported BFGS update, radius, and the ALM round
+   end (multipliers, penalty, culling margin).
+
+The host checks the count of unfinished lanes every eight rounds.
+
+### Numerical notes
+
+- The solve has one identically zero equality row; the device keeps only the
+  inequality ALM.
+- A non-finite evaluation finishes a lane; the CPU solve would throw on its
+  next proposal.
+- Near convergence at large penalties, FP32 rounding decides the gain ratio:
+  accept/reject decisions may flip when the predicted reduction is within a
+  few ulps of the augmented objective. Truncated CG on BFGS matrices with
+  condition numbers up to 1e8 legitimately ends at different inexact steps.
+  Tests therefore check what defines a Steihaug step and the FP32 bound on the
+  gain ratio, not vector equality.
+- NVCC 13.0 silently miscompiles products whose operands are temporaries of
+  7x7 or larger `mat_t` (for example `t * t * trans(t)` is zero for the 7x7
+  identity); it dropped the transported term of the BFGS update. Taking
+  `operator*` operands by reference fixes the minimal case only, so the lane
+  kernel spells those products as loops. CUDA 13.4 compiles both observed
+  cases correctly. A cross-compiler comparison found posegen, simulation,
+  sceneid and grasp force unaffected: simulation, sceneid and the force solver
+  are bitwise identical between 13.0 and 13.4, contact queries differ only in
+  implicit derivatives (at most 3.2e-6 relative), and posegen keeps its
+  aggregate outcomes.
+
+### Validation
+
+- `cuda-grasp-hand`, `cuda-grasp-assembly`: kinematics and assembly against
+  `instantiate_hand` and `assemble_grasp_evaluation` (assembly objective
+  3e-7, gradient 2e-6 relative).
+- `cuda-grasp-lane`: 1,561 recorded CPU transitions replayed one by one, plus
+  closed-loop solves driven by FP64 evaluations.
+- `cuda-grasp-refiner`: one device evaluation against `evaluate_grasp`
+  (objective 5e-7, gradient 4e-5, rows 2e-8 relative) and full solves against
+  `solve_grasp_pose` (8 of 8 statuses agree).
+
+### Measured results
+
+On the corpora of [the grasp benchmarks](../benchmarks/README.md#grasp-sampling-workloads),
+against CPU `cone_admm` with 20 workers, one pass per call is 0.94x on
+tabletop and 1.49x on excavator; batching consecutive passes into calls of up
+to 1,000 seeds gives 3.01x and 2.83x (2.83x and 3.45x against the Newton
+default). Feasible counts and the score distribution match the CPU; per-seed
+outcomes differ as much as a change of force solver changes them on the CPU.
+
+The device is latency-bound at a pass's size (30-120 lanes): a round costs
+300-400 us whether 120 lanes or a few stragglers remain, set by the slowest
+contact query and the slowest ADMM job. Batching amortizes that cost; what
+remains is that a batch runs until its slowest lane finishes (about 3,500
+rounds per excavator batch while the median lane needs 471 iterations).
+Unfinished work:
+
+- Integration into `refine_grasp_seeds` and `sample_grasps`, including the
+  `max_candidates` early stop.
+- A compact query result: each slot keeps a full 588-byte result.
+- `simulate_grasp` and IK acceptance of GPU candidates.

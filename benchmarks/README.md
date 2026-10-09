@@ -948,3 +948,87 @@ end-to-end comparison.
 PYTHONPATH=build-cuda/python OPENBLAS_NUM_THREADS=1 python benchmarks/cuda_simulation_acceleration.py \
   --batches 32 512 --steps 100 --repeats 4 --output /tmp/cuda-simulation-acceleration.json
 ```
+
+# Grasp sampling workloads
+
+`grasp_workload.py` freezes the post-shuffle seeds of every `sample_grasps`
+pass in stacking-apps placement plans, so replays refine identical seeds with
+`max_candidates` disabled. Two corpora are checked in:
+
+| Corpus | Source | Passes | Seeds per pass | Seeds |
+|---|---|---:|---:|---:|
+| [`grasp-tabletop.json.gz`](data/grasp-tabletop.json.gz) | 16 tabletop placement plans | 16 | 30 | 480 |
+| [`grasp-excavator.json.gz`](data/grasp-excavator.json.gz) | legacy sessions 260707_1, 260624_2, 260611_1 | 36 | 79-120 | 4,157 |
+
+```bash
+PYTHONPATH=build/python python benchmarks/grasp_workload.py replay \
+  --input benchmarks/data/grasp-excavator.json.gz --workers 20 \
+  --output benchmarks/results/<new>.json
+PYTHONPATH=build-cuda/python python benchmarks/cuda_grasp_refine.py \
+  --input benchmarks/data/grasp-excavator.json.gz \
+  --output benchmarks/results/<new>.json
+```
+
+Replays check every refined candidate bit for bit against the frozen
+references. Measured on the Ryzen 9 9900X with 20 workers (the apps' count) and
+an RTX 5060 Ti; median of three runs after a warmup.
+
+## CPU refinement
+
+| Corpus | Step 1 | Step 2: exact culling and force reuse | Speedup |
+|---|---:|---:|---:|
+| tabletop | 53.4 s | 12.2 s | 4.4x |
+| excavator | 760.4 s | 156.1 s | 4.9x |
+
+Step 2 is bitwise identical to Step 1 on both corpora. Records:
+[`grasp-tabletop-step1.json`](results/grasp-tabletop-step1.json),
+[`grasp-tabletop-step2.json`](results/grasp-tabletop-step2.json),
+[`grasp-excavator-step1.json`](results/grasp-excavator-step1.json),
+[`grasp-excavator-step2.json`](results/grasp-excavator-step2.json).
+
+## GPU lockstep refinement
+
+`cuda_grasp_refine.py` refines every pass four ways: CPU `penalty_newton`
+(the reference), CPU `cone_admm` (the GPU algorithm in FP64), and
+`CudaGraspRefiner` (`cone_admm` in FP32 on the device, with each final grasp
+evaluated on the CPU in FP64), once with one pass per call and once with
+consecutive passes batched into calls of at most 1,000 seeds
+(`--batch-lanes`). GPU time includes setup, upload and that FP64 evaluation.
+Batching changes no outcome; the script checks this.
+
+| Corpus | CPU Newton | CPU cone_admm | GPU per pass | GPU batched | Batched vs cone_admm | Batched vs Newton |
+|---|---:|---:|---:|---:|---:|---:|
+| tabletop | 12.26 s | 13.03 s | 13.81 s | 4.33 s | 3.01x | 2.83x |
+| excavator | 155.41 s | 127.50 s | 85.78 s | 44.98 s | 2.83x | 3.45x |
+
+Tabletop runs as one call of 480 seeds; excavator as five calls of 343 to 960
+seeds, each running until its slowest lane finishes (3,192 to 3,672 rounds).
+
+Quality against CPU `cone_admm`, seed by seed and by each pass's best feasible
+grasp (the one `sample_grasps` ranks first):
+
+| Corpus | Feasible: Newton / cone_admm / GPU | Feasibility disagreements | Same final grasp | Best-score gap p50 [min, max] |
+|---|---|---:|---:|---|
+| tabletop | 480 / 478 / 478 | 0 | 167 of 478 | +0.001 [-0.15, +0.06] |
+| excavator | 3,073 / 3,078 / 3,072 | 102 of 4,157 | 643 of 3,024 | +0.0006 [-0.25, +0.31] |
+
+The grasp problem is multimodal: CPU `cone_admm` and Newton also end at
+different grasps (20 of 2,985 identical on excavator, 181 feasibility
+disagreements, best-score gaps in [-0.41, +9.1]). FP32 differences are smaller
+than that solver change, and feasible scores keep the CPU distribution
+(excavator mean 5.93 on the GPU, 5.92 for CPU `cone_admm`).
+
+Where GPU time goes, from Nsight Systems on the first excavator pass (120
+lanes, 3,688 lockstep rounds, 2.45 s on the device): a round costs about
+300-400 us whether 120 lanes or a few stragglers remain, because the slowest
+contact query (42% of kernel time) and the slowest ADMM job (34%) set each
+kernel's length. Rare rounds reach 1-2 ms when one force solve runs to its
+iteration limit. The pass runs until its slowest lane finishes: 2,884 rounds
+at the median pass while the median lane needs 471 iterations. Larger batches
+therefore cost little extra per round: repeating the first pass's seeds, 960
+lanes cost 2.85x the round time of 120. Batching different passes gains less
+(2.2x on eight excavator passes), because a batch runs to the slowest lane of
+all its passes.
+
+Records: [`cuda-grasp-refine-tabletop.json`](results/cuda-grasp-refine-tabletop.json),
+[`cuda-grasp-refine-excavator.json`](results/cuda-grasp-refine-excavator.json).
