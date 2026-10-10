@@ -88,3 +88,11 @@ target_compile_definitions(stacking-core-cuda-motion-path-test PRIVATE
 set_target_properties(stacking-core-cuda-motion-path-test PROPERTIES CUDA_STANDARD 20 CUDA_STANDARD_REQUIRED ON)
 add_test(NAME stacking-core.cuda-motion-path COMMAND stacking-core-cuda-motion-path-test)
 set_tests_properties(stacking-core.cuda-motion-path PROPERTIES SKIP_RETURN_CODE 77)
+
+add_executable(stacking-core-cuda-motion-lane-test motion_lane_test.cu)
+target_link_libraries(stacking-core-cuda-motion-lane-test PRIVATE stacking-core-planner-cuda CUDA::cudart)
+target_compile_definitions(stacking-core-cuda-motion-lane-test PRIVATE
+  EXCAVATOR_URDF="${PROJECT_SOURCE_DIR}/test/planner/assets/excavator_kinematics.urdf")
+set_target_properties(stacking-core-cuda-motion-lane-test PROPERTIES CUDA_STANDARD 20 CUDA_STANDARD_REQUIRED ON)
+add_test(NAME stacking-core.cuda-motion-lane COMMAND stacking-core-cuda-motion-lane-test)
+set_tests_properties(stacking-core.cuda-motion-lane PROPERTIES SKIP_RETURN_CODE 77)

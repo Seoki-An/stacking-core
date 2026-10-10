@@ -31,6 +31,7 @@ namespace stacking_core {
     using motion_detail::make_joint_bounds;
     using motion_detail::path_evaluation_t;
     using motion_detail::planning_mode_e;
+    using motion_detail::segment_lane_t;
 
     constexpr int bt_max = 20;
     constexpr Scalar bt_shrink = 0.5;
@@ -756,214 +757,26 @@ namespace stacking_core {
       pose_t const tool_goal =
         tool_pose(forward_kinematics(goal_state), context.robot);
 
-      Scalar const dt = 1.0 / steps;
-      Scalar const T_half = std::max(1.0, (steps - 1) * 0.5);
-      auto smooth_weight = [&](int i) {
-        Scalar const dist = std::min(i, steps - 2 - i);
-        return dt * context.config.smooth_weight *
-          std::exp(
-                 context.config.smooth_boundary_alpha * (1.0 - dist / T_half));
-      };
-      Scalar const goal_scale = std::max(
-        context.config.grasped_boundary_pos_scale *
-          context.config.grasped_boundary_pos_scale,
-        context.config.grasped_boundary_rot_scale *
-          context.config.grasped_boundary_rot_scale);
-      Eigen::VectorXd boundary_diag = Eigen::VectorXd::Zero(steps);
-      boundary_diag(0) = context.config.boundary_weight;
-      boundary_diag(steps - 1) = context.config.boundary_weight *
-        (context.mode == planning_mode_e::free ? 1.0 : goal_scale);
-      Eigen::MatrixXd A = Eigen::MatrixXd::Zero(steps, steps);
-      for (int t = 0; t < steps; ++t) {
-        Scalar diagonal = boundary_diag(t);
-        if (t > 0) {
-          diagonal += smooth_weight(t - 1);
-        }
-        if (t < steps - 1) {
-          diagonal += smooth_weight(t);
-        }
-        A(t, t) = diagonal;
-      }
-      for (int t = 0; t < steps - 1; ++t) {
-        A(t, t + 1) = -smooth_weight(t);
-        A(t + 1, t) = -smooth_weight(t);
-      }
-      Eigen::LDLT<Eigen::MatrixXd> const A_solver {A};
-      Eigen::MatrixXd A_swing = A;
-      for (int t = 0; t < steps - 1; ++t) {
-        Scalar const delta =
-          (context.config.swing_smoothness_scale - 1.0) * smooth_weight(t);
-        A_swing(t, t) += delta;
-        A_swing(t + 1, t + 1) += delta;
-        A_swing(t, t + 1) -= delta;
-        A_swing(t + 1, t) -= delta;
-      }
-      Eigen::LDLT<Eigen::MatrixXd> const A_swing_solver {A_swing};
-
-      int const dof = static_cast<int>(q_init.size());
-      Scalar alpha = context.config.step_size;
-      Scalar path_change = std::numeric_limits<Scalar>::infinity();
-      int iters = 0;
-      bool converged = false;
-      collision_alm_state_t alm_state {
-        .beta = context.config.collision_alm_beta_init > 0.0
-          ? context.config.collision_alm_beta_init : context.config.collision_weight,
-        .duals = {},
-      };
-      collision_alm_state_t const* alm =
-        context.config.collision_alm_enabled ? &alm_state : nullptr;
-      int const outer_max = alm != nullptr ? context.config.collision_alm_max_iters : 1;
-      Scalar prev_violation = std::numeric_limits<Scalar>::infinity();
-      path_evaluation_t path_eval;
-      for (int outer = 0; outer < outer_max; ++outer) {
-        // Restart FISTA for the changed augmented objective, retaining the
-        // accepted path and line-search step as the legacy outer loop does.
-        std::vector<Eigen::VectorXd> y = path;
-        std::vector<Eigen::VectorXd> path_new(static_cast<std::size_t>(steps));
-        Scalar momentum_prev = 1.0;
-        converged = false;
-        if (context.profile != nullptr) {
+      motion_detail::segment_lane_t lane =
+        motion_detail::start_segment_lane(std::move(path), context.config, context.mode);
+      while (lane.phase != motion_detail::segment_lane_t::phase_e::done) {
+        if (
+          lane.phase == motion_detail::segment_lane_t::phase_e::round &&
+          context.profile != nullptr) {
           ++context.profile->alm_rounds;
         }
-        path_eval = evaluate_path(context, path, q_init, q_goal, tool_goal, alm);
-        for (int iter = 0; iter < context.config.max_iters; ++iter) {
-          path_evaluation_t const eval_y =
-            evaluate_path(context, y, q_init, q_goal, tool_goal, alm);
-          Eigen::MatrixXd grad(steps, dof);
-          for (int t = 0; t < steps; ++t) {
-            grad.row(t) = eval_y.grad.segment(t * dof, dof).transpose();
-          }
-          Eigen::MatrixXd natural_grad = A_solver.solve(grad);
-          if (dof > 0 && context.config.swing_smoothness_scale != 1.0) {
-            natural_grad.col(0) = A_swing_solver.solve(grad.col(0));
-          }
-
-          alpha *= bt_grow;
-          path_evaluation_t eval_new = eval_y;
-          for (int bt = 0; bt < bt_max; ++bt) {
-            Eigen::MatrixXd dx = Eigen::MatrixXd::Zero(steps, dof);
-            Scalar grad_dot_dx = 0.0;
-            for (int t = 0; t < steps; ++t) {
-              bool const pinned = t == 0 ||
-                (context.mode == planning_mode_e::free && t == steps - 1);
-              if (pinned) {
-                path_new[static_cast<std::size_t>(t)] =
-                  y[static_cast<std::size_t>(t)];
-              } else {
-                path_new[static_cast<std::size_t>(t)] = clamp(
-                  y[static_cast<std::size_t>(t)] -
-                    alpha * natural_grad.row(t).transpose(),
-                  context.bounds);
-              }
-              dx.row(t) = (path_new[static_cast<std::size_t>(t)] -
-                           y[static_cast<std::size_t>(t)])
-                            .transpose();
-              grad_dot_dx +=
-                eval_y.grad.segment(t * dof, dof).dot(dx.row(t).transpose());
-            }
-            Scalar metric_norm_sq = 0.0;
-            for (int t = 0; t < steps; ++t) {
-              Scalar diagonal = boundary_diag(t);
-              if (t > 0) {
-                diagonal += smooth_weight(t - 1);
-              }
-              if (t < steps - 1) {
-                diagonal += smooth_weight(t);
-              }
-              metric_norm_sq += diagonal * dx.row(t).squaredNorm();
-              if (t > 0) {
-                metric_norm_sq -=
-                  smooth_weight(t - 1) * dx.row(t).dot(dx.row(t - 1));
-              }
-              if (t < steps - 1) {
-                metric_norm_sq -= smooth_weight(t) * dx.row(t).dot(dx.row(t + 1));
-              }
-            }
-            if (dof > 0 && context.config.swing_smoothness_scale != 1.0) {
-              for (int t = 0; t < steps - 1; ++t) {
-                Scalar const delta = dx(t + 1, 0) - dx(t, 0);
-                metric_norm_sq += (context.config.swing_smoothness_scale - 1.0) *
-                  smooth_weight(t) * delta * delta;
-              }
-            }
-            eval_new =
-              evaluate_path(context, path_new, q_init, q_goal, tool_goal, alm);
-            Scalar const rhs =
-              eval_y.cost + grad_dot_dx + metric_norm_sq / (2.0 * alpha);
-            if (eval_new.cost <= rhs + 1e-9) {
-              break;
-            }
-            alpha *= bt_shrink;
-          }
-
-          Scalar const momentum_new =
-            0.5 * (1.0 + std::sqrt(1.0 + 4.0 * momentum_prev * momentum_prev));
-          Scalar const beta = (momentum_prev - 1.0) / momentum_new;
-          bool const restart = eval_new.cost > path_eval.cost;
-          path_change = 0.0;
-          for (int t = 0; t < steps; ++t) {
-            Eigen::VectorXd delta = wrapped_difference(
-              path_new[static_cast<std::size_t>(t)],
-              path[static_cast<std::size_t>(t)], context.bounds);
-            path_change = std::max(path_change, delta.cwiseAbs().maxCoeff());
-            bool const pinned =
-              t == 0 || (context.mode == planning_mode_e::free && t == steps - 1);
-            if (pinned || restart) {
-              y[static_cast<std::size_t>(t)] =
-                path_new[static_cast<std::size_t>(t)];
-            } else {
-              y[static_cast<std::size_t>(t)] = clamp(
-                path_new[static_cast<std::size_t>(t)] + beta * delta,
-                context.bounds);
-            }
-          }
-          momentum_prev = restart ? 1.0 : momentum_new;
-          path = path_new;
-          path_eval = std::move(eval_new);
-          ++iters;
-          if (path_change < context.config.tol) {
-            converged = true;
-            break;
-          }
-        }
-
-        if (alm == nullptr) {
-          break;
-        }
-        // path_eval is the measurement at the accepted path. Trial-point
-        // evaluations never mutate multipliers or the penalty parameter.
-        Scalar const violation = path_eval.max_collision_violation;
-        alm_state.update(path_eval.collision_violations);
-        if (violation <= context.config.collision_alm_tol || outer + 1 == outer_max) {
-          break;
-        }
-        if (violation > 0.5 * prev_violation) {
-          Scalar const next_beta =
-            alm_state.beta * context.config.collision_alm_beta_increase;
-          if (!std::isfinite(next_beta)) {
-            break;
-          }
-          alm_state.beta = next_beta;
-        }
-        prev_violation = violation;
+        motion_detail::advance_segment_lane(
+          lane,
+          evaluate_path(
+            context, motion_detail::segment_lane_path(lane), q_init, q_goal,
+            tool_goal, motion_detail::segment_lane_alm(lane)),
+          context.config, context.bounds);
       }
-      for (Eigen::Index j = 0; j < q_init.size(); ++j) {
-        if (!context.bounds.full_revolution[static_cast<std::size_t>(j)]) {
-          continue;
-        }
-        for (int t = 1; t < steps; ++t) {
-          Scalar const diff = path[static_cast<std::size_t>(t)](j) -
-            path[static_cast<std::size_t>(t - 1)](j);
-          path[static_cast<std::size_t>(t)](j) =
-            path[static_cast<std::size_t>(t - 1)](j) + diff -
-            2.0 * std::numbers::pi *
-              std::round(diff / (2.0 * std::numbers::pi));
-          path[static_cast<std::size_t>(t)] =
-            clamp(path[static_cast<std::size_t>(t)], context.bounds);
-        }
-      }
-
-      path_eval = evaluate_path(context, path, q_init, q_goal, tool_goal);
+      path = std::move(lane.path);
+      path_evaluation_t const path_eval = std::move(lane.path_eval);
+      int const iters = lane.iters;
+      bool const converged = lane.converged;
+      Scalar const path_change = lane.path_change;
       bool feasible = path_eval.max_collision_violation <= 0.0;
       KinematicModel const& model = context.robot.initial_state.model();
       for (Eigen::VectorXd const& q : path) {
@@ -1243,6 +1056,293 @@ namespace stacking_core {
         .profile = nullptr,
       };
       return evaluate_path(context, path, q_init, q_goal, tool_goal, alm);
+    }
+
+
+    namespace {
+
+      bool pinned(segment_lane_t const& lane, int t) {
+        return t == 0 || (lane.mode == planning_mode_e::free && t == lane.steps - 1);
+      }
+
+      // The line-search trial from y with the current step, and its terms of
+      // the sufficient-decrease test.
+      void make_trial(
+        segment_lane_t& lane, motion_planning_config_t const& config,
+        joint_bounds_t const& bounds) {
+        int const steps = lane.steps;
+        int const dof = static_cast<int>(lane.y.front().size());
+        Eigen::MatrixXd dx = Eigen::MatrixXd::Zero(steps, dof);
+        lane.grad_dot_dx = 0.0;
+        for (int t = 0; t < steps; ++t) {
+          if (pinned(lane, t)) {
+            lane.path_new[static_cast<std::size_t>(t)] = lane.y[static_cast<std::size_t>(t)];
+          } else {
+            lane.path_new[static_cast<std::size_t>(t)] = clamp(
+              lane.y[static_cast<std::size_t>(t)] -
+                lane.alpha * lane.natural_grad.row(t).transpose(),
+              bounds);
+          }
+          dx.row(t) = (lane.path_new[static_cast<std::size_t>(t)] -
+                       lane.y[static_cast<std::size_t>(t)])
+                        .transpose();
+          lane.grad_dot_dx +=
+            lane.eval_y.grad.segment(t * dof, dof).dot(dx.row(t).transpose());
+        }
+        lane.metric_norm_sq = 0.0;
+        for (int t = 0; t < steps; ++t) {
+          Scalar diagonal = lane.boundary_diag(t);
+          if (t > 0) {
+            diagonal += lane.smooth[static_cast<std::size_t>(t - 1)];
+          }
+          if (t < steps - 1) {
+            diagonal += lane.smooth[static_cast<std::size_t>(t)];
+          }
+          lane.metric_norm_sq += diagonal * dx.row(t).squaredNorm();
+          if (t > 0) {
+            lane.metric_norm_sq -=
+              lane.smooth[static_cast<std::size_t>(t - 1)] * dx.row(t).dot(dx.row(t - 1));
+          }
+          if (t < steps - 1) {
+            lane.metric_norm_sq -=
+              lane.smooth[static_cast<std::size_t>(t)] * dx.row(t).dot(dx.row(t + 1));
+          }
+        }
+        if (dof > 0 && config.swing_smoothness_scale != 1.0) {
+          for (int t = 0; t < steps - 1; ++t) {
+            Scalar const delta = dx(t + 1, 0) - dx(t, 0);
+            lane.metric_norm_sq += (config.swing_smoothness_scale - 1.0) *
+              lane.smooth[static_cast<std::size_t>(t)] * delta * delta;
+          }
+        }
+      }
+
+      // Unwraps full-revolution joints along the path for the final check.
+      void finalize(segment_lane_t& lane, joint_bounds_t const& bounds) {
+        std::vector<Eigen::VectorXd>& path = lane.path;
+        for (Eigen::Index j = 0; j < path.front().size(); ++j) {
+          if (!bounds.full_revolution[static_cast<std::size_t>(j)]) {
+            continue;
+          }
+          for (int t = 1; t < lane.steps; ++t) {
+            Scalar const diff = path[static_cast<std::size_t>(t)](j) -
+              path[static_cast<std::size_t>(t - 1)](j);
+            path[static_cast<std::size_t>(t)](j) =
+              path[static_cast<std::size_t>(t - 1)](j) + diff -
+              2.0 * std::numbers::pi * std::round(diff / (2.0 * std::numbers::pi));
+            path[static_cast<std::size_t>(t)] =
+              clamp(path[static_cast<std::size_t>(t)], bounds);
+          }
+        }
+        lane.phase = segment_lane_t::phase_e::final;
+      }
+
+      // Updates the multipliers and penalty after a round, then begins the
+      // next round or the final check.
+      void end_round(
+        segment_lane_t& lane, motion_planning_config_t const& config,
+        joint_bounds_t const& bounds) {
+        if (!lane.alm_enabled) {
+          finalize(lane, bounds);
+          return;
+        }
+        // path_eval is the measurement at the accepted path. Trial-point
+        // evaluations never mutate multipliers or the penalty parameter.
+        Scalar const violation = lane.path_eval.max_collision_violation;
+        lane.alm_state.update(lane.path_eval.collision_violations);
+        if (
+          violation <= config.collision_alm_tol ||
+          lane.outer + 1 == config.collision_alm_max_iters) {
+          finalize(lane, bounds);
+          return;
+        }
+        if (violation > 0.5 * lane.prev_violation) {
+          Scalar const next_beta = lane.alm_state.beta * config.collision_alm_beta_increase;
+          if (!std::isfinite(next_beta)) {
+            finalize(lane, bounds);
+            return;
+          }
+          lane.alm_state.beta = next_beta;
+        }
+        lane.prev_violation = violation;
+        ++lane.outer;
+        lane.phase = segment_lane_t::phase_e::round;
+      }
+
+      // Accepts the line search's last trial: FISTA momentum with a
+      // function-value restart, then the convergence test.
+      void accept(
+        segment_lane_t& lane, path_evaluation_t eval_new,
+        motion_planning_config_t const& config, joint_bounds_t const& bounds) {
+        Scalar const momentum_new =
+          0.5 * (1.0 + std::sqrt(1.0 + 4.0 * lane.momentum_prev * lane.momentum_prev));
+        Scalar const beta = (lane.momentum_prev - 1.0) / momentum_new;
+        bool const restart = eval_new.cost > lane.path_eval.cost;
+        lane.path_change = 0.0;
+        for (int t = 0; t < lane.steps; ++t) {
+          Eigen::VectorXd delta = wrapped_difference(
+            lane.path_new[static_cast<std::size_t>(t)],
+            lane.path[static_cast<std::size_t>(t)], bounds);
+          lane.path_change = std::max(lane.path_change, delta.cwiseAbs().maxCoeff());
+          if (pinned(lane, t) || restart) {
+            lane.y[static_cast<std::size_t>(t)] = lane.path_new[static_cast<std::size_t>(t)];
+          } else {
+            lane.y[static_cast<std::size_t>(t)] = clamp(
+              lane.path_new[static_cast<std::size_t>(t)] + beta * delta, bounds);
+          }
+        }
+        lane.momentum_prev = restart ? 1.0 : momentum_new;
+        lane.path = lane.path_new;
+        lane.path_eval = std::move(eval_new);
+        ++lane.iters;
+        ++lane.iter;
+        if (lane.path_change < config.tol) {
+          lane.converged = true;
+          end_round(lane, config, bounds);
+        } else if (lane.iter == config.max_iters) {
+          end_round(lane, config, bounds);
+        } else {
+          lane.phase = segment_lane_t::phase_e::point;
+        }
+      }
+
+    }  // namespace
+
+    segment_lane_t start_segment_lane(
+      std::vector<Eigen::VectorXd> path, motion_planning_config_t const& config,
+      planning_mode_e mode) {
+      segment_lane_t lane;
+      int const steps = static_cast<int>(path.size());
+      lane.steps = steps;
+      lane.mode = mode;
+      Scalar const dt = 1.0 / steps;
+      Scalar const T_half = std::max(1.0, (steps - 1) * 0.5);
+      for (int i = 0; i + 1 < steps; ++i) {
+        Scalar const dist = std::min(i, steps - 2 - i);
+        lane.smooth.push_back(
+          dt * config.smooth_weight *
+          std::exp(config.smooth_boundary_alpha * (1.0 - dist / T_half)));
+      }
+      auto smooth_weight = [&](int i) { return lane.smooth[static_cast<std::size_t>(i)]; };
+      Scalar const goal_scale = std::max(
+        config.grasped_boundary_pos_scale * config.grasped_boundary_pos_scale,
+        config.grasped_boundary_rot_scale * config.grasped_boundary_rot_scale);
+      lane.boundary_diag = Eigen::VectorXd::Zero(steps);
+      lane.boundary_diag(0) = config.boundary_weight;
+      lane.boundary_diag(steps - 1) = config.boundary_weight *
+        (mode == planning_mode_e::free ? 1.0 : goal_scale);
+      Eigen::MatrixXd A = Eigen::MatrixXd::Zero(steps, steps);
+      for (int t = 0; t < steps; ++t) {
+        Scalar diagonal = lane.boundary_diag(t);
+        if (t > 0) {
+          diagonal += smooth_weight(t - 1);
+        }
+        if (t < steps - 1) {
+          diagonal += smooth_weight(t);
+        }
+        A(t, t) = diagonal;
+      }
+      for (int t = 0; t < steps - 1; ++t) {
+        A(t, t + 1) = -smooth_weight(t);
+        A(t + 1, t) = -smooth_weight(t);
+      }
+      lane.A_solver.compute(A);
+      Eigen::MatrixXd A_swing = A;
+      for (int t = 0; t < steps - 1; ++t) {
+        Scalar const delta = (config.swing_smoothness_scale - 1.0) * smooth_weight(t);
+        A_swing(t, t) += delta;
+        A_swing(t + 1, t + 1) += delta;
+        A_swing(t, t + 1) -= delta;
+        A_swing(t + 1, t) -= delta;
+      }
+      lane.A_swing_solver.compute(A_swing);
+      lane.path = std::move(path);
+      lane.y = lane.path;
+      lane.path_new.resize(static_cast<std::size_t>(steps));
+      lane.alpha = config.step_size;
+      lane.path_change = std::numeric_limits<Scalar>::infinity();
+      lane.prev_violation = std::numeric_limits<Scalar>::infinity();
+      lane.alm_enabled = config.collision_alm_enabled;
+      lane.alm_state = {
+        .beta = config.collision_alm_beta_init > 0.0 ? config.collision_alm_beta_init
+                                                     : config.collision_weight,
+        .duals = {},
+      };
+      return lane;
+    }
+
+    std::vector<Eigen::VectorXd> const& segment_lane_path(segment_lane_t const& lane) {
+      switch (lane.phase) {
+        case segment_lane_t::phase_e::point:
+          return lane.y;
+        case segment_lane_t::phase_e::trial:
+          return lane.path_new;
+        default:
+          return lane.path;
+      }
+    }
+
+    planner_detail::collision_alm_state_t const* segment_lane_alm(
+      segment_lane_t const& lane) {
+      return lane.alm_enabled && lane.phase != segment_lane_t::phase_e::final
+        ? &lane.alm_state
+        : nullptr;
+    }
+
+    void advance_segment_lane(
+      segment_lane_t& lane, path_evaluation_t eval,
+      motion_planning_config_t const& config, joint_bounds_t const& bounds) {
+      switch (lane.phase) {
+        case segment_lane_t::phase_e::round:
+          // Restart FISTA for the changed augmented objective, retaining the
+          // accepted path and line-search step as the legacy outer loop does.
+          lane.y = lane.path;
+          lane.momentum_prev = 1.0;
+          lane.converged = false;
+          lane.iter = 0;
+          lane.path_eval = std::move(eval);
+          lane.phase = segment_lane_t::phase_e::point;
+          return;
+        case segment_lane_t::phase_e::point: {
+          lane.eval_y = std::move(eval);
+          int const steps = lane.steps;
+          int const dof = static_cast<int>(lane.y.front().size());
+          Eigen::MatrixXd grad(steps, dof);
+          for (int t = 0; t < steps; ++t) {
+            grad.row(t) = lane.eval_y.grad.segment(t * dof, dof).transpose();
+          }
+          lane.natural_grad = lane.A_solver.solve(grad);
+          if (dof > 0 && config.swing_smoothness_scale != 1.0) {
+            lane.natural_grad.col(0) = lane.A_swing_solver.solve(grad.col(0));
+          }
+          lane.alpha *= bt_grow;
+          lane.bt = 0;
+          make_trial(lane, config, bounds);
+          lane.phase = segment_lane_t::phase_e::trial;
+          return;
+        }
+        case segment_lane_t::phase_e::trial: {
+          Scalar const rhs =
+            lane.eval_y.cost + lane.grad_dot_dx + lane.metric_norm_sq / (2.0 * lane.alpha);
+          if (eval.cost <= rhs + 1e-9) {
+            accept(lane, std::move(eval), config, bounds);
+            return;
+          }
+          lane.alpha *= bt_shrink;
+          if (++lane.bt == bt_max) {
+            accept(lane, std::move(eval), config, bounds);
+            return;
+          }
+          make_trial(lane, config, bounds);
+          return;
+        }
+        case segment_lane_t::phase_e::final:
+          lane.path_eval = std::move(eval);
+          lane.phase = segment_lane_t::phase_e::done;
+          return;
+        case segment_lane_t::phase_e::done:
+          return;
+      }
     }
 
   }  // namespace motion_detail
