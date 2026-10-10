@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "queries.cuh"
 #include "support.cuh"
 #include <math_constants.h>
@@ -450,15 +451,20 @@ __global__ void simulation_contacts(scene_data_t scene,
                                     cuda_query_t const *queries,
                                     contact_query_result_t *results,
                                     query_queue_t queue) {
-  auto j = blockIdx.y;
-  auto base = j * queue.capacity;
-  unsigned count = queue.counts[3 * j + 1];
-  for (unsigned i = blockIdx.x * 4 + threadIdx.x / 32; i < count;
-       i += gridDim.x * 4) {
-    auto index = base + queue.indices[base + queue.contact_offset + i];
-    evaluate_contact<false, false>(scene, queries, results, index, {}, nullptr);
-    __syncwarp();
+  for (std::size_t j = blockIdx.y; j < scene.batch; j += gridDim.y) {
+    auto base = j * queue.capacity;
+    unsigned count = queue.counts[3 * j + 1];
+    for (unsigned i = blockIdx.x * 4 + threadIdx.x / 32; i < count;
+         i += gridDim.x * 4) {
+      auto index = base + queue.indices[base + queue.contact_offset + i];
+      evaluate_contact<false, false>(scene, queries, results, index, {}, nullptr);
+      __syncwarp();
+    }
   }
+}
+// The grid's y extent: one block row per job, up to CUDA's limit.
+unsigned job_blocks(std::size_t batch) {
+  return static_cast<unsigned>(std::min<std::size_t>(batch, 65535));
 }
 // Compact per-job queues avoid a device-to-host count readback. A bounded
 // number of warps drains each queue; padded feature slots remain stable.
@@ -468,20 +474,22 @@ __device__ void drain_queue(scene_data_t scene, cuda_query_t const *queries,
                             cuda_direction_config_t config,
                             cuda_direction_config_t const *configs,
                             unsigned block, unsigned blocks) {
-  auto j = blockIdx.y;
-  auto base = j * queue.capacity;
   auto offset =
       Kind == 0 ? 0
                 : (Kind == 1 ? queue.contact_offset : queue.hausdorff_offset);
-  unsigned count = queue.counts[3 * j + Kind];
-  for (unsigned i = block * 4 + threadIdx.x / 32; i < count; i += blocks * 4) {
-    auto index = base + queue.indices[base + offset + i];
-    if constexpr (Kind == 0)
-      evaluate_support(scene, queries, results, index);
-    else
-      evaluate_contact<Kind == 2>(scene, queries, results, index, config,
-                                  configs);
-    __syncwarp();
+  // Jobs beyond the grid's y limit stride over the launched blocks.
+  for (std::size_t j = blockIdx.y; j < scene.batch; j += gridDim.y) {
+    auto base = j * queue.capacity;
+    unsigned count = queue.counts[3 * j + Kind];
+    for (unsigned i = block * 4 + threadIdx.x / 32; i < count; i += blocks * 4) {
+      auto index = base + queue.indices[base + offset + i];
+      if constexpr (Kind == 0)
+        evaluate_support(scene, queries, results, index);
+      else
+        evaluate_contact<Kind == 2>(scene, queries, results, index, config,
+                                    configs);
+      __syncwarp();
+    }
   }
 }
 // Each query writes only its own result, so one launch lets a job's long
@@ -504,7 +512,7 @@ void launch_contact_queries(scene_data_t scene, cuda_query_t const *queries,
                             contact_query_result_t *results,
                             query_queue_t queue, cudaStream_t stream) {
   if (scene.batch)
-    simulation_contacts<<<dim3(16, scene.batch), 128, 0, stream>>>(
+    simulation_contacts<<<dim3(16, job_blocks(scene.batch)), 128, 0, stream>>>(
         scene, queries, results, queue);
 }
 void launch_queries(scene_data_t scene, cuda_query_t const *queries,
@@ -533,7 +541,9 @@ void launch_queued_queries(scene_data_t scene, cuda_query_t const *queries,
                            cuda_direction_config_t config,
                            cuda_direction_config_t const *hausdorff_configs,
                            cudaStream_t stream) {
-  queued_queries<<<dim3(6, scene.batch), 128, 0, stream>>>(
+  if (!scene.batch)
+    return;
+  queued_queries<<<dim3(6, job_blocks(scene.batch)), 128, 0, stream>>>(
       scene, queries, results, queue, config, hausdorff_configs);
   auto error = cudaGetLastError();
   if (error != cudaSuccess)
