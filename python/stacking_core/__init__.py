@@ -58,7 +58,7 @@ if hasattr(_native, "CudaContext"):
                    "CudaGraspForceContact", "CudaGraspForceProblem", "CudaGraspForceResult",
                    "CudaGraspForceSolver", "CudaGraspRefiner", "CudaGraspRefinementItem", "CudaGraspRefinementProfile",
                    "CudaMotionProfile", "CudaMotionSolver", "CudaMotionBatcher",
-                   "configure_cuda_motion",
+                   "configure_cuda_pick_place",
                    "CudaCapacity", "CudaStatus",
                    "CudaResource", "CudaJobStatus", "CudaPosegenBatchItem",
                    "CudaQueryKind", "CudaQueryStatus", "CudaTermination",

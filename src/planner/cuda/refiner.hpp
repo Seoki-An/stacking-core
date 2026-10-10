@@ -3,6 +3,7 @@
 #include "assembly.hpp"
 #include "grasp_force.cuh"
 #include "hand.hpp"
+#include "joint.hpp"
 #include "lane.hpp"
 
 #include <memory>
@@ -64,6 +65,14 @@ struct grasp_device_evaluation_t {
   std::vector<float> rows;
 };
 
+// A joint evaluation as the device assembled it, in the joint variables:
+// objective, score and gradient of the grasp terms, the 7-D rows through the
+// grasp map followed by the joint-limit rows, and the consistency rows.
+struct joint_device_evaluation_t {
+  float objective = 0, score = 0;
+  std::vector<float> grad, c_ineq, jac_ineq, c_eq, jac_eq;
+};
+
 // Device buffers and the round kernels of a batch. lane_problem holds each
 // lane's problem; a lane's jobs follow those of earlier lanes. Calls run
 // inside workspace_access_t::run on the workspace that holds those jobs.
@@ -87,6 +96,20 @@ public:
                                                   std::span<float const> openings,
                                                   scene_data_t scene, cuda_body_t* bodies,
                                                   cudaStream_t stream);
+
+  // Solves joint grasps: lane l refines problem lane_problem[l], whose robot
+  // side is joints[lane_problem[l]], from variables[l * joint_max_dim, ...).
+  int solve_joint(grasp_batch_t const& batch, std::span<int const> lane_problem,
+                  std::span<joint_problem_t const> joints, joint_solve_params_t const& params,
+                  std::span<float const> variables, scene_data_t scene, cuda_body_t* bodies,
+                  cudaStream_t stream, std::vector<joint_lane_outcome_t>& outcomes);
+
+  // Evaluates each lane's starting variables once, as the first evaluation
+  // of solve_joint().
+  std::vector<joint_device_evaluation_t>
+  evaluate_joint(grasp_batch_t const& batch, std::span<int const> lane_problem,
+                 std::span<joint_problem_t const> joints, std::span<float const> variables,
+                 scene_data_t scene, cuda_body_t* bodies, cudaStream_t stream);
 
 private:
   struct storage_t;

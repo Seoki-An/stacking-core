@@ -6,6 +6,7 @@
 #include <stacking_core/planner/types.hpp>
 
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -232,5 +233,17 @@ namespace stacking_core {
   [[nodiscard]] joint_grasp_result_t solve_joint_grasp(
     joint_grasp_problem_t const& problem,
     grasp_generation_config_t const& config = {});
+
+  // Solves many independent joint grasp problems at once, one result per
+  // problem in order, for example as one GPU batch.
+  using joint_grasp_batch_solver_t = std::function<std::vector<joint_grasp_result_t>(
+    std::vector<joint_grasp_problem_t> const& problems,
+    grasp_generation_config_t const& config)>;
+
+  // solve_joint_grasp for every problem on planner threads: the CPU
+  // joint_grasp_batch_solver_t.
+  [[nodiscard]] std::vector<joint_grasp_result_t> solve_joint_grasp_batch(
+    std::vector<joint_grasp_problem_t> const& problems,
+    grasp_generation_config_t const& config, int worker_count = 0);
 
 }  // namespace stacking_core

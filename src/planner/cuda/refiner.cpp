@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <chrono>
 #include <limits>
+#include <mutex>
 #include <stdexcept>
 
 namespace stacking_core {
@@ -372,6 +373,73 @@ namespace stacking_core {
     return out;
   }
 
+  namespace {
+
+    // Valid joint problems as batch lanes: their pose-space problems, robot
+    // sides and starting variables.
+    struct joint_lanes_input_t {
+      std::vector<std::size_t> index;
+      std::vector<grasp_problem_t> grasps;
+      std::vector<joint_problem_t> joints;
+      std::vector<float> variables;
+      std::vector<int> lane_problem;
+    };
+
+    joint_lanes_input_t joint_lanes_input(std::span<joint_grasp_problem_t const> problems,
+                                          grasp_generation_config_t const& config,
+                                          std::vector<joint_grasp_result_t>* out) {
+      joint_lanes_input_t in;
+      for (std::size_t i = 0; i < problems.size(); ++i) {
+        joint_grasp_problem_t const& problem = problems[i];
+        if (auto failure = grasp_detail::validate_joint_problem(problem, config)) {
+          if (out != nullptr) {
+            (*out)[i] = joint_grasp_result_t {
+              .status = solve_status_e::invalid_problem,
+              .candidates = {},
+              .selected_index = std::nullopt,
+              .failure = *failure,
+            };
+          }
+          continue;
+        }
+        in.lane_problem.push_back(static_cast<int>(in.grasps.size()));
+        in.index.push_back(i);
+        in.grasps.push_back(problem.grasp);
+        in.joints.push_back(pack_joint_problem(problem));
+        Eigen::VectorXd const x = grasp_detail::initial_joint_variables(problem);
+        for (Eigen::Index k = 0; k < joint_max_dim; ++k) {
+          in.variables.push_back(k < x.size() ? pack_scalar(x(k)) : 0.f);
+        }
+      }
+      return in;
+    }
+
+    // The device evaluates the force term with the cone_admm solver.
+    grasp_generation_config_t device_config(grasp_generation_config_t config) {
+      if (config.force.enabled) {
+        config.force.solver = grasp_force_solver_e::cone_admm;
+      }
+      return config;
+    }
+
+  }  // namespace
+
+  std::vector<joint_device_evaluation_t> cuda_grasp_refiner_access_t::evaluate_joint(
+    CudaGraspRefiner& refiner, std::span<joint_grasp_problem_t const> problems,
+    grasp_generation_config_t const& config) {
+    CudaGraspRefiner::Impl& impl = *refiner.impl_;
+    joint_lanes_input_t const in = joint_lanes_input(problems, config, nullptr);
+    batch_scene_t const scene = make_batch(in.grasps, device_config(config));
+    impl.upload(scene, in.lane_problem);
+    std::vector<joint_device_evaluation_t> out;
+    workspace_access_t::run(*impl.workspace, [&](scene_data_t data, cuda_body_t* bodies,
+                                                 cudaStream_t stream) {
+      out = impl.runner.evaluate_joint(scene.batch, in.lane_problem, in.joints, in.variables,
+                                       data, bodies, stream);
+    });
+    return out;
+  }
+
   CudaGraspRefiner::CudaGraspRefiner(int device) : impl_(std::make_unique<Impl>(device)) {
   }
 
@@ -456,6 +524,69 @@ namespace stacking_core {
       profile->validation_seconds = seconds_since(validation_start);
     }
     return out;
+  }
+
+  std::vector<joint_grasp_result_t> CudaGraspRefiner::solve_joint(
+    std::span<joint_grasp_problem_t const> problems, grasp_generation_config_t const& config,
+    cuda_grasp_refinement_profile_t* profile) {
+    if (profile != nullptr) {
+      *profile = {};
+    }
+    auto const setup_start = refine_clock_t::now();
+    std::vector<joint_grasp_result_t> out(problems.size());
+    joint_lanes_input_t const in = joint_lanes_input(problems, config, &out);
+    if (in.grasps.empty()) {
+      return out;
+    }
+    batch_scene_t const scene = make_batch(in.grasps, device_config(config));
+    impl_->upload(scene, in.lane_problem);
+    joint_solve_params_t const params = pack_joint_solve_params(config);
+    double const setup = seconds_since(setup_start);
+
+    auto const device_start = refine_clock_t::now();
+    std::vector<joint_lane_outcome_t> outcomes;
+    int rounds = 0;
+    workspace_access_t::run(*impl_->workspace, [&](scene_data_t data, cuda_body_t* bodies,
+                                                   cudaStream_t stream) {
+      rounds = impl_->runner.solve_joint(scene.batch, in.lane_problem, in.joints, params,
+                                         in.variables, data, bodies, stream, outcomes);
+    });
+    double const device = seconds_since(device_start);
+
+    // The FP64 evaluation of every final point decides its result.
+    auto const validation_start = refine_clock_t::now();
+    detail::planner_parallel_for(outcomes.size(), 0, [&](std::size_t l) {
+      joint_grasp_problem_t const& problem = problems[in.index[l]];
+      Eigen::VectorXd variables = grasp_detail::initial_joint_variables(problem);
+      for (Eigen::Index k = 0; k < variables.size(); ++k) {
+        variables(k) = outcomes[l].variables[k];
+      }
+      out[in.index[l]] = grasp_detail::finish_joint_grasp(
+        problem, config, variables, grasp_detail::evaluate_joint(problem, config, variables),
+        outcomes[l].total_iters);
+    });
+    if (profile != nullptr) {
+      profile->rounds = rounds;
+      profile->setup_seconds = setup;
+      profile->device_seconds = device;
+      profile->validation_seconds = seconds_since(validation_start);
+    }
+    return out;
+  }
+
+  joint_grasp_batch_solver_t make_cuda_joint_grasp_batch_solver(int device) {
+    struct shared_t {
+      explicit shared_t(int device) : refiner(device) {
+      }
+      std::mutex mutex;
+      CudaGraspRefiner refiner;
+    };
+    auto shared = std::make_shared<shared_t>(device);
+    return [shared](std::vector<joint_grasp_problem_t> const& problems,
+                    grasp_generation_config_t const& config) {
+      std::lock_guard lock {shared->mutex};
+      return shared->refiner.solve_joint(problems, config);
+    };
   }
 
 }  // namespace stacking_core

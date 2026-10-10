@@ -298,12 +298,21 @@ namespace stacking_core {
       std::array<planning_stage_e, 4> stages;
     };
 
-    // The leg of a candidate, or nullopt with failure set when grasp recovery
-    // fails.
+    // The phases in which a leg's grasp is recovered: its grasp phase, then
+    // the handoff.
+    detail::recovery_request_t recovery_request(
+      regrasp_problem_t const& problem, phase_scene_t const& handoff,
+      grasp_candidate_t const& candidate, bool pick) {
+      return {{pick ? problem.pick : problem.place, handoff}, candidate};
+    }
+
+    // The leg of a candidate, given its grasp recovery when enabled, or
+    // nullopt with failure set when recovery failed.
     std::optional<leg_t> make_leg(
       regrasp_problem_t const& problem, phase_scene_t const& handoff,
       grasp_candidate_t const& initial_candidate, bool pick,
-      regrasp_config_t const& config, planner_failure_t& failure) {
+      regrasp_config_t const& config, detail::recovery_result_t const* recovery,
+      planner_failure_t& failure) {
       phase_scene_t const& grasp_phase = pick ? problem.pick : problem.place;
       leg_t leg {
         .pick = pick,
@@ -325,18 +334,16 @@ namespace stacking_core {
                      .message = "joint grasp recovery requires a gripper", .retryable = false};
           return std::nullopt;
         }
-        auto recovered = detail::resolve_grasp_with_recovery(
-          {grasp_phase, handoff}, problem.robot, *problem.gripper, leg.candidate,
-          config.inverse_kinematics, config.grasp_generation, failure);
-        if (!recovered.has_value()) {
+        if (!recovery->recovered.has_value()) {
+          failure = recovery->failure;
           if (failure.retryable) failure.code =
             failure.code == "grasp_ik_first_phase"
               ? (pick ? "regrasp_pick_ik_recovery" : "regrasp_place_ik_recovery")
               : (pick ? "regrasp_ac_ik_recovery" : "regrasp_bc_ik_recovery");
           return std::nullopt;
         }
-        leg.candidate = recovered->grasp;
-        leg.recovered_positions = recovered->positions;
+        leg.candidate = recovery->recovered->grasp;
+        leg.recovered_positions = recovery->recovered->positions;
       }
       BodyInstance const& grasp_target = grasp_phase.scene.body(grasp_phase.target);
       BodyInstance const& handoff_target = handoff.scene.body(handoff.target);
@@ -565,8 +572,18 @@ namespace stacking_core {
       grasp_candidate_t const& candidate, bool pick, regrasp_config_t const& config,
       detail::motion_site_t site) {
       regrasp_leg_t last;
-      std::optional<leg_t> const leg =
-        make_leg(problem, handoff, candidate, pick, config, last.failure);
+      std::optional<detail::recovery_result_t> recovery;
+      if (config.joint_grasp_recovery && problem.gripper.has_value()) {
+        detail::recovery_request_t const request =
+          recovery_request(problem, handoff, candidate, pick);
+        recovery.emplace();
+        recovery->recovered = detail::resolve_grasp_with_recovery(
+          request.phases, problem.robot, *problem.gripper, candidate,
+          config.inverse_kinematics, config.grasp_generation, recovery->failure);
+      }
+      std::optional<leg_t> const leg = make_leg(
+        problem, handoff, candidate, pick, config,
+        recovery.has_value() ? &*recovery : nullptr, last.failure);
       if (!leg.has_value()) {
         return last;
       }
@@ -694,9 +711,10 @@ namespace stacking_core {
     // attempt still needed. A leg's outcome is its smallest succeeding
     // scale, or its last scale's failure, and handoff poses are added to the
     // result in order, so the result equals the CPU algorithm's for the same
-    // motion results. Grasp recovery is CPU work per leg and handoff pose, so
-    // with it a pose is admitted only once every earlier pose is added;
-    // without it every pose is admitted at once.
+    // motion results. Grasp recovery on planner threads is CPU work per leg
+    // and handoff pose, so then a pose is admitted only once every earlier
+    // pose is added; otherwise every pose is admitted at once, and the
+    // recoveries of the admitted legs run as batches.
     void solve_handoffs_batched(
       plan_result_t& result, regrasp_problem_t const& problem,
       std::vector<regrasp_pose_t> const& poses, regrasp_config_t const& config,
@@ -704,7 +722,8 @@ namespace stacking_core {
       std::size_t const pick_count = problem.pick_grasps.size();
       std::size_t const leg_count = pick_count + problem.place_grasps.size();
       std::size_t const scale_count = approach_scales.size();
-      std::size_t const window = config.joint_grasp_recovery ? 1 : poses.size();
+      std::size_t const window =
+        config.joint_grasp_recovery && !config.joint_grasp_batch_solver ? 1 : poses.size();
       std::vector<phase_scene_t> handoffs;
       handoffs.reserve(poses.size());
       for (regrasp_pose_t const& pose : poses) {
@@ -731,15 +750,33 @@ namespace stacking_core {
           return;
         }
         std::size_t const first = admitted * leg_count;
-        detail::planner_parallel_for(
-          (end - admitted) * leg_count, config.worker_count, [&](std::size_t i) {
-            std::size_t const k = first + i;
-            bool const pick = pick_of(k);
-            legs[k] = make_leg(
-              problem, handoffs[k / leg_count],
-              (pick ? problem.pick_grasps : problem.place_grasps)[index_of(k)], pick,
-              config, outcomes[k].failure);
-          });
+        std::size_t const count = (end - admitted) * leg_count;
+        auto candidate_of = [&](std::size_t k) -> grasp_candidate_t const& {
+          return (pick_of(k) ? problem.pick_grasps : problem.place_grasps)[index_of(k)];
+        };
+        std::vector<detail::recovery_result_t> recoveries;
+        if (config.joint_grasp_recovery && problem.gripper.has_value()) {
+          std::vector<detail::recovery_request_t> requests;
+          for (std::size_t k = first; k < first + count; ++k) {
+            requests.push_back(
+              recovery_request(problem, handoffs[k / leg_count], candidate_of(k), pick_of(k)));
+          }
+          joint_grasp_batch_solver_t const solve = config.joint_grasp_batch_solver
+            ? config.joint_grasp_batch_solver
+            : joint_grasp_batch_solver_t {
+                [&](std::vector<joint_grasp_problem_t> const& problems,
+                    grasp_generation_config_t const& generation) {
+                  return solve_joint_grasp_batch(problems, generation, config.worker_count);
+                }};
+          recoveries = detail::resolve_grasps_with_recovery(
+            requests, problem.robot, *problem.gripper, config.inverse_kinematics,
+            config.grasp_generation, solve, config.worker_count);
+        }
+        for (std::size_t k = first; k < first + count; ++k) {
+          legs[k] = make_leg(
+            problem, handoffs[k / leg_count], candidate_of(k), pick_of(k), config,
+            recoveries.empty() ? nullptr : &recoveries[k - first], outcomes[k].failure);
+        }
         for (std::size_t k = first; k < end * leg_count; ++k) {
           for (std::size_t s = 0; s < scale_count; ++s) {
             if (legs[k].has_value()) {

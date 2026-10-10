@@ -1,4 +1,4 @@
-add_library(stacking-core-planner-cuda STATIC assembly.cpp grasp_force.cpp grasp_force.cu hand.cpp lane.cpp lane.cu motion_batcher.cpp motion_lane.cpp motion_path.cpp motion_refiner.cpp motion_refiner.cu robot.cpp
+add_library(stacking-core-planner-cuda STATIC assembly.cpp grasp_force.cpp grasp_force.cu hand.cpp joint.cpp joint_lane.cu lane.cpp lane.cu motion_batcher.cpp motion_lane.cpp motion_path.cpp motion_refiner.cpp motion_refiner.cu robot.cpp
   refiner.cpp refiner.cu)
 add_library(stacking-core::planner-cuda ALIAS stacking-core-planner-cuda)
 target_compile_features(stacking-core-planner-cuda PUBLIC cxx_std_20)

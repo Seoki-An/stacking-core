@@ -157,6 +157,19 @@ namespace stacking_core::grasp_detail {
     joint_grasp_problem_t const& problem,
     grasp_generation_config_t const& config, Eigen::VectorXd const& variables);
 
+  // solve_joint_grasp's problem check, its starting variables (phase-0
+  // joints, opening, then the joints of later phases), and its result from
+  // final variables and their evaluation.
+  [[nodiscard]] std::optional<planner_failure_t> validate_joint_problem(
+    joint_grasp_problem_t const& problem, grasp_generation_config_t const& config);
+
+  [[nodiscard]] Eigen::VectorXd initial_joint_variables(
+    joint_grasp_problem_t const& problem);
+
+  [[nodiscard]] joint_grasp_result_t finish_joint_grasp(
+    joint_grasp_problem_t const& problem, grasp_generation_config_t const& config,
+    Eigen::VectorXd const& variables, joint_evaluation_t eval, int total_iters);
+
   [[nodiscard]] Matrix6X body_pose_jacobian(
     KinematicSnapshot const& snapshot, LinkId link,
     pose_t const& link_from_body);

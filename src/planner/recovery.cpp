@@ -1,4 +1,5 @@
 #include "recovery.hpp"
+#include "parallel.hpp"
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -62,88 +63,143 @@ namespace stacking_core::detail {
     return direction;
   }
 
+  std::vector<recovery_result_t> resolve_grasps_with_recovery(
+      std::vector<recovery_request_t> const& requests, motion_robot_t const& robot,
+      gripper_model_t const& gripper, inverse_kinematics_config_t const& ik_config,
+      grasp_generation_config_t const& generation,
+      joint_grasp_batch_solver_t const& solve, int worker_count) {
+    struct item_t {
+      std::vector<KinematicState> states;
+      bool reachable = true;
+      bool first_phase_reachable = false;
+      grasp_t seed;
+      bool done = false;
+    };
+    std::vector<item_t> items(requests.size());
+    std::vector<recovery_result_t> out(requests.size());
+    // IK of the fixed grasp in every phase.
+    planner_parallel_for(requests.size(), worker_count, [&](std::size_t i) {
+      std::vector<phase_scene_t> const& phases = requests[i].phases;
+      grasp_candidate_t const& candidate = requests[i].candidate;
+      item_t& item = items[i];
+      auto const body_grasp = compose(
+          inverse(
+              phases.front().scene.body(phases.front().target).frameFromBody()),
+          candidate.grasp.frame_from_grasp);
+      for (auto const& phase : phases) {
+        auto state = robot.initial_state;
+        auto local_config = ik_config;
+        auto pose = compose(
+            compose(phase.scene.body(phase.target).frameFromBody(), body_grasp),
+            inverse(robot.link_from_tool));
+        if (robot.ik_initializer) {
+          auto seed = robot.ik_initializer(state, robot.tool_link, pose);
+          if (seed && seed->size() == state.positions().size() &&
+              seed->allFinite()) {
+            state.setPositions(*seed);
+            local_config.initialization =
+                inverse_kinematics_initialization_e::provided;
+          }
+        }
+        auto ik = solve_inverse_kinematics({state, robot.tool_link, pose, false},
+                                           local_config);
+        if (item.states.empty())
+          item.first_phase_reachable = ik.status == solve_status_e::success;
+        item.reachable = item.reachable && ik.status == solve_status_e::success;
+        if (ik.positions.size() == state.positions().size() &&
+            ik.positions.allFinite())
+          state.setPositions(ik.positions);
+        item.states.push_back(std::move(state));
+      }
+      item.seed = candidate.grasp;
+      if (item.reachable) {
+        joint_grasp_candidate_t result{.grasp = candidate};
+        for (auto const& state : item.states)
+          result.positions.push_back(state.positions());
+        out[i].recovered = std::move(result);
+        item.done = true;
+      }
+    });
+
+    // Legacy first recovers the fixed pick/place grasp, then constrains the
+    // same body-relative grasp at both endpoints. The first solve supplies a
+    // seed only; the final solve still checks every scene and joint limit.
+    std::vector<std::size_t> first;
+    std::vector<joint_grasp_problem_t> problems;
+    for (std::size_t i = 0; i < requests.size(); ++i) {
+      if (!items[i].done && !items[i].first_phase_reachable &&
+          requests[i].phases.size() > 1) {
+        first.push_back(i);
+        problems.push_back({{{requests[i].phases.front()}, gripper, items[i].seed},
+                            {items[i].states.front()},
+                            robot.tool_link,
+                            robot.link_from_tool});
+      }
+    }
+    if (!problems.empty()) {
+      std::vector<joint_grasp_result_t> const results = solve(problems, generation);
+      for (std::size_t j = 0; j < first.size(); ++j) {
+        item_t& item = items[first[j]];
+        joint_grasp_result_t const& result = results[j];
+        if (result.status == solve_status_e::invalid_problem) {
+          out[first[j]].failure = result.failure;
+          item.done = true;
+          continue;
+        }
+        if (result.status == solve_status_e::success && result.selected_candidate()) {
+          auto const& recovered = *result.selected_candidate();
+          item.states.front().setPositions(recovered.positions.front());
+          item.seed = recovered.grasp.grasp;
+          item.first_phase_reachable = true;
+        }
+      }
+    }
+
+    std::vector<std::size_t> last;
+    problems.clear();
+    for (std::size_t i = 0; i < requests.size(); ++i) {
+      if (!items[i].done) {
+        last.push_back(i);
+        problems.push_back({{requests[i].phases, gripper, items[i].seed},
+                            items[i].states,
+                            robot.tool_link,
+                            robot.link_from_tool});
+      }
+    }
+    if (!problems.empty()) {
+      std::vector<joint_grasp_result_t> const results = solve(problems, generation);
+      for (std::size_t j = 0; j < last.size(); ++j) {
+        joint_grasp_result_t const& result = results[j];
+        recovery_result_t& value = out[last[j]];
+        if (result.status != solve_status_e::success || !result.selected_candidate()) {
+          value.failure = result.failure;
+          if (value.failure.retryable) {
+            value.failure.code = items[last[j]].first_phase_reachable
+                                     ? "grasp_ik_other_phase"
+                                     : "grasp_ik_first_phase";
+          }
+          continue;
+        }
+        value.recovered = *result.selected_candidate();
+      }
+    }
+    return out;
+  }
+
   std::optional<joint_grasp_candidate_t> resolve_grasp_with_recovery(
       std::vector<phase_scene_t> const& phases, motion_robot_t const& robot,
       gripper_model_t const& gripper, grasp_candidate_t const& candidate,
       inverse_kinematics_config_t const& ik_config,
       grasp_generation_config_t const& generation, planner_failure_t& failure) {
-    std::vector<KinematicState> states;
-    bool reachable = true;
-    bool first_phase_reachable = false;
-    auto const body_grasp = compose(
-        inverse(
-            phases.front().scene.body(phases.front().target).frameFromBody()),
-        candidate.grasp.frame_from_grasp);
-    for (auto const& phase : phases) {
-      auto state = robot.initial_state;
-      auto local_config = ik_config;
-      auto pose = compose(
-          compose(phase.scene.body(phase.target).frameFromBody(), body_grasp),
-          inverse(robot.link_from_tool));
-      if (robot.ik_initializer) {
-        auto seed = robot.ik_initializer(state, robot.tool_link, pose);
-        if (seed && seed->size() == state.positions().size() &&
-            seed->allFinite()) {
-          state.setPositions(*seed);
-          local_config.initialization =
-              inverse_kinematics_initialization_e::provided;
-        }
-      }
-      auto ik = solve_inverse_kinematics({state, robot.tool_link, pose, false},
-                                         local_config);
-      if (states.empty())
-        first_phase_reachable = ik.status == solve_status_e::success;
-      reachable = reachable && ik.status == solve_status_e::success;
-      if (ik.positions.size() == state.positions().size() &&
-          ik.positions.allFinite())
-        state.setPositions(ik.positions);
-      states.push_back(std::move(state));
-    }
-    if (reachable) {
-      joint_grasp_candidate_t result{.grasp = candidate};
-      for (auto const& state : states)
-        result.positions.push_back(state.positions());
-      failure = {};
-      return result;
-    }
-    // Legacy first recovers the fixed pick/place grasp, then constrains the
-    // same body-relative grasp at both endpoints. The first solve supplies a
-    // seed only; the final solve still checks every scene and joint limit.
-    grasp_t seed = candidate.grasp;
-    if (!first_phase_reachable && phases.size() > 1) {
-      auto first = solve_joint_grasp({{{phases.front()}, gripper, seed},
-                                      {states.front()},
-                                      robot.tool_link,
-                                      robot.link_from_tool},
-                                     generation);
-      if (first.status == solve_status_e::invalid_problem) {
-        failure = first.failure;
-        return std::nullopt;
-      }
-      if (first.status == solve_status_e::success &&
-          first.selected_candidate()) {
-        auto const& recovered = *first.selected_candidate();
-        states.front().setPositions(recovered.positions.front());
-        seed = recovered.grasp.grasp;
-        first_phase_reachable = true;
-      }
-    }
-    auto result = solve_joint_grasp({{phases, gripper, seed},
-                                     states,
-                                     robot.tool_link,
-                                     robot.link_from_tool},
-                                    generation);
-    if (result.status != solve_status_e::success ||
-        !result.selected_candidate()) {
-      failure = result.failure;
-      if (failure.retryable) {
-        failure.code = first_phase_reachable ? "grasp_ik_other_phase"
-                                             : "grasp_ik_first_phase";
-      }
-      return std::nullopt;
-    }
-    failure = {};
-    return *result.selected_candidate();
+    std::vector<recovery_result_t> results = resolve_grasps_with_recovery(
+        {{phases, candidate}}, robot, gripper, ik_config, generation,
+        [](std::vector<joint_grasp_problem_t> const& problems,
+           grasp_generation_config_t const& config) {
+          return solve_joint_grasp_batch(problems, config, 1);
+        },
+        1);
+    failure = std::move(results.front().failure);
+    return std::move(results.front().recovered);
   }
 
   motion_waypoint_t subgoal_waypoint(motion_robot_t const& robot,

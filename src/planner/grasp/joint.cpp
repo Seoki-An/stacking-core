@@ -1,4 +1,5 @@
 #include "evaluation.hpp"
+#include "../parallel.hpp"
 
 #include <stacking_core/optimization/truncated_conjugate_gradient.hpp>
 
@@ -217,7 +218,7 @@ namespace stacking_core {
         max_equality(eval.c_eq) <= config.equality_tol;
     }
 
-    std::optional<planner_failure_t> validate_joint_problem(
+    std::optional<planner_failure_t> validate_joint_problem_impl(
       joint_grasp_problem_t const& problem,
       grasp_generation_config_t const& config) {
       if (
@@ -275,18 +276,13 @@ namespace stacking_core {
     return evaluate_joint_impl(problem, config, variables);
   }
 
-  joint_grasp_result_t solve_joint_grasp(
-    joint_grasp_problem_t const& problem,
-    grasp_generation_config_t const& config) {
-    if (auto const failure = validate_joint_problem(problem, config)) {
-      return joint_grasp_result_t {
-        .status = solve_status_e::invalid_problem,
-        .candidates = {},
-        .selected_index = std::nullopt,
-        .failure = *failure,
-      };
-    }
+  std::optional<planner_failure_t> grasp_detail::validate_joint_problem(
+    joint_grasp_problem_t const& problem, grasp_generation_config_t const& config) {
+    return validate_joint_problem_impl(problem, config);
+  }
 
+  Eigen::VectorXd grasp_detail::initial_joint_variables(
+    joint_grasp_problem_t const& problem) {
     Eigen::Index const dof = static_cast<Eigen::Index>(
       problem.initial_states.front().model().degreeOfFreedomCount());
     Eigen::Index const dim =
@@ -299,7 +295,70 @@ namespace stacking_core {
       variables.segment(phase_offset(phase, dof), dof) =
         problem.initial_states[phase].positions();
     }
+    return variables;
+  }
 
+  joint_grasp_result_t grasp_detail::finish_joint_grasp(
+    joint_grasp_problem_t const& problem, grasp_generation_config_t const& config,
+    Eigen::VectorXd const& variables, joint_evaluation_t eval, int total_iters) {
+    Eigen::Index const dof = static_cast<Eigen::Index>(
+      problem.initial_states.front().model().degreeOfFreedomCount());
+    bool const solved = feasible(eval, config.alm);
+    planner_failure_t const failure = solved
+      ? planner_failure_t {}
+      : planner_failure_t {
+          .code = eval.finite() ? "joint_grasp_constraints_infeasible"
+                                : "nonfinite_joint_grasp_evaluation",
+          .message = "joint-space grasp did not satisfy its constraints",
+          .retryable = true,
+        };
+    std::vector<Eigen::VectorXd> positions;
+    positions.reserve(problem.initial_states.size());
+    for (std::size_t phase = 0; phase < problem.initial_states.size();
+         ++phase) {
+      positions.push_back(variables.segment(phase_offset(phase, dof), dof));
+    }
+    joint_grasp_candidate_t candidate {
+      .grasp =
+        grasp_candidate_t {
+          .grasp = eval.grasp,
+          .score = eval.score,
+          .contacts = std::move(eval.contacts),
+          .solver =
+            planner_solver_stats_t {
+              .iters = total_iters,
+              .converged = solved,
+              .objective = eval.objective,
+              .grad_norm = eval.grad.norm(),
+            },
+          .failure = failure,
+        },
+      .positions = std::move(positions),
+    };
+    return joint_grasp_result_t {
+      .status = solved ? solve_status_e::success : solve_status_e::infeasible,
+      .candidates = {std::move(candidate)},
+      .selected_index = solved ? std::optional<std::size_t> {0} : std::nullopt,
+      .failure = failure,
+    };
+  }
+
+  joint_grasp_result_t solve_joint_grasp(
+    joint_grasp_problem_t const& problem,
+    grasp_generation_config_t const& config) {
+    if (auto const failure = grasp_detail::validate_joint_problem(problem, config)) {
+      return joint_grasp_result_t {
+        .status = solve_status_e::invalid_problem,
+        .candidates = {},
+        .selected_index = std::nullopt,
+        .failure = *failure,
+      };
+    }
+
+    Eigen::Index const dim = static_cast<Eigen::Index>(
+      problem.initial_states.size() *
+        problem.initial_states.front().model().degreeOfFreedomCount() + 1);
+    Eigen::VectorXd variables = grasp_detail::initial_joint_variables(problem);
     grasp_detail::joint_evaluation_t eval =
       grasp_detail::evaluate_joint(problem, config, variables);
     Eigen::VectorXd dual_ineq = Eigen::VectorXd::Zero(eval.c_ineq.size());
@@ -372,44 +431,18 @@ namespace stacking_core {
       prev_eq = cur_eq;
     }
 
-    bool const solved = feasible(eval, config.alm);
-    planner_failure_t const failure = solved
-      ? planner_failure_t {}
-      : planner_failure_t {
-          .code = eval.finite() ? "joint_grasp_constraints_infeasible"
-                                : "nonfinite_joint_grasp_evaluation",
-          .message = "joint-space grasp did not satisfy its constraints",
-          .retryable = true,
-        };
-    std::vector<Eigen::VectorXd> positions;
-    positions.reserve(problem.initial_states.size());
-    for (std::size_t phase = 0; phase < problem.initial_states.size();
-         ++phase) {
-      positions.push_back(variables.segment(phase_offset(phase, dof), dof));
-    }
-    joint_grasp_candidate_t candidate {
-      .grasp =
-        grasp_candidate_t {
-          .grasp = eval.grasp,
-          .score = eval.score,
-          .contacts = std::move(eval.contacts),
-          .solver =
-            planner_solver_stats_t {
-              .iters = total_iters,
-              .converged = solved,
-              .objective = eval.objective,
-              .grad_norm = eval.grad.norm(),
-            },
-          .failure = failure,
-        },
-      .positions = std::move(positions),
-    };
-    return joint_grasp_result_t {
-      .status = solved ? solve_status_e::success : solve_status_e::infeasible,
-      .candidates = {std::move(candidate)},
-      .selected_index = solved ? std::optional<std::size_t> {0} : std::nullopt,
-      .failure = failure,
-    };
+    return grasp_detail::finish_joint_grasp(
+      problem, config, variables, std::move(eval), total_iters);
+  }
+
+  std::vector<joint_grasp_result_t> solve_joint_grasp_batch(
+    std::vector<joint_grasp_problem_t> const& problems,
+    grasp_generation_config_t const& config, int worker_count) {
+    std::vector<joint_grasp_result_t> results(problems.size());
+    detail::planner_parallel_for(problems.size(), worker_count, [&](std::size_t i) {
+      results[i] = solve_joint_grasp(problems[i], config);
+    });
+    return results;
   }
 
 }  // namespace stacking_core

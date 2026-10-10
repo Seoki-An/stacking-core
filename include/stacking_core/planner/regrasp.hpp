@@ -62,6 +62,9 @@ namespace stacking_core {
     // motion call per batch, and the result is the one the CPU algorithm
     // returns for the same motion results.
     motion_batch_solver_t motion_batch_solver;
+    // Solves the joint grasps of the batched algorithm's grasp recovery;
+    // empty solves them on planner threads.
+    joint_grasp_batch_solver_t joint_grasp_batch_solver;
     Vector3 approach_dir_tool = -Vector3::UnitY();
     Scalar approach_distance = 0.1;
     Scalar target_pos_tol = 2e-2;

@@ -110,15 +110,17 @@ void bind_cuda_planner(nb::module_ &module) {
       .def("solve", &CudaMotionBatcher::solve, nb::arg("request"),
            nb::call_guard<nb::gil_scoped_release>());
   module.def(
-      "configure_cuda_motion",
+      "configure_cuda_pick_place",
       [](pick_place_config_t &config, int device) {
         config.direct.motion_solver = make_cuda_motion_solver(device);
         config.regrasp.motion_batch_solver = make_cuda_motion_batch_solver(device);
+        config.regrasp.joint_grasp_batch_solver = make_cuda_joint_grasp_batch_solver(device);
       },
       nb::arg("config"), nb::arg("device") = 0,
-      "Solves the motion calls of a pick-and-place configuration on one GPU: "
-      "direct planning batches the calls of concurrent planner threads, and "
-      "regrasp planning runs its batched algorithm.");
+      "Plans on one GPU: direct planning batches the motion calls of "
+      "concurrent planner threads, and regrasp planning runs its batched "
+      "algorithm with motion calls and grasp-recovery joint grasps as GPU "
+      "batches.");
 }
 } // namespace stacking_core::python
 #endif

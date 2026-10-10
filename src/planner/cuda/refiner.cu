@@ -2,6 +2,7 @@
 #include "cull.cuh"
 #include "../../cuda/runtime.hpp"
 #include "assembly.cuh"
+#include "joint_lane.cuh"
 #include "lane.cuh"
 #include "refiner.hpp"
 
@@ -277,7 +278,40 @@ struct GraspLaneRunner::storage_t {
   Buffer<grasp_force_feature_t> features;
   Buffer<grasp_force_contact_t> contacts;
   Buffer<grasp_force_job_t> force_jobs;
+  Buffer<joint_lane_state_t> joint_lanes;
+  Buffer<joint_problem_t> joint_problems;
+  Buffer<float> joint_variables;
   round_view_t view{};
+  joint_lanes_t joint{};
+
+  // Prepares the batch with joint lanes at their starting variables; the
+  // next evaluation fills buffer 0 of every lane.
+  void prepare_joint(grasp_batch_t const& batch, std::span<int const> lane_problems,
+                     std::span<joint_problem_t const> joints, std::span<float const> variables,
+                     scene_data_t scene, cuda_body_t* bodies, cudaStream_t stream) {
+    std::size_t const count = lane_problems.size();
+    std::vector<cuda_pose_t> const poses(count);
+    std::vector<float> const openings(count, 0.f);
+    prepare(batch, lane_problems, poses, openings, scene, bodies, stream);
+    std::vector<joint_problem_t> const joint_values(joints.begin(), joints.end());
+    std::vector<float> const variable_values(variables.begin(), variables.end());
+    joint_lanes.resize(count);
+    joint = {joint_lanes.get(), upload_all(joint_problems, joint_values, stream),
+             view.lane_problem, view.lanes, batch.solve.row_stride, static_cast<int>(count)};
+    launch_joint_init(joint, upload_all(joint_variables, variable_values, stream), stream);
+  }
+
+  // A joint round: propose, evaluate, advance, and the unfinished count.
+  void joint_round(grasp_batch_t const& batch, joint_solve_params_t const& params,
+                   cudaStream_t stream) {
+    int const threads = 128;
+    launch_joint_propose(joint, params, stream);
+    evaluate(batch, stream);
+    launch_joint_advance(joint, params, stream);
+    check(cudaMemsetAsync(view.active, 0, sizeof(int), stream), "joint active count");
+    count_kernel<<<(view.lanes.count + threads - 1) / threads, threads, 0, stream>>>(view);
+    launched("joint active count");
+  }
 
   // Uploads the batch and its lanes and initializes every lane at its grasp.
   void prepare(grasp_batch_t const& batch, std::span<int const> lane_problems,
@@ -438,6 +472,107 @@ int GraspLaneRunner::solve(grasp_batch_t const& batch, std::span<int const> lane
     outcomes[l] = {lanes[l].frame_from_grasp, lanes[l].opening, lanes[l].total_iters,
                    lanes[l].alm_rounds};
   return rounds;
+}
+
+int GraspLaneRunner::solve_joint(grasp_batch_t const& batch, std::span<int const> lane_problem,
+                                 std::span<joint_problem_t const> joints,
+                                 joint_solve_params_t const& params,
+                                 std::span<float const> variables, scene_data_t scene,
+                                 cuda_body_t* bodies, cudaStream_t stream,
+                                 std::vector<joint_lane_outcome_t>& outcomes) {
+  storage_t& s = *storage_;
+  s.prepare_joint(batch, lane_problem, joints, variables, scene, bodies, stream);
+  s.evaluate(batch, stream);
+  launch_joint_start(s.joint, params, stream);
+
+  cudaGraph_t graph = nullptr;
+  cudaGraphExec_t exec = nullptr;
+  check(cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal), "capture joint round");
+  s.joint_round(batch, params, stream);
+  check(cudaStreamEndCapture(stream, &graph), "capture joint round");
+  check(cudaGraphInstantiate(&exec, graph, 0), "instantiate joint round");
+  int rounds = 0, active = 1;
+  constexpr int rounds_per_check = 8;
+  while (active > 0) {
+    for (int k = 0; k < rounds_per_check; ++k)
+      check(cudaGraphLaunch(exec, stream), "launch joint round");
+    rounds += rounds_per_check;
+    check(cudaMemcpyAsync(&active, s.active.get(), sizeof(int), cudaMemcpyDeviceToHost, stream),
+          "joint active count");
+    check(cudaStreamSynchronize(stream), "joint rounds");
+  }
+  cudaGraphExecDestroy(exec);
+  cudaGraphDestroy(graph);
+
+  std::vector<joint_lane_state_t> const lanes = s.joint_lanes.download(stream);
+  outcomes.resize(lanes.size());
+  for (std::size_t l = 0; l < lanes.size(); ++l) {
+    std::copy(lanes[l].x, lanes[l].x + joint_max_dim, outcomes[l].variables);
+    outcomes[l].total_iters = lanes[l].total_iters;
+    outcomes[l].alm_rounds = lanes[l].alm_rounds;
+  }
+  return rounds;
+}
+
+std::vector<joint_device_evaluation_t>
+GraspLaneRunner::evaluate_joint(grasp_batch_t const& batch, std::span<int const> lane_problem,
+                                std::span<joint_problem_t const> joints,
+                                std::span<float const> variables, scene_data_t scene,
+                                cuda_body_t* bodies, cudaStream_t stream) {
+  storage_t& s = *storage_;
+  s.prepare_joint(batch, lane_problem, joints, variables, scene, bodies, stream);
+  s.evaluate(batch, stream);
+  std::vector<grasp_value_t> const values = s.values.download(stream);
+  std::vector<grasp_row_t> const rows = s.lane_rows.download(stream);
+  std::vector<joint_lane_state_t> const lanes = s.joint_lanes.download(stream);
+  std::size_t const stride = batch.solve.row_stride;
+  std::vector<joint_device_evaluation_t> out(lane_problem.size());
+  for (std::size_t l = 0; l < lane_problem.size(); ++l) {
+    joint_problem_t const& joint = joints[lane_problem[l]];
+    int const dof = joint.chain.dof, dim = joint.phases * dof + 1;
+    joint_lane_state_t const& lane = lanes[l];
+    // The grasp map of evaluate_joint: phase-0 joints through the grasp
+    // Jacobian, the opening directly.
+    auto mapped = [&](mat_t<7> const& v, std::vector<float>& target) {
+      for (int c = 0; c < dim; ++c) {
+        float sum = 0.f;
+        if (c < dof)
+          for (int r = 0; r < 6; ++r)
+            sum += lane.grasp_jac[0].v[r * robot_max_dof + c] * v.v[r];
+        else if (c == dof)
+          sum = v.v[6];
+        target.push_back(sum);
+      }
+    };
+    grasp_value_t const& value = values[2 * l];
+    joint_device_evaluation_t& e = out[l];
+    e.objective = value.objective;
+    e.score = value.score;
+    mapped(value.grad, e.grad);
+    int const row_count = batch.problems[lane_problem[l]].row_count;
+    for (int r = 0; r < row_count; ++r) {
+      grasp_row_t const& row = rows[2 * l * stride + r];
+      e.c_ineq.push_back(row.value);
+      mapped(row.jac, e.jac_ineq);
+    }
+    int const L = joint.limit_count;
+    for (int p = 0; p < joint.phases; ++p)
+      for (int k = 0; k < 2 * L; ++k) {
+        joint_limit_t const& limit = joint.limits[k % L];
+        int const variable = (p == 0 ? 0 : dof + 1 + (p - 1) * dof) + limit.index;
+        float const position = limit.coefficient * lane.x[variable] + limit.offset;
+        e.c_ineq.push_back(k < L ? position - limit.upper : limit.lower - position);
+        for (int c = 0; c < dim; ++c)
+          e.jac_ineq.push_back(c == variable ? (k < L ? limit.coefficient : -limit.coefficient)
+                                             : 0.f);
+      }
+    if (joint.phases > 1)
+      for (int r = 0; r < 2; ++r) {
+        e.c_eq.push_back(lane.eq[0][r]);
+        e.jac_eq.insert(e.jac_eq.end(), lane.eq_jac[0][r], lane.eq_jac[0][r] + dim);
+      }
+  }
+  return out;
 }
 
 std::vector<grasp_device_evaluation_t>

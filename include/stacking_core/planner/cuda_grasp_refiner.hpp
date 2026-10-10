@@ -46,10 +46,27 @@ namespace stacking_core {
       grasp_generation_config_t const& config,
       cuda_grasp_refinement_profile_t* profile = nullptr);
 
+    // Runs solve_joint_grasp for every problem as GPU lanes in lockstep, in
+    // FP32: the robot kinematics, the pose-space evaluation above, the
+    // joint-limit and consistency rows, and the trust-region ALM step stay
+    // on the device. The device's force term is the cone_admm force whatever
+    // config.force.solver says. Each result is decided by the FP64 CPU
+    // evaluation of its final variables with config as given, so it means
+    // what solve_joint_grasp returns. Problems have at most two phases and a
+    // robot of at most eight degrees of freedom.
+    [[nodiscard]] std::vector<joint_grasp_result_t> solve_joint(
+      std::span<joint_grasp_problem_t const> problems,
+      grasp_generation_config_t const& config,
+      cuda_grasp_refinement_profile_t* profile = nullptr);
+
   private:
     class Impl;
     std::unique_ptr<Impl> impl_;
     friend struct cuda_grasp_refiner_access_t;
   };
+
+  // A joint_grasp_batch_solver_t backed by one CudaGraspRefiner's
+  // solve_joint; batches from several threads run one after another.
+  [[nodiscard]] joint_grasp_batch_solver_t make_cuda_joint_grasp_batch_solver(int device = 0);
 
 }  // namespace stacking_core
