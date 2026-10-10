@@ -29,13 +29,13 @@ __device__ inline void hand_kinematics(grasp_hand_t const& hand,
     float const q = link.position + link.rate * opening;
     vec_t const axis = vec(link.axis[0], link.axis[1], link.axis[2]);
     cuda_pose_t motion;
-    if (link.type == grasp_joint_e::revolute) {
+    if (link.type == chain_joint_e::revolute) {
       float const s = sinf(0.5f * q);
       motion.value[3] = s * axis(0);
       motion.value[4] = s * axis(1);
       motion.value[5] = s * axis(2);
       motion.value[6] = cosf(0.5f * q);
-    } else if (link.type == grasp_joint_e::prismatic) {
+    } else if (link.type == chain_joint_e::prismatic) {
       motion.value[0] = q * axis(0);
       motion.value[1] = q * axis(1);
       motion.value[2] = q * axis(2);
@@ -45,10 +45,10 @@ __device__ inline void hand_kinematics(grasp_hand_t const& hand,
     vec_t const lever = position(poses[i]) - position(poses[parent]);
     angular[i] = angular[parent];
     linear[i] = linear[parent] + cross(angular[parent], lever);
-    if (link.type != grasp_joint_e::fixed) {
+    if (link.type != chain_joint_e::fixed) {
       vec_t const axis_in_frame =
           rotation(poses[parent]) * (rotation(link.parent_from_child) * axis);
-      if (link.type == grasp_joint_e::revolute)
+      if (link.type == chain_joint_e::revolute)
         angular[i] = angular[i] + axis_in_frame * link.rate;
       else
         linear[i] = linear[i] + axis_in_frame * link.rate;

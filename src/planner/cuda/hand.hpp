@@ -9,12 +9,12 @@ namespace stacking_core::cuda_detail {
 inline constexpr int grasp_hand_max_links = 16;
 inline constexpr int grasp_hand_max_bodies = 16;
 
-enum class grasp_joint_e : int { fixed, revolute, prismatic };
+enum class chain_joint_e : int { fixed, revolute, prismatic };
 
 struct grasp_hand_link_t {
   // An earlier link, or -1 for the root.
   int parent = -1;
-  grasp_joint_e type = grasp_joint_e::fixed;
+  chain_joint_e type = chain_joint_e::fixed;
   cuda_pose_t parent_from_child;
   float axis[3] = {};
   // The joint position is affine in the opening: position + rate * opening.

@@ -3,6 +3,7 @@
 #include <stacking_core/planner/motion.hpp>
 
 #include "collision_alm.hpp"
+#include "motion_detail.hpp"
 #include "profile_timer.hpp"
 
 #include <Eigen/Cholesky>
@@ -25,35 +26,15 @@ namespace stacking_core {
 
     using planner_detail::collision_alm_state_t;
     using planner_detail::collision_key_t;
+    using motion_detail::grasped_collision_boundary;
+    using motion_detail::joint_bounds_t;
+    using motion_detail::make_joint_bounds;
+    using motion_detail::path_evaluation_t;
+    using motion_detail::planning_mode_e;
 
     constexpr int bt_max = 20;
     constexpr Scalar bt_shrink = 0.5;
     constexpr Scalar bt_grow = 1.5;
-    constexpr int grasped_collision_boundary = 3;
-
-    enum class planning_mode_e {
-      free,
-      grasped,
-    };
-
-    struct joint_bounds_t {
-      Eigen::VectorXd lower;
-      Eigen::VectorXd upper;
-      std::vector<bool> full_revolution;
-      bool valid = true;
-    };
-
-    struct path_evaluation_t {
-      Scalar cost = 0.0;
-      Eigen::VectorXd grad;
-      Scalar max_collision_violation = 0.0;
-      EntityId collision_first;
-      EntityId collision_second;
-      int collision_sample = -1;
-      Scalar collision_gap = 0.0;
-      Scalar collision_margin = 0.0;
-      std::map<collision_key_t, Scalar> collision_violations;
-    };
 
     struct moving_body_t {
       BodyInstance body;
@@ -159,55 +140,6 @@ namespace stacking_core {
         config.ik_tol > 0.0;
     }
 
-    joint_bounds_t make_joint_bounds(KinematicModel const& model) {
-      Eigen::Index const dof =
-        static_cast<Eigen::Index>(model.degreeOfFreedomCount());
-      joint_bounds_t bounds {
-        .lower = Eigen::VectorXd::Constant(
-          dof, -std::numeric_limits<Scalar>::infinity()),
-        .upper = Eigen::VectorXd::Constant(
-          dof, std::numeric_limits<Scalar>::infinity()),
-        .full_revolution =
-          std::vector<bool>(static_cast<std::size_t>(dof), false),
-        .valid = true,
-      };
-      Eigen::VectorXd const zero = Eigen::VectorXd::Zero(dof);
-      for (std::size_t i = 0; i < model.jointCount(); ++i) {
-        kinematic_joint_t const& joint = model.joint(i);
-        if (!joint.limit.has_value()) {
-          continue;
-        }
-        std::optional<std::size_t> const dof_index =
-          model.degreeOfFreedomIndex(joint.id);
-        if (!dof_index.has_value()) {
-          bounds.valid = false;
-          continue;
-        }
-        Eigen::Index const index = static_cast<Eigen::Index>(*dof_index);
-        Scalar const offset = model.jointPosition(joint.id, zero);
-        Eigen::VectorXd unit = zero;
-        unit(index) = 1.0;
-        Scalar const multiplier = model.jointPosition(joint.id, unit) - offset;
-        if (std::abs(multiplier) <= std::numeric_limits<Scalar>::epsilon()) {
-          bounds.valid = false;
-          continue;
-        }
-        Scalar lower = (joint.limit->lower - offset) / multiplier;
-        Scalar upper = (joint.limit->upper - offset) / multiplier;
-        if (lower > upper) {
-          std::swap(lower, upper);
-        }
-        bounds.lower(index) = std::max(bounds.lower(index), lower);
-        bounds.upper(index) = std::min(bounds.upper(index), upper);
-      }
-      for (Eigen::Index i = 0; i < dof; ++i) {
-        bounds.valid = bounds.valid && bounds.lower(i) <= bounds.upper(i);
-        bounds.full_revolution[static_cast<std::size_t>(i)] =
-          std::isfinite(bounds.lower(i)) && std::isfinite(bounds.upper(i)) &&
-          bounds.upper(i) - bounds.lower(i) >= 2.0 * std::numbers::pi - 1e-9;
-      }
-      return bounds;
-    }
 
     Eigen::VectorXd clamp(
       Eigen::VectorXd positions, joint_bounds_t const& bounds) {
@@ -1240,6 +1172,80 @@ namespace stacking_core {
     }
 
   }  // namespace
+
+  namespace motion_detail {
+
+  joint_bounds_t make_joint_bounds(KinematicModel const& model) {
+      Eigen::Index const dof =
+        static_cast<Eigen::Index>(model.degreeOfFreedomCount());
+      joint_bounds_t bounds {
+        .lower = Eigen::VectorXd::Constant(
+          dof, -std::numeric_limits<Scalar>::infinity()),
+        .upper = Eigen::VectorXd::Constant(
+          dof, std::numeric_limits<Scalar>::infinity()),
+        .full_revolution =
+          std::vector<bool>(static_cast<std::size_t>(dof), false),
+        .valid = true,
+      };
+      Eigen::VectorXd const zero = Eigen::VectorXd::Zero(dof);
+      for (std::size_t i = 0; i < model.jointCount(); ++i) {
+        kinematic_joint_t const& joint = model.joint(i);
+        if (!joint.limit.has_value()) {
+          continue;
+        }
+        std::optional<std::size_t> const dof_index =
+          model.degreeOfFreedomIndex(joint.id);
+        if (!dof_index.has_value()) {
+          bounds.valid = false;
+          continue;
+        }
+        Eigen::Index const index = static_cast<Eigen::Index>(*dof_index);
+        Scalar const offset = model.jointPosition(joint.id, zero);
+        Eigen::VectorXd unit = zero;
+        unit(index) = 1.0;
+        Scalar const multiplier = model.jointPosition(joint.id, unit) - offset;
+        if (std::abs(multiplier) <= std::numeric_limits<Scalar>::epsilon()) {
+          bounds.valid = false;
+          continue;
+        }
+        Scalar lower = (joint.limit->lower - offset) / multiplier;
+        Scalar upper = (joint.limit->upper - offset) / multiplier;
+        if (lower > upper) {
+          std::swap(lower, upper);
+        }
+        bounds.lower(index) = std::max(bounds.lower(index), lower);
+        bounds.upper(index) = std::min(bounds.upper(index), upper);
+      }
+      for (Eigen::Index i = 0; i < dof; ++i) {
+        bounds.valid = bounds.valid && bounds.lower(i) <= bounds.upper(i);
+        bounds.full_revolution[static_cast<std::size_t>(i)] =
+          std::isfinite(bounds.lower(i)) && std::isfinite(bounds.upper(i)) &&
+          bounds.upper(i) - bounds.lower(i) >= 2.0 * std::numbers::pi - 1e-9;
+      }
+      return bounds;
+    }
+
+    path_evaluation_t evaluate_motion_path(
+      SceneView const& scene, motion_robot_t const& robot,
+      std::optional<attachment_t> const& attachment,
+      motion_planning_config_t const& config,
+      std::vector<Eigen::VectorXd> const& path, Eigen::VectorXd const& q_init,
+      Eigen::VectorXd const& q_goal, pose_t const& tool_goal,
+      planner_detail::collision_alm_state_t const* alm) {
+      solver_context_t const context {
+        .scene = scene,
+        .robot = robot,
+        .config = config,
+        .mode = attachment.has_value() ? planning_mode_e::grasped : planning_mode_e::free,
+        .attachment = attachment,
+        .bounds = make_joint_bounds(robot.initial_state.model()),
+        .scene_bounds = make_scene_bounds(scene),
+        .profile = nullptr,
+      };
+      return evaluate_path(context, path, q_init, q_goal, tool_goal, alm);
+    }
+
+  }  // namespace motion_detail
 
   motion_result_t solve_free_motion(
     free_motion_problem_t const& problem, motion_planning_config_t const& config,

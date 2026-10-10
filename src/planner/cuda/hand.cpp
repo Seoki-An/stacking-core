@@ -33,9 +33,9 @@ grasp_hand_t pack_grasp_hand(gripper_model_t const& gripper) {
         }
       }
       packed.type = joint->type == joint_type_e::revolute
-          ? grasp_joint_e::revolute
-          : joint->type == joint_type_e::prismatic ? grasp_joint_e::prismatic
-                                                   : grasp_joint_e::fixed;
+          ? chain_joint_e::revolute
+          : joint->type == joint_type_e::prismatic ? chain_joint_e::prismatic
+                                                   : chain_joint_e::fixed;
       packed.parent_from_child = pack_pose(joint->parent_from_child_zero);
       for (int k = 0; k < 3; ++k) {
         packed.axis[k] = pack_scalar(joint->axis[k]);
