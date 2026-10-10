@@ -2,6 +2,8 @@
 
 #include <stacking_core/planner/pick_place.hpp>
 
+#include <nanobind/stl/function.h>
+#include <nanobind/stl/optional.h>
 #include <nanobind/stl/pair.h>
 #include <nanobind/stl/variant.h>
 #include <nanobind/stl/vector.h>
@@ -64,7 +66,8 @@ void bind_planner_pick_place(nb::module_ &module) {
       .def_rw("grasp_steps", &regrasp_config_t::grasp_steps)
       .def_rw("yaw_samples", &regrasp_config_t::yaw_samples)
       .def_rw("max_candidates", &regrasp_config_t::max_candidates)
-      .def_rw("worker_count", &regrasp_config_t::worker_count);
+      .def_rw("worker_count", &regrasp_config_t::worker_count)
+      .def_rw("motion_batch_solver", &regrasp_config_t::motion_batch_solver);
 
   nb::class_<pick_place_config_t>(module, "PickPlaceConfig")
       .def(nb::init<>())

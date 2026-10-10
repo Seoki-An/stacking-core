@@ -17,6 +17,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace stacking_core {
@@ -281,435 +282,561 @@ namespace stacking_core {
       return motion.trajectory.samples.back().frame_from_target;
     }
 
-    regrasp_leg_t solve_pick_leg(
-      regrasp_problem_t const& problem, phase_scene_t const& handoff,
-      grasp_candidate_t const& initial_candidate, regrasp_config_t const& config,
-      detail::motion_site_t site) {
-      regrasp_leg_t last;
-      grasp_candidate_t candidate = initial_candidate;
+    // A pick or place leg: one grasp at one handoff pose. The robot acquires
+    // the target in the first phase and releases it in the second: pick, then
+    // handoff for a pick leg; handoff, then place for a place leg.
+    struct leg_t {
+      bool pick = true;
+      phase_scene_t const* first = nullptr;
+      phase_scene_t const* second = nullptr;
+      grasp_candidate_t candidate;
+      // Joint subgoals from grasp recovery for the grasp phase and the
+      // handoff, or empty without recovery.
       std::vector<Eigen::VectorXd> recovered_positions;
+      pose_t grasp_first;
+      pose_t grasp_second;
+      std::array<planning_stage_e, 4> stages;
+    };
+
+    // The leg of a candidate, or nullopt with failure set when grasp recovery
+    // fails.
+    std::optional<leg_t> make_leg(
+      regrasp_problem_t const& problem, phase_scene_t const& handoff,
+      grasp_candidate_t const& initial_candidate, bool pick,
+      regrasp_config_t const& config, planner_failure_t& failure) {
+      phase_scene_t const& grasp_phase = pick ? problem.pick : problem.place;
+      leg_t leg {
+        .pick = pick,
+        .first = pick ? &problem.pick : &handoff,
+        .second = pick ? &handoff : &problem.place,
+        .candidate = initial_candidate,
+        .recovered_positions = {},
+        .grasp_first = {},
+        .grasp_second = {},
+        .stages = pick
+          ? std::array {planning_stage_e::pick_approach, planning_stage_e::pick_retreat,
+                        planning_stage_e::handoff_place, planning_stage_e::handoff_retreat}
+          : std::array {planning_stage_e::handoff_approach, planning_stage_e::handoff_pick,
+                        planning_stage_e::place_approach, planning_stage_e::place_retreat},
+      };
       if (config.joint_grasp_recovery) {
         if (!problem.gripper.has_value()) {
-          last.failure = {.code = "missing_recovery_gripper",
-                          .message = "joint grasp recovery requires a gripper", .retryable = false};
-          return last;
+          failure = {.code = "missing_recovery_gripper",
+                     .message = "joint grasp recovery requires a gripper", .retryable = false};
+          return std::nullopt;
         }
         auto recovered = detail::resolve_grasp_with_recovery(
-          {problem.pick, handoff}, problem.robot, *problem.gripper, candidate,
-          config.inverse_kinematics, config.grasp_generation, last.failure);
+          {grasp_phase, handoff}, problem.robot, *problem.gripper, leg.candidate,
+          config.inverse_kinematics, config.grasp_generation, failure);
         if (!recovered.has_value()) {
-          if (last.failure.retryable) last.failure.code =
-            last.failure.code == "grasp_ik_first_phase"
-              ? "regrasp_pick_ik_recovery" : "regrasp_ac_ik_recovery";
-          return last;
+          if (failure.retryable) failure.code =
+            failure.code == "grasp_ik_first_phase"
+              ? (pick ? "regrasp_pick_ik_recovery" : "regrasp_place_ik_recovery")
+              : (pick ? "regrasp_ac_ik_recovery" : "regrasp_bc_ik_recovery");
+          return std::nullopt;
         }
-        candidate = recovered->grasp;
-        recovered_positions = recovered->positions;
+        leg.candidate = recovered->grasp;
+        leg.recovered_positions = recovered->positions;
       }
-      BodyInstance const& pick_target =
-        problem.pick.scene.body(problem.pick.target);
+      BodyInstance const& grasp_target = grasp_phase.scene.body(grasp_phase.target);
       BodyInstance const& handoff_target = handoff.scene.body(handoff.target);
       pose_t const body_from_grasp = compose(
-        inverse(pick_target.frameFromBody()), candidate.grasp.frame_from_grasp);
-      pose_t const grasp_pick = candidate.grasp.frame_from_grasp;
-      pose_t const grasp_handoff =
-        compose(handoff_target.frameFromBody(), body_from_grasp);
+        inverse(grasp_target.frameFromBody()), leg.candidate.grasp.frame_from_grasp);
+      pose_t const grasp_handoff = compose(handoff_target.frameFromBody(), body_from_grasp);
+      leg.grasp_first = pick ? leg.candidate.grasp.frame_from_grasp : grasp_handoff;
+      leg.grasp_second = pick ? grasp_handoff : leg.candidate.grasp.frame_from_grasp;
+      return leg;
+    }
+
+    constexpr std::array<Scalar, 4> approach_scales {1.0, 0.75, 0.5, 0.25};
+
+    // One approach scale of a leg: up to four motion calls, each starting
+    // where the previous one ended.
+    struct leg_attempt_t {
+      leg_t const* leg = nullptr;
+      int scale = 0;
+      // The next motion call, or 4 once the attempt succeeded.
+      int stage = 0;
+      pose_t approach_first;
+      pose_t approach_second;
+      std::array<trajectory_t, 4> trajectories;
+      Eigen::VectorXd q_acquire;
+      Eigen::VectorXd q_release;
+      attachment_t attachment;
+      bool done = false;
+      regrasp_leg_t out;
+    };
+
+    leg_attempt_t start_attempt(
+      leg_t const& leg, int scale_index, regrasp_config_t const& config) {
+      Scalar const scale = approach_scales[static_cast<std::size_t>(scale_index)];
       Vector3 const approach_axis = config.approach_dir_tool.normalized();
+      leg_attempt_t attempt {.leg = &leg, .scale = scale_index};
+      attempt.approach_first = leg.grasp_first;
+      attempt.approach_first.position += scale * config.approach_distance *
+        (config.scene_approach
+          ? detail::scene_approach_direction(*leg.first, config.minimum_approach_up_component)
+          : transform_vector(leg.grasp_first, approach_axis));
+      attempt.approach_second = leg.grasp_second;
+      attempt.approach_second.position += scale * config.approach_distance *
+        (config.scene_approach
+          ? detail::scene_approach_direction(*leg.second, config.minimum_approach_up_component)
+          : transform_vector(leg.grasp_second, approach_axis));
+      attempt.out.score = leg.candidate.score;
+      return attempt;
+    }
 
-      std::array<Scalar, 4> const scales {1.0, 0.75, 0.5, 0.25};
-      for (std::size_t scale_index = 0; scale_index < scales.size(); ++scale_index) {
-        Scalar const scale = scales[scale_index];
-        site.scale = static_cast<int>(scale_index);
-        pose_t approach_pick = grasp_pick;
-        approach_pick.position += scale * config.approach_distance *
-          (config.scene_approach
-            ? detail::scene_approach_direction(problem.pick, config.minimum_approach_up_component)
-            : transform_vector(grasp_pick, approach_axis));
-        pose_t approach_handoff = grasp_handoff;
-        approach_handoff.position += scale * config.approach_distance *
-          (config.scene_approach
-            ? detail::scene_approach_direction(handoff, config.minimum_approach_up_component)
-            : transform_vector(grasp_handoff, approach_axis));
+    // The attempt's next motion call.
+    motion_request_t attempt_request(
+      leg_attempt_t const& attempt, regrasp_problem_t const& problem,
+      regrasp_config_t const& config) {
+      leg_t const& leg = *attempt.leg;
+      motion_robot_t const& robot = problem.robot;
+      bool const recovery = config.joint_grasp_recovery;
+      // The grasp phase's subgoal is first in the recovered positions.
+      Eigen::VectorXd const* subgoal_first = recovery
+        ? &leg.recovered_positions[leg.pick ? 0 : 1] : nullptr;
+      Eigen::VectorXd const* subgoal_second = recovery
+        ? &leg.recovered_positions[leg.pick ? 1 : 0] : nullptr;
+      auto approach = [&](pose_t const& tool_pose, Eigen::VectorXd const* subgoal, int steps) {
+        return subgoal != nullptr
+          ? detail::subgoal_waypoint(robot, tool_pose, *subgoal, steps, config.motion)
+          : tool_waypoint(robot, tool_pose, steps);
+      };
+      Eigen::VectorXd const q_home = robot.initial_state.positions();
+      Scalar const opening = leg.candidate.grasp.opening;
+      switch (attempt.stage) {
+      case 0:
+        return {free_motion_problem_t {
+                  .scene = leg.first->scene,
+                  .robot = robot_at(robot, q_home, robot.gripper_opening),
+                  .waypoints =
+                    {
+                      approach(attempt.approach_first, subgoal_first, config.move_steps),
+                      tool_waypoint(robot, leg.grasp_first, config.grasp_steps),
+                    },
+                },
+                config.motion};
+      case 1:
+        return {grasped_motion_problem_t {
+                  .scene = leg.first->scene,
+                  .robot = robot_at(robot, attempt.q_acquire, opening),
+                  .attachment = attempt.attachment,
+                  .waypoints = {approach(attempt.approach_first, subgoal_first, config.grasp_steps)},
+                },
+                config.motion};
+      case 2: {
+        attachment_t attachment = attempt.attachment;
+        attachment.body = leg.second->target;
+        return {grasped_motion_problem_t {
+                  .scene = leg.second->scene,
+                  .robot = robot_at(
+                    robot, attempt.trajectories[1].samples.back().robot.positions, opening),
+                  .attachment = attachment,
+                  .waypoints =
+                    {
+                      approach(attempt.approach_second, subgoal_second, config.move_steps),
+                      tool_waypoint(robot, leg.grasp_second, config.grasp_steps),
+                    },
+                },
+                config.motion};
+      }
+      default:
+        return {free_motion_problem_t {
+                  .scene = leg.second->scene,
+                  .robot = robot_at(robot, attempt.q_release, robot.gripper_opening),
+                  .waypoints =
+                    {
+                      approach(attempt.approach_second, subgoal_second, config.grasp_steps),
+                      joint_waypoint(q_home, config.move_steps),
+                    },
+                },
+                config.motion};
+      }
+    }
 
-        regrasp_leg_t leg;
-        leg.score = candidate.score;
-        Eigen::VectorXd const q_home = problem.robot.initial_state.positions();
-        motion_result_t approach = detail::solve_motion_at(
-          site, planning_stage_e::pick_approach,
-          free_motion_problem_t {
-            .scene = problem.pick.scene,
-            .robot =
-              robot_at(problem.robot, q_home, problem.robot.gripper_opening),
-            .waypoints =
-              {
-                (config.joint_grasp_recovery ? detail::subgoal_waypoint(problem.robot, approach_pick, recovered_positions[0], config.move_steps, config.motion) : tool_waypoint(problem.robot, approach_pick, config.move_steps)),
-                tool_waypoint(problem.robot, grasp_pick, config.grasp_steps),
-              },
-          },
-          config.motion);
-        if (approach.status != solve_status_e::success) {
-          leg.status = approach.status;
-          leg.failure =
-            stage_failure(planning_stage_e::pick_approach, approach);
-          last = std::move(leg);
-          continue;
-        }
-        set_static_target(approach.trajectory, pick_target.frameFromBody());
-        Eigen::VectorXd const q_pick = endpoint(approach);
-        attachment_t const pick_attachment =
-          attachment_at(problem.pick, problem.robot, q_pick);
-
-        motion_result_t retreat = detail::solve_motion_at(
-          site, planning_stage_e::pick_retreat,
-          grasped_motion_problem_t {
-            .scene = problem.pick.scene,
-            .robot = robot_at(problem.robot, q_pick, candidate.grasp.opening),
-            .attachment = pick_attachment,
-            .waypoints = {(config.joint_grasp_recovery ? detail::subgoal_waypoint(problem.robot, approach_pick, recovered_positions[0], config.grasp_steps, config.motion) : tool_waypoint(
-              problem.robot, approach_pick, config.grasp_steps))},
-          },
-          config.motion);
-        if (retreat.status != solve_status_e::success) {
-          leg.status = retreat.status;
-          leg.failure = stage_failure(planning_stage_e::pick_retreat, retreat);
-          last = std::move(leg);
-          continue;
-        }
-
-        attachment_t handoff_attachment = pick_attachment;
-        handoff_attachment.body = handoff.target;
-        motion_result_t handoff_place = detail::solve_motion_at(
-          site, planning_stage_e::handoff_place,
-          grasped_motion_problem_t {
-            .scene = handoff.scene,
-            .robot = robot_at(
-              problem.robot, endpoint(retreat), candidate.grasp.opening),
-            .attachment = handoff_attachment,
-            .waypoints =
-              {
-                (config.joint_grasp_recovery ? detail::subgoal_waypoint(problem.robot, approach_handoff, recovered_positions[1], config.move_steps, config.motion) : tool_waypoint(
-                  problem.robot, approach_handoff, config.move_steps)),
-                tool_waypoint(problem.robot, grasp_handoff, config.grasp_steps),
-              },
-          },
-          config.motion);
-        std::optional<pose_t> const released_target =
-          terminal_target(handoff_place);
+    // Advances the attempt by the result of its next motion call.
+    void advance_attempt(
+      leg_attempt_t& attempt, motion_result_t motion,
+      regrasp_problem_t const& problem, regrasp_config_t const& config) {
+      leg_t const& leg = *attempt.leg;
+      planning_stage_e const stage = leg.stages[static_cast<std::size_t>(attempt.stage)];
+      pose_t const& first_target = leg.first->scene.body(leg.first->target).frameFromBody();
+      pose_t const& second_target = leg.second->scene.body(leg.second->target).frameFromBody();
+      auto fail = [&](solve_status_e status) {
+        attempt.out.status = status;
+        attempt.out.failure = stage_failure(stage, motion);
+        attempt.done = true;
+      };
+      if (attempt.stage == 2) {
+        std::optional<pose_t> const released_target = terminal_target(motion);
         if (
-          handoff_place.status != solve_status_e::success ||
-          !released_target.has_value() ||
-          !pose_close(
-            *released_target, handoff_target.frameFromBody(), config)) {
-          leg.status = handoff_place.status == solve_status_e::success
-            ? solve_status_e::infeasible
-            : handoff_place.status;
-          leg.failure =
-            stage_failure(planning_stage_e::handoff_place, handoff_place);
-          if (config.joint_grasp_recovery && handoff_place.status == solve_status_e::success) {
-            leg.failure.code = "regrasp_handoff_target_boundary";
-            leg.failure.retryable = true;
-            leg.failure.message = released_target
-              ? "target boundary mismatch: position_error=" + std::to_string((released_target->position - handoff_target.frameFromBody().position).norm())
+          motion.status != solve_status_e::success || !released_target.has_value() ||
+          !pose_close(*released_target, second_target, config)) {
+          fail(motion.status == solve_status_e::success ? solve_status_e::infeasible
+                                                        : motion.status);
+          if (config.joint_grasp_recovery && motion.status == solve_status_e::success) {
+            attempt.out.failure.code = leg.pick ? "regrasp_handoff_target_boundary"
+                                                : "regrasp_place_target_boundary";
+            attempt.out.failure.retryable = leg.pick;
+            attempt.out.failure.message = released_target
+              ? "target boundary mismatch: position_error=" + std::to_string((released_target->position - second_target.position).norm())
                 + " m (limit=" + std::to_string(config.target_pos_tol) + "), rotation_error="
-                + std::to_string(released_target->orientation.angularDistance(handoff_target.frameFromBody().orientation))
+                + std::to_string(released_target->orientation.angularDistance(second_target.orientation))
                 + " rad (limit=" + std::to_string(config.target_rot_tol) + ")"
               : "motion returned no terminal target pose";
           }
-          last = std::move(leg);
-          continue;
+          return;
         }
-        Eigen::VectorXd const q_release = endpoint(handoff_place);
+      } else if (motion.status != solve_status_e::success) {
+        fail(motion.status);
+        return;
+      }
+      switch (attempt.stage) {
+      case 0:
+        set_static_target(motion.trajectory, first_target);
+        attempt.q_acquire = endpoint(motion);
+        attempt.attachment = attachment_at(*leg.first, problem.robot, attempt.q_acquire);
+        break;
+      case 2:
+        attempt.q_release = endpoint(motion);
+        break;
+      case 3:
+        set_static_target(motion.trajectory, second_target);
+        break;
+      default:
+        break;
+      }
+      attempt.trajectories[static_cast<std::size_t>(attempt.stage)] = std::move(motion.trajectory);
+      if (++attempt.stage < 4) {
+        return;
+      }
+      std::array<motion_mode_e, 4> const modes {
+        motion_mode_e::free, motion_mode_e::attached, motion_mode_e::attached,
+        motion_mode_e::free};
+      for (std::size_t i = 0; i < 4; ++i) {
+        attempt.out.segments.push_back(plan_segment_t {
+          .stage = leg.stages[i],
+          .mode = modes[i],
+          .trajectory = std::move(attempt.trajectories[i]),
+        });
+      }
+      attempt.out.events = {
+        grasp_event_t {
+          .event = grasp_event_e::acquire,
+          .segment_index = 0,
+          .sample_index = attempt.out.segments[0].trajectory.samples.size() - 1,
+          .grasp =
+            grasp_t {
+              .frame_from_grasp = tool_pose_at(problem.robot, attempt.q_acquire),
+              .opening = leg.candidate.grasp.opening,
+            },
+        },
+        grasp_event_t {
+          .event = grasp_event_e::release,
+          .segment_index = 2,
+          .sample_index = attempt.out.segments[2].trajectory.samples.size() - 1,
+          .grasp =
+            grasp_t {
+              .frame_from_grasp = tool_pose_at(problem.robot, attempt.q_release),
+              .opening = leg.candidate.grasp.opening,
+            },
+        },
+      };
+      attempt.out.feasible = true;
+      attempt.out.status = solve_status_e::success;
+      attempt.done = true;
+    }
 
-        motion_result_t handoff_retreat = detail::solve_motion_at(
-          site, planning_stage_e::handoff_retreat,
-          free_motion_problem_t {
-            .scene = handoff.scene,
-            .robot =
-              robot_at(problem.robot, q_release, problem.robot.gripper_opening),
-            .waypoints =
-              {
-                (config.joint_grasp_recovery ? detail::subgoal_waypoint(problem.robot, approach_handoff, recovered_positions[1], config.grasp_steps, config.motion) : tool_waypoint(
-                  problem.robot, approach_handoff, config.grasp_steps)),
-                joint_waypoint(q_home, config.move_steps),
-              },
-          },
-          config.motion);
-        if (handoff_retreat.status != solve_status_e::success) {
-          leg.status = handoff_retreat.status;
-          leg.failure =
-            stage_failure(planning_stage_e::handoff_retreat, handoff_retreat);
-          last = std::move(leg);
-          continue;
+    motion_result_t solve_request_at(
+      detail::motion_site_t const& site, planning_stage_e stage,
+      motion_request_t const& request) {
+      return std::visit(
+        [&](auto const& problem) {
+          return detail::solve_motion_at(site, stage, problem, request.config);
+        },
+        request.problem);
+    }
+
+    // A leg on the calling thread: approach scales in turn until one
+    // succeeds.
+    regrasp_leg_t solve_leg(
+      regrasp_problem_t const& problem, phase_scene_t const& handoff,
+      grasp_candidate_t const& candidate, bool pick, regrasp_config_t const& config,
+      detail::motion_site_t site) {
+      regrasp_leg_t last;
+      std::optional<leg_t> const leg =
+        make_leg(problem, handoff, candidate, pick, config, last.failure);
+      if (!leg.has_value()) {
+        return last;
+      }
+      for (int scale = 0; scale < static_cast<int>(approach_scales.size()); ++scale) {
+        site.scale = scale;
+        leg_attempt_t attempt = start_attempt(*leg, scale, config);
+        while (!attempt.done) {
+          motion_result_t motion = solve_request_at(
+            site, leg->stages[static_cast<std::size_t>(attempt.stage)],
+            attempt_request(attempt, problem, config));
+          advance_attempt(attempt, std::move(motion), problem, config);
         }
-        set_static_target(
-          handoff_retreat.trajectory, handoff_target.frameFromBody());
-
-        leg.segments = {
-          plan_segment_t {
-            .stage = planning_stage_e::pick_approach,
-            .mode = motion_mode_e::free,
-            .trajectory = std::move(approach.trajectory),
-          },
-          plan_segment_t {
-            .stage = planning_stage_e::pick_retreat,
-            .mode = motion_mode_e::attached,
-            .trajectory = std::move(retreat.trajectory),
-          },
-          plan_segment_t {
-            .stage = planning_stage_e::handoff_place,
-            .mode = motion_mode_e::attached,
-            .trajectory = std::move(handoff_place.trajectory),
-          },
-          plan_segment_t {
-            .stage = planning_stage_e::handoff_retreat,
-            .mode = motion_mode_e::free,
-            .trajectory = std::move(handoff_retreat.trajectory),
-          },
-        };
-        leg.events = {
-          grasp_event_t {
-            .event = grasp_event_e::acquire,
-            .segment_index = 0,
-            .sample_index = leg.segments[0].trajectory.samples.size() - 1,
-            .grasp =
-              grasp_t {
-                .frame_from_grasp = tool_pose_at(problem.robot, q_pick),
-                .opening = candidate.grasp.opening,
-              },
-          },
-          grasp_event_t {
-            .event = grasp_event_e::release,
-            .segment_index = 2,
-            .sample_index = leg.segments[2].trajectory.samples.size() - 1,
-            .grasp =
-              grasp_t {
-                .frame_from_grasp = tool_pose_at(problem.robot, q_release),
-                .opening = candidate.grasp.opening,
-              },
-          },
-        };
-        leg.feasible = true;
-        leg.status = solve_status_e::success;
-        return leg;
+        if (attempt.out.feasible) {
+          return std::move(attempt.out);
+        }
+        last = std::move(attempt.out);
       }
       return last;
     }
 
-    regrasp_leg_t solve_place_leg(
-      regrasp_problem_t const& problem, phase_scene_t const& handoff,
-      grasp_candidate_t const& initial_candidate, regrasp_config_t const& config,
-      detail::motion_site_t site) {
-      regrasp_leg_t last;
-      grasp_candidate_t candidate = initial_candidate;
-      std::vector<Eigen::VectorXd> recovered_positions;
-      if (config.joint_grasp_recovery) {
-        if (!problem.gripper.has_value()) {
-          last.failure = {.code = "missing_recovery_gripper",
-                          .message = "joint grasp recovery requires a gripper", .retryable = false};
-          return last;
-        }
-        auto recovered = detail::resolve_grasp_with_recovery(
-          {problem.place, handoff}, problem.robot, *problem.gripper, candidate,
-          config.inverse_kinematics, config.grasp_generation, last.failure);
-        if (!recovered.has_value()) {
-          if (last.failure.retryable) last.failure.code =
-            last.failure.code == "grasp_ik_first_phase"
-              ? "regrasp_place_ik_recovery" : "regrasp_bc_ik_recovery";
-          return last;
-        }
-        candidate = recovered->grasp;
-        recovered_positions = recovered->positions;
-      }
-      BodyInstance const& handoff_target = handoff.scene.body(handoff.target);
-      BodyInstance const& place_target =
-        problem.place.scene.body(problem.place.target);
-      pose_t const body_from_grasp = compose(
-        inverse(place_target.frameFromBody()),
-        candidate.grasp.frame_from_grasp);
-      pose_t const grasp_handoff =
-        compose(handoff_target.frameFromBody(), body_from_grasp);
-      pose_t const grasp_place = candidate.grasp.frame_from_grasp;
-      Vector3 const approach_axis = config.approach_dir_tool.normalized();
-
-      std::array<Scalar, 4> const scales {1.0, 0.75, 0.5, 0.25};
-      for (std::size_t scale_index = 0; scale_index < scales.size(); ++scale_index) {
-        Scalar const scale = scales[scale_index];
-        site.scale = static_cast<int>(scale_index);
-        pose_t approach_handoff = grasp_handoff;
-        approach_handoff.position += scale * config.approach_distance *
-          (config.scene_approach
-            ? detail::scene_approach_direction(handoff, config.minimum_approach_up_component)
-            : transform_vector(grasp_handoff, approach_axis));
-        pose_t approach_place = grasp_place;
-        approach_place.position += scale * config.approach_distance *
-          (config.scene_approach
-            ? detail::scene_approach_direction(problem.place, config.minimum_approach_up_component)
-            : transform_vector(grasp_place, approach_axis));
-
-        regrasp_leg_t leg;
-        leg.score = candidate.score;
-        Eigen::VectorXd const q_home = problem.robot.initial_state.positions();
-        motion_result_t handoff_approach = detail::solve_motion_at(
-          site, planning_stage_e::handoff_approach,
-          free_motion_problem_t {
-            .scene = handoff.scene,
-            .robot =
-              robot_at(problem.robot, q_home, problem.robot.gripper_opening),
-            .waypoints =
-              {
-                (config.joint_grasp_recovery ? detail::subgoal_waypoint(problem.robot, approach_handoff, recovered_positions[1], config.move_steps, config.motion) : tool_waypoint(
-                  problem.robot, approach_handoff, config.move_steps)),
-                tool_waypoint(problem.robot, grasp_handoff, config.grasp_steps),
-              },
-          },
-          config.motion);
-        if (handoff_approach.status != solve_status_e::success) {
-          leg.status = handoff_approach.status;
-          leg.failure =
-            stage_failure(planning_stage_e::handoff_approach, handoff_approach);
-          last = std::move(leg);
-          continue;
-        }
-        set_static_target(
-          handoff_approach.trajectory, handoff_target.frameFromBody());
-        Eigen::VectorXd const q_handoff = endpoint(handoff_approach);
-        attachment_t const handoff_attachment =
-          attachment_at(handoff, problem.robot, q_handoff);
-
-        motion_result_t handoff_pick = detail::solve_motion_at(
-          site, planning_stage_e::handoff_pick,
-          grasped_motion_problem_t {
-            .scene = handoff.scene,
-            .robot =
-              robot_at(problem.robot, q_handoff, candidate.grasp.opening),
-            .attachment = handoff_attachment,
-            .waypoints = {(config.joint_grasp_recovery ? detail::subgoal_waypoint(problem.robot, approach_handoff, recovered_positions[1], config.grasp_steps, config.motion) : tool_waypoint(
-              problem.robot, approach_handoff, config.grasp_steps))},
-          },
-          config.motion);
-        if (handoff_pick.status != solve_status_e::success) {
-          leg.status = handoff_pick.status;
-          leg.failure =
-            stage_failure(planning_stage_e::handoff_pick, handoff_pick);
-          last = std::move(leg);
-          continue;
-        }
-
-        attachment_t place_attachment = handoff_attachment;
-        place_attachment.body = problem.place.target;
-        motion_result_t place_approach = detail::solve_motion_at(
-          site, planning_stage_e::place_approach,
-          grasped_motion_problem_t {
-            .scene = problem.place.scene,
-            .robot = robot_at(
-              problem.robot, endpoint(handoff_pick), candidate.grasp.opening),
-            .attachment = place_attachment,
-            .waypoints =
-              {
-                (config.joint_grasp_recovery ? detail::subgoal_waypoint(problem.robot, approach_place, recovered_positions[0], config.move_steps, config.motion) : tool_waypoint(problem.robot, approach_place, config.move_steps)),
-                tool_waypoint(problem.robot, grasp_place, config.grasp_steps),
-              },
-          },
-          config.motion);
-        std::optional<pose_t> const released_target =
-          terminal_target(place_approach);
-        if (
-          place_approach.status != solve_status_e::success ||
-          !released_target.has_value() ||
-          !pose_close(*released_target, place_target.frameFromBody(), config)) {
-          leg.status = place_approach.status == solve_status_e::success
-            ? solve_status_e::infeasible
-            : place_approach.status;
-          leg.failure =
-            stage_failure(planning_stage_e::place_approach, place_approach);
-          if (config.joint_grasp_recovery && place_approach.status == solve_status_e::success) {
-            leg.failure.code = "regrasp_place_target_boundary";
-            leg.failure.retryable = false;
-            leg.failure.message = released_target
-              ? "target boundary mismatch: position_error=" + std::to_string((released_target->position - place_target.frameFromBody().position).norm())
-                + " m (limit=" + std::to_string(config.target_pos_tol) + "), rotation_error="
-                + std::to_string(released_target->orientation.angularDistance(place_target.frameFromBody().orientation))
-                + " rad (limit=" + std::to_string(config.target_rot_tol) + ")"
-              : "motion returned no terminal target pose";
+    // Adds one handoff pose's legs to result, as the CPU algorithm does
+    // after each pose. True when the result is final: a leg found the
+    // problem invalid, or max_candidates pairs were found.
+    bool add_handoff_legs(
+      plan_result_t& result, std::vector<regrasp_leg_t> const& pick_legs,
+      std::vector<regrasp_leg_t> const& place_legs, regrasp_config_t const& config) {
+      result.timings.motion_candidates += pick_legs.size() + place_legs.size();
+      for (auto const* legs : {&pick_legs, &place_legs}) {
+        for (regrasp_leg_t const& leg : *legs) {
+          if (leg.status == solve_status_e::invalid_problem) {
+            result.status = solve_status_e::invalid_problem;
+            result.candidates.clear();
+            result.selected_index = std::nullopt;
+            result.failure = leg.failure;
+            return true;
           }
-          last = std::move(leg);
-          continue;
+          if (
+            !leg.feasible && result.failure.code == "regrasp_motion_infeasible" &&
+            !leg.failure.code.empty()) {
+            result.failure = leg.failure;
+          }
         }
-        Eigen::VectorXd const q_place = endpoint(place_approach);
-
-        motion_result_t place_retreat = detail::solve_motion_at(
-          site, planning_stage_e::place_retreat,
-          free_motion_problem_t {
-            .scene = problem.place.scene,
-            .robot =
-              robot_at(problem.robot, q_place, problem.robot.gripper_opening),
-            .waypoints =
-              {
-                (config.joint_grasp_recovery ? detail::subgoal_waypoint(problem.robot, approach_place, recovered_positions[0], config.grasp_steps, config.motion) : tool_waypoint(
-                  problem.robot, approach_place, config.grasp_steps)),
-                joint_waypoint(q_home, config.move_steps),
-              },
-          },
-          config.motion);
-        if (place_retreat.status != solve_status_e::success) {
-          leg.status = place_retreat.status;
-          leg.failure =
-            stage_failure(planning_stage_e::place_retreat, place_retreat);
-          last = std::move(leg);
-          continue;
-        }
-        set_static_target(
-          place_retreat.trajectory, place_target.frameFromBody());
-
-        leg.segments = {
-          plan_segment_t {
-            .stage = planning_stage_e::handoff_approach,
-            .mode = motion_mode_e::free,
-            .trajectory = std::move(handoff_approach.trajectory),
-          },
-          plan_segment_t {
-            .stage = planning_stage_e::handoff_pick,
-            .mode = motion_mode_e::attached,
-            .trajectory = std::move(handoff_pick.trajectory),
-          },
-          plan_segment_t {
-            .stage = planning_stage_e::place_approach,
-            .mode = motion_mode_e::attached,
-            .trajectory = std::move(place_approach.trajectory),
-          },
-          plan_segment_t {
-            .stage = planning_stage_e::place_retreat,
-            .mode = motion_mode_e::free,
-            .trajectory = std::move(place_retreat.trajectory),
-          },
-        };
-        leg.events = {
-          grasp_event_t {
-            .event = grasp_event_e::acquire,
-            .segment_index = 0,
-            .sample_index = leg.segments[0].trajectory.samples.size() - 1,
-            .grasp =
-              grasp_t {
-                .frame_from_grasp = tool_pose_at(problem.robot, q_handoff),
-                .opening = candidate.grasp.opening,
-              },
-          },
-          grasp_event_t {
-            .event = grasp_event_e::release,
-            .segment_index = 2,
-            .sample_index = leg.segments[2].trajectory.samples.size() - 1,
-            .grasp =
-              grasp_t {
-                .frame_from_grasp = tool_pose_at(problem.robot, q_place),
-                .opening = candidate.grasp.opening,
-              },
-          },
-        };
-        leg.feasible = true;
-        leg.status = solve_status_e::success;
-        return leg;
       }
-      return last;
+
+      std::vector<std::pair<std::size_t, std::size_t>> pairs;
+      for (std::size_t i = 0; i < pick_legs.size(); ++i) {
+        for (std::size_t j = 0; j < place_legs.size(); ++j) {
+          if (pick_legs[i].feasible && place_legs[j].feasible) {
+            pairs.emplace_back(i, j);
+          }
+        }
+      }
+      std::sort(pairs.begin(), pairs.end(), [&](auto const& a, auto const& b) {
+        return pick_legs[a.first].score + place_legs[a.second].score >
+          pick_legs[b.first].score + place_legs[b.second].score;
+      });
+      for (auto const& [pick_index, place_index] : pairs) {
+        regrasp_leg_t const& pick_leg = pick_legs[pick_index];
+        regrasp_leg_t const& place_leg = place_legs[place_index];
+        plan_candidate_t candidate;
+        candidate.score = pick_leg.score + place_leg.score;
+        candidate.segments = pick_leg.segments;
+        candidate.segments.insert(
+          candidate.segments.end(), place_leg.segments.begin(),
+          place_leg.segments.end());
+        candidate.grasp_events = pick_leg.events;
+        for (grasp_event_t event : place_leg.events) {
+          event.segment_index += pick_leg.segments.size();
+          candidate.grasp_events.push_back(std::move(event));
+        }
+        result.candidates.push_back(std::move(candidate));
+        if (
+          result.candidates.size() >=
+          static_cast<std::size_t>(config.max_candidates)) {
+          result.status = solve_status_e::success;
+          result.selected_index = 0;
+          result.failure = {};
+          return true;
+        }
+      }
+      return false;
+    }
+
+    detail::motion_site_t leg_site(
+      MotionTrace* trace, std::size_t candidate, int handoff) {
+      return detail::motion_site_t {
+        .trace = trace,
+        .planner = motion_planner_e::regrasp,
+        .candidate = static_cast<int>(candidate),
+        .handoff = handoff,
+        .scale = 0,
+        .solver = nullptr,
+      };
+    }
+
+    // The CPU algorithm: handoff poses in order, each pose's legs on planner
+    // threads.
+    void solve_handoffs_in_turn(
+      plan_result_t& result, regrasp_problem_t const& problem,
+      std::vector<regrasp_pose_t> const& poses, regrasp_config_t const& config,
+      MotionTrace* trace) {
+      std::size_t const pick_count = problem.pick_grasps.size();
+      for (std::size_t h = 0; h < poses.size(); ++h) {
+        phase_scene_t const handoff =
+          phase_with_target_pose(problem.handoff, poses[h].frame_from_body);
+        std::vector<regrasp_leg_t> pick_legs(pick_count);
+        std::vector<regrasp_leg_t> place_legs(problem.place_grasps.size());
+        detail::planner_parallel_for(
+          pick_count + problem.place_grasps.size(), config.worker_count,
+          [&](std::size_t i) {
+            bool const pick = i < pick_count;
+            std::size_t const index = pick ? i : i - pick_count;
+            (pick ? pick_legs : place_legs)[index] = solve_leg(
+              problem, handoff, (pick ? problem.pick_grasps : problem.place_grasps)[index],
+              pick, config, leg_site(trace, index, static_cast<int>(h)));
+          });
+        if (add_handoff_legs(result, pick_legs, place_legs, config)) {
+          return;
+        }
+      }
+    }
+
+    // The batched algorithm. Every approach scale of every admitted leg
+    // starts at once, and each batch solves the next motion call of every
+    // attempt still needed. A leg's outcome is its smallest succeeding
+    // scale, or its last scale's failure, and handoff poses are added to the
+    // result in order, so the result equals the CPU algorithm's for the same
+    // motion results. Grasp recovery is CPU work per leg and handoff pose, so
+    // with it a pose is admitted only once every earlier pose is added;
+    // without it every pose is admitted at once.
+    void solve_handoffs_batched(
+      plan_result_t& result, regrasp_problem_t const& problem,
+      std::vector<regrasp_pose_t> const& poses, regrasp_config_t const& config,
+      MotionTrace* trace) {
+      std::size_t const pick_count = problem.pick_grasps.size();
+      std::size_t const leg_count = pick_count + problem.place_grasps.size();
+      std::size_t const scale_count = approach_scales.size();
+      std::size_t const window = config.joint_grasp_recovery ? 1 : poses.size();
+      std::vector<phase_scene_t> handoffs;
+      handoffs.reserve(poses.size());
+      for (regrasp_pose_t const& pose : poses) {
+        handoffs.push_back(phase_with_target_pose(problem.handoff, pose.frame_from_body));
+      }
+      // Leg k is candidate k % leg_count, pick candidates first, at handoff
+      // pose k / leg_count; its attempts are k * scale_count + s.
+      std::size_t const total = poses.size() * leg_count;
+      std::vector<std::optional<leg_t>> legs(total);
+      std::vector<regrasp_leg_t> outcomes(total);
+      std::vector<leg_attempt_t> attempts(total * scale_count);
+      std::vector<bool> cancelled(attempts.size(), false);
+      auto pick_of = [&](std::size_t k) { return k % leg_count < pick_count; };
+      auto index_of = [&](std::size_t k) {
+        return pick_of(k) ? k % leg_count : k % leg_count - pick_count;
+      };
+      std::size_t admitted = 0;
+      std::size_t committed = 0;
+      // Builds the legs of the poses within the window; a failed recovery
+      // leaves the leg's attempts done.
+      auto admit = [&]() {
+        std::size_t const end = std::min(poses.size(), committed + window);
+        if (end <= admitted) {
+          return;
+        }
+        std::size_t const first = admitted * leg_count;
+        detail::planner_parallel_for(
+          (end - admitted) * leg_count, config.worker_count, [&](std::size_t i) {
+            std::size_t const k = first + i;
+            bool const pick = pick_of(k);
+            legs[k] = make_leg(
+              problem, handoffs[k / leg_count],
+              (pick ? problem.pick_grasps : problem.place_grasps)[index_of(k)], pick,
+              config, outcomes[k].failure);
+          });
+        for (std::size_t k = first; k < end * leg_count; ++k) {
+          for (std::size_t s = 0; s < scale_count; ++s) {
+            if (legs[k].has_value()) {
+              attempts[k * scale_count + s] = start_attempt(*legs[k], static_cast<int>(s), config);
+            } else {
+              attempts[k * scale_count + s].done = true;
+            }
+          }
+        }
+        admitted = end;
+      };
+      // Whether leg k's outcome is known: its smallest succeeding scale, or
+      // its last scale's failure once all failed.
+      auto settled = [&](std::size_t k) {
+        if (!legs[k].has_value()) {
+          return true;
+        }
+        leg_attempt_t const* scales = &attempts[k * scale_count];
+        for (std::size_t s = 0; s < scale_count; ++s) {
+          if (!scales[s].done) {
+            return false;
+          }
+          if (scales[s].out.feasible) {
+            outcomes[k] = scales[s].out;
+            return true;
+          }
+        }
+        outcomes[k] = scales[scale_count - 1].out;
+        return true;
+      };
+
+      while (true) {
+        admit();
+        // Cancel the scales above a leg's smallest success.
+        for (std::size_t k = committed * leg_count; k < admitted * leg_count; ++k) {
+          bool success = false;
+          for (std::size_t s = 0; s < scale_count; ++s) {
+            std::size_t const a = k * scale_count + s;
+            cancelled[a] = cancelled[a] || success;
+            success = success || (attempts[a].done && attempts[a].out.feasible);
+          }
+        }
+        bool added = false;
+        while (committed < admitted) {
+          bool ready = true;
+          for (std::size_t k = committed * leg_count; k < (committed + 1) * leg_count; ++k) {
+            ready = ready && settled(k);
+          }
+          if (!ready) {
+            break;
+          }
+          auto first = outcomes.begin() + static_cast<std::ptrdiff_t>(committed * leg_count);
+          std::vector<regrasp_leg_t> const pick_legs(first, first + static_cast<std::ptrdiff_t>(pick_count));
+          std::vector<regrasp_leg_t> const place_legs(
+            first + static_cast<std::ptrdiff_t>(pick_count), first + static_cast<std::ptrdiff_t>(leg_count));
+          if (add_handoff_legs(result, pick_legs, place_legs, config)) {
+            return;
+          }
+          ++committed;
+          added = true;
+        }
+        if (committed == poses.size()) {
+          return;
+        }
+        if (added) {
+          continue;
+        }
+
+        std::vector<std::size_t> live;
+        std::vector<motion_request_t> requests;
+        for (std::size_t a = committed * leg_count * scale_count;
+             a < admitted * leg_count * scale_count; ++a) {
+          if (!attempts[a].done && !cancelled[a]) {
+            live.push_back(a);
+            requests.push_back(attempt_request(attempts[a], problem, config));
+          }
+        }
+        std::vector<motion_result_t> motions = config.motion_batch_solver(requests);
+        for (std::size_t i = 0; i < live.size(); ++i) {
+          leg_attempt_t& attempt = attempts[live[i]];
+          std::size_t const k = live[i] / scale_count;
+          if (trace != nullptr) {
+            trace->add(motion_call_t {
+              .planner = motion_planner_e::regrasp,
+              .candidate = static_cast<int>(index_of(k)),
+              .handoff = static_cast<int>(k / leg_count),
+              .scale = attempt.scale,
+              .stage = attempt.leg->stages[static_cast<std::size_t>(attempt.stage)],
+              .problem = requests[i].problem,
+              .config = requests[i].config,
+              .result = motions[i],
+              .profile = {},
+            });
+          }
+          advance_attempt(attempt, std::move(motions[i]), problem, config);
+        }
+      }
     }
 
     bool valid_phase(phase_scene_t const& phase) {
@@ -886,111 +1013,10 @@ namespace stacking_core {
     result.timings.grasp_candidates =
       problem.pick_grasps.size() + problem.place_grasps.size();
     planner_clock_t::time_point const motion_start = planner_clock_t::now();
-    for (regrasp_pose_t const& pose : poses.poses) {
-      int const handoff_index = static_cast<int>(&pose - poses.poses.data());
-      phase_scene_t const handoff =
-        phase_with_target_pose(problem.handoff, pose.frame_from_body);
-      std::vector<regrasp_leg_t> pick_legs(problem.pick_grasps.size());
-      std::vector<regrasp_leg_t> place_legs(problem.place_grasps.size());
-      std::size_t const pick_count = problem.pick_grasps.size();
-      detail::planner_parallel_for(
-        pick_count + problem.place_grasps.size(), config.worker_count,
-        [&](std::size_t i) {
-          if (i < pick_count) {
-            pick_legs[i] = solve_pick_leg(
-              problem, handoff, problem.pick_grasps[i], config,
-              detail::motion_site_t {
-                .trace = trace,
-                .planner = motion_planner_e::regrasp,
-                .candidate = static_cast<int>(i),
-                .handoff = handoff_index});
-          } else {
-            std::size_t const place_index = i - pick_count;
-            place_legs[place_index] = solve_place_leg(
-              problem, handoff, problem.place_grasps[place_index], config,
-              detail::motion_site_t {
-                .trace = trace,
-                .planner = motion_planner_e::regrasp,
-                .candidate = static_cast<int>(place_index),
-                .handoff = handoff_index});
-          }
-        });
-      result.timings.motion_candidates += pick_legs.size() + place_legs.size();
-
-      for (regrasp_leg_t const& leg : pick_legs) {
-        if (leg.status == solve_status_e::invalid_problem) {
-          result.status = solve_status_e::invalid_problem;
-          result.candidates.clear();
-          result.selected_index = std::nullopt;
-          result.failure = leg.failure;
-          result.timings.trajectory_optimization_seconds =
-            elapsed_seconds(motion_start);
-          result.timings.total_seconds = elapsed_seconds(total_start);
-          return result;
-        }
-        if (
-          !leg.feasible && result.failure.code == "regrasp_motion_infeasible" &&
-          !leg.failure.code.empty()) {
-          result.failure = leg.failure;
-        }
-      }
-      for (regrasp_leg_t const& leg : place_legs) {
-        if (leg.status == solve_status_e::invalid_problem) {
-          result.status = solve_status_e::invalid_problem;
-          result.candidates.clear();
-          result.selected_index = std::nullopt;
-          result.failure = leg.failure;
-          result.timings.trajectory_optimization_seconds =
-            elapsed_seconds(motion_start);
-          result.timings.total_seconds = elapsed_seconds(total_start);
-          return result;
-        }
-        if (
-          !leg.feasible && result.failure.code == "regrasp_motion_infeasible" &&
-          !leg.failure.code.empty()) {
-          result.failure = leg.failure;
-        }
-      }
-
-      std::vector<std::pair<std::size_t, std::size_t>> pairs;
-      for (std::size_t i = 0; i < pick_legs.size(); ++i) {
-        for (std::size_t j = 0; j < place_legs.size(); ++j) {
-          if (pick_legs[i].feasible && place_legs[j].feasible) {
-            pairs.emplace_back(i, j);
-          }
-        }
-      }
-      std::sort(pairs.begin(), pairs.end(), [&](auto const& a, auto const& b) {
-        return pick_legs[a.first].score + place_legs[a.second].score >
-          pick_legs[b.first].score + place_legs[b.second].score;
-      });
-      for (auto const& [pick_index, place_index] : pairs) {
-        regrasp_leg_t& pick_leg = pick_legs[pick_index];
-        regrasp_leg_t& place_leg = place_legs[place_index];
-        plan_candidate_t candidate;
-        candidate.score = pick_leg.score + place_leg.score;
-        candidate.segments = pick_leg.segments;
-        candidate.segments.insert(
-          candidate.segments.end(), place_leg.segments.begin(),
-          place_leg.segments.end());
-        candidate.grasp_events = pick_leg.events;
-        for (grasp_event_t event : place_leg.events) {
-          event.segment_index += pick_leg.segments.size();
-          candidate.grasp_events.push_back(std::move(event));
-        }
-        result.candidates.push_back(std::move(candidate));
-        if (
-          result.candidates.size() >=
-          static_cast<std::size_t>(config.max_candidates)) {
-          result.status = solve_status_e::success;
-          result.selected_index = 0;
-          result.failure = {};
-          result.timings.trajectory_optimization_seconds =
-            elapsed_seconds(motion_start);
-          result.timings.total_seconds = elapsed_seconds(total_start);
-          return result;
-        }
-      }
+    if (config.motion_batch_solver) {
+      solve_handoffs_batched(result, problem, poses.poses, config, trace);
+    } else {
+      solve_handoffs_in_turn(result, problem, poses.poses, config, trace);
     }
     result.timings.trajectory_optimization_seconds =
       elapsed_seconds(motion_start);

@@ -62,39 +62,38 @@ __device__ inline motion_vector_t motion_pair_gradient(motion_pair_t const& pair
 }
 
 // One warp: the clearance penalty of every evaluated pair and the PHR term
-// of every key's deepest evaluated pair, at sample t. evaluated(i) tells
-// whether pair i has a query result; duals is null outside the ALM.
-// violations[k] receives each key's deepest violation, or -infinity when
-// none of its pairs was evaluated. All warp lanes return the sums.
-template <typename Evaluated>
+// of every key's deepest evaluated pair, at sample t. result(i) is pair i's
+// query result, or null when it was not evaluated; duals is null outside the
+// ALM. violations[k] receives each key's deepest violation, or -infinity
+// when none of its pairs was evaluated. All warp lanes return the sums.
+template <typename Result>
 __device__ motion_collision_t motion_collision_terms(
     motion_layout_t const& layout, motion_pair_t const* pairs, motion_key_t const* keys,
     int pair_count, int key_count, int t, int steps, motion_sample_t const& sample,
-    cuda_query_result_t const* results, Evaluated evaluated, float const* duals, float beta,
-    float* violations) {
+    Result result, float const* duals, float beta, float* violations) {
   unsigned const lane = threadIdx.x & 31;
   motion_weights_t const& w = layout.weights;
   float const dt = 1.f / steps;
   float const weight = dt * w.collision * (duals != nullptr ? 0.1f : 1.f);
   bool const target_sample = motion_target_sample(t, steps);
-  auto active = [&](int i) {
-    return (!pairs[i].target || target_sample) && evaluated(i);
+  auto active = [&](int i) -> cuda_query_result_t const* {
+    return !pairs[i].target || target_sample ? result(i) : nullptr;
   };
   motion_collision_t out;
   float max_violation = 0;
   int violation_pair = -1;
   for (int i = lane; i < pair_count; i += 32) {
-    if (!active(i))
+    cuda_query_result_t const* evaluated = active(i);
+    if (evaluated == nullptr)
       continue;
     motion_pair_t const& pair = pairs[i];
-    cuda_query_result_t const& result = results[i];
-    float const gap = result.gap;
+    float const gap = evaluated->gap;
     float const penetration = fmaxf(w.collision_margin - gap, 0.f);
     float const clamp = w.collision_penetration_clamp;
     float const pen_grad = clamp > 0.f ? fminf(penetration, clamp) : penetration;
     if (pen_grad > 0.f) {
       out.cost += weight * pen_grad * (penetration - 0.5f * pen_grad);
-      out.grad = out.grad - motion_pair_gradient(pair, sample, result.d_gap) * (weight * pen_grad);
+      out.grad = out.grad - motion_pair_gradient(pair, sample, evaluated->d_gap) * (weight * pen_grad);
     }
     float const violation = pair.feasibility_margin - gap;
     if (violation > max_violation) {
@@ -103,21 +102,25 @@ __device__ motion_collision_t motion_collision_terms(
     }
   }
   for (int k = lane; k < key_count; k += 32) {
-    int deepest = -1;
+    cuda_query_result_t const* deepest = nullptr;
+    int deepest_pair = -1;
     float c = -CUDART_INF_F;
-    for (int i = keys[k].begin; i < keys[k].end; ++i)
-      if (active(i) && pairs[i].feasibility_margin - results[i].gap > c) {
-        c = pairs[i].feasibility_margin - results[i].gap;
-        deepest = i;
+    for (int i = keys[k].begin; i < keys[k].end; ++i) {
+      cuda_query_result_t const* evaluated = active(i);
+      if (evaluated != nullptr && pairs[i].feasibility_margin - evaluated->gap > c) {
+        c = pairs[i].feasibility_margin - evaluated->gap;
+        deepest = evaluated;
+        deepest_pair = i;
       }
+    }
     violations[k] = c;
-    if (deepest < 0 || duals == nullptr)
+    if (deepest == nullptr || duals == nullptr)
       continue;
     float const lambda = duals[k];
     float const phr = fmaxf(0.f, lambda + beta * c);
     out.cost += (phr * phr - lambda * lambda) / (2.f * beta);
     if (phr > 0.f)
-      out.grad = out.grad - motion_pair_gradient(pairs[deepest], sample, results[deepest].d_gap) * phr;
+      out.grad = out.grad - motion_pair_gradient(pairs[deepest_pair], sample, deepest->d_gap) * phr;
   }
   out.cost = warp_sum(out.cost);
   for (int c = 0; c < robot_max_dof; ++c)

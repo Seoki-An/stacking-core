@@ -4,6 +4,7 @@
 #include <stacking_core/planner/inverse_kinematics.hpp>
 #include <stacking_core/planner/types.hpp>
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <variant>
@@ -119,6 +120,24 @@ namespace stacking_core {
     double ik_seconds = 0.0;
   };
 
+  // Solves one motion call in place of solve_free_motion or
+  // solve_grasped_motion, for example on a shared GPU. It may be called from
+  // several planner threads at once.
+  using motion_solver_t = std::function<motion_result_t(
+    std::variant<free_motion_problem_t, grasped_motion_problem_t> const& problem,
+    motion_planning_config_t const& config)>;
+
+  // One motion call: a free or grasped problem and its configuration.
+  struct motion_request_t {
+    std::variant<free_motion_problem_t, grasped_motion_problem_t> problem;
+    motion_planning_config_t config;
+  };
+
+  // Solves many independent motion calls at once, one result per request in
+  // order, for example as one GPU batch.
+  using motion_batch_solver_t = std::function<std::vector<motion_result_t>(
+    std::vector<motion_request_t> const& requests)>;
+
   [[nodiscard]] motion_result_t solve_free_motion(
     free_motion_problem_t const& problem,
     motion_planning_config_t const& config = {},
@@ -128,5 +147,10 @@ namespace stacking_core {
     grasped_motion_problem_t const& problem,
     motion_planning_config_t const& config = {},
     motion_profile_t* profile = nullptr);
+
+  // solve_free_motion or solve_grasped_motion for every request on planner
+  // threads: the CPU motion_batch_solver_t.
+  [[nodiscard]] std::vector<motion_result_t> solve_motion_batch(
+    std::vector<motion_request_t> const& requests, int worker_count = 0);
 
 }  // namespace stacking_core

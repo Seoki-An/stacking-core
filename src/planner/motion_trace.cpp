@@ -20,12 +20,18 @@ namespace stacking_core {
       template <typename Problem, typename Solve>
       motion_result_t solve_at(
         motion_site_t const& site, planning_stage_e stage, Problem const& problem,
-        motion_planning_config_t const& config, Solve solve) {
+        motion_planning_config_t const& config, Solve cpu_solve) {
+        auto solve = [&](motion_profile_t* profile) {
+          if (site.solver != nullptr && *site.solver) {
+            return (*site.solver)(problem, config);
+          }
+          return cpu_solve(problem, config, profile);
+        };
         if (site.trace == nullptr) {
-          return solve(problem, config, nullptr);
+          return solve(nullptr);
         }
         motion_profile_t profile;
-        motion_result_t result = solve(problem, config, &profile);
+        motion_result_t result = solve(&profile);
         site.trace->add(motion_call_t {
           .planner = site.planner,
           .candidate = site.candidate,

@@ -754,7 +754,8 @@ namespace stacking_core {
           detail::motion_site_t {
             .trace = trace,
             .planner = motion_planner_e::direct,
-            .candidate = static_cast<int>(i)});
+            .candidate = static_cast<int>(i),
+            .solver = &config.motion_solver});
         bool const accepted = result.status == solve_status_e::success;
         motion_results[i] = std::move(result);
         if (accepted) {
@@ -805,7 +806,8 @@ namespace stacking_core {
   plan_result_t solve_inhand(
     inhand_plan_problem_t const& problem, inhand_plan_config_t const& config,
     MotionTrace* trace) {
-    detail::motion_site_t site {.trace = trace, .planner = motion_planner_e::inhand};
+    detail::motion_site_t site {
+      .trace = trace, .planner = motion_planner_e::inhand, .solver = &config.motion_solver};
     if (!valid_inhand_config(config)) {
       return invalid_result(
         "invalid_inhand_config", "in-hand config is invalid");

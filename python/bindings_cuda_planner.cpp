@@ -5,6 +5,9 @@
 #include <nanobind/stl/vector.h>
 #include <stacking_core/planner/cuda_grasp_force.hpp>
 #include <stacking_core/planner/cuda_grasp_refiner.hpp>
+#include <stacking_core/planner/cuda_motion_solver.hpp>
+#include <stacking_core/planner/pick_place.hpp>
+#include <nanobind/stl/variant.h>
 
 namespace stacking_core::python {
 void bind_cuda_planner(nb::module_ &module) {
@@ -79,6 +82,43 @@ void bind_cuda_planner(nb::module_ &module) {
             return std::pair{std::move(results), profile};
           },
           nb::arg("items"), nb::arg("config"), nb::call_guard<nb::gil_scoped_release>());
+  nb::class_<cuda_motion_profile_t>(module, "CudaMotionProfile")
+      .def_ro("waves", &cuda_motion_profile_t::waves)
+      .def_ro("rounds", &cuda_motion_profile_t::rounds)
+      .def_ro("fallback_segments", &cuda_motion_profile_t::fallback_segments)
+      .def_ro("cpu_calls", &cuda_motion_profile_t::cpu_calls)
+      .def_ro("host_seconds", &cuda_motion_profile_t::host_seconds)
+      .def_ro("device_seconds", &cuda_motion_profile_t::device_seconds);
+  nb::class_<CudaMotionSolver>(module, "CudaMotionSolver")
+      .def(nb::init<int>(), nb::arg("device") = 0)
+      .def(
+          "solve_profiled",
+          [](CudaMotionSolver &solver, std::vector<motion_request_t> const &requests) {
+            cuda_motion_profile_t profile;
+            auto results = solver.solve(requests, &profile);
+            return std::pair{std::move(results), profile};
+          },
+          nb::arg("requests"), nb::call_guard<nb::gil_scoped_release>())
+      .def(
+          "solve",
+          [](CudaMotionSolver &solver, std::vector<motion_request_t> const &requests) {
+            return solver.solve(requests);
+          },
+          nb::arg("requests"), nb::call_guard<nb::gil_scoped_release>());
+  nb::class_<CudaMotionBatcher>(module, "CudaMotionBatcher")
+      .def(nb::init<int>(), nb::arg("device") = 0)
+      .def("solve", &CudaMotionBatcher::solve, nb::arg("request"),
+           nb::call_guard<nb::gil_scoped_release>());
+  module.def(
+      "configure_cuda_motion",
+      [](pick_place_config_t &config, int device) {
+        config.direct.motion_solver = make_cuda_motion_solver(device);
+        config.regrasp.motion_batch_solver = make_cuda_motion_batch_solver(device);
+      },
+      nb::arg("config"), nb::arg("device") = 0,
+      "Solves the motion calls of a pick-and-place configuration on one GPU: "
+      "direct planning batches the calls of concurrent planner threads, and "
+      "regrasp planning runs its batched algorithm.");
 }
 } // namespace stacking_core::python
 #endif

@@ -53,7 +53,8 @@ struct problem_t {
   LinkId tool;
 };
 
-inline problem_t make_problem(char const* urdf_path, bool grasped) {
+// spread moves the two cube obstacles that much farther from the arm.
+inline problem_t make_problem(char const* urdf_path, bool grasped, Scalar spread = 0.0) {
   UrdfModel const urdf = load_urdf_model(urdf_path);
   KinematicModel const& model = urdf.kinematics();
   LinkId const boom = model.findLink("cs_boom")->id, arm = model.findLink("cs_arm")->id,
@@ -78,9 +79,9 @@ inline problem_t make_problem(char const* urdf_path, bool grasped) {
   };
   add(1, plane_model(), pose_t{Vector3{0, 0, -0.5}, Quaternion::Identity()});
   add(10, cube(2, {Vector3::Zero()}, 0.5),
-      at(home.frameFromLink(boom).position + Vector3{0.9, 0.6, 0.0}));
+      at(home.frameFromLink(boom).position + Vector3{0.9 + spread, 0.6 + spread, 0.0}));
   add(11, cube(3, {Vector3::Zero(), Vector3{0.0, 0.0, 0.7}}, 0.35),
-      at(home.frameFromLink(arm).position + Vector3{0.2, -1.1, 0.3}));
+      at(home.frameFromLink(arm).position + Vector3{0.2, -1.1 - spread, 0.3}));
   pose_t const target_pose = home.frameFromLink(tool);
   add(20, cube(4, {Vector3::Zero()}, 0.3), target_pose);
   auto snapshot = std::make_shared<SceneSnapshot>(

@@ -50,6 +50,41 @@ namespace {
     };
   }
 
+  // The batched algorithm with the CPU motion solver against the CPU
+  // algorithm: equal results, bit for bit.
+  void require_batched_equal(
+    regrasp_problem_t const& problem, regrasp_config_t config) {
+    plan_result_t const cpu = solve_regrasp(problem, config);
+    config.motion_batch_solver = [](std::vector<motion_request_t> const& requests) {
+      return solve_motion_batch(requests);
+    };
+    plan_result_t const batched = solve_regrasp(problem, config);
+    require(batched.status == cpu.status);
+    require(batched.failure.code == cpu.failure.code);
+    require(batched.selected_index == cpu.selected_index);
+    require(batched.timings.motion_candidates == cpu.timings.motion_candidates);
+    require(batched.candidates.size() == cpu.candidates.size());
+    for (std::size_t c = 0; c < cpu.candidates.size(); ++c) {
+      plan_candidate_t const& a = cpu.candidates[c];
+      plan_candidate_t const& b = batched.candidates[c];
+      require(a.score == b.score && a.segments.size() == b.segments.size());
+      require(a.grasp_events.size() == b.grasp_events.size());
+      for (std::size_t e = 0; e < a.grasp_events.size(); ++e) {
+        require(a.grasp_events[e].segment_index == b.grasp_events[e].segment_index);
+        require(a.grasp_events[e].sample_index == b.grasp_events[e].sample_index);
+      }
+      for (std::size_t i = 0; i < a.segments.size(); ++i) {
+        require(a.segments[i].stage == b.segments[i].stage);
+        auto const& x = a.segments[i].trajectory.samples;
+        auto const& y = b.segments[i].trajectory.samples;
+        require(x.size() == y.size());
+        for (std::size_t t = 0; t < x.size(); ++t) {
+          require(x[t].robot.positions == y[t].robot.positions);
+        }
+      }
+    }
+  }
+
 }  // namespace
 
 int main() {
@@ -136,17 +171,25 @@ int main() {
   config.grasp_steps = 2;
   config.max_candidates = 1;
   config.motion.max_iters = 1;
-  plan_result_t const plan = solve_regrasp(
-    regrasp_problem_t {
-      .pick = make_phase(target_model, frame_from_target),
-      .handoff = make_phase(target_model, frame_from_target),
-      .place = make_phase(target_model, frame_from_target),
-      .robot = std::move(robot),
-      .pick_grasps = {pick_grasp},
-      .place_grasps = {place_grasp},
-      .handoff_position = handoff_position,
-    },
-    config);
+  regrasp_problem_t const problem {
+    .pick = make_phase(target_model, frame_from_target),
+    .handoff = make_phase(target_model, frame_from_target),
+    .place = make_phase(target_model, frame_from_target),
+    .robot = std::move(robot),
+    .pick_grasps = {pick_grasp},
+    .place_grasps = {place_grasp},
+    .handoff_position = handoff_position,
+  };
+  plan_result_t const plan = solve_regrasp(problem, config);
+  require_batched_equal(problem, config);
+  // Approach motions that fail at most handoff poses: every pose's legs,
+  // failed approach scales included, before the one pair found.
+  regrasp_config_t several = config;
+  several.max_candidates = 3;
+  several.approach_distance = 0.05;
+  plan_result_t const partial = solve_regrasp(problem, several);
+  require(partial.candidates.size() == 1 && partial.timings.motion_candidates == 16);
+  require_batched_equal(problem, several);
   require(plan.status == solve_status_e::success);
   require(plan.selected_candidate() != nullptr);
   require(plan.selected_candidate()->segments.size() == 8);
@@ -203,4 +246,5 @@ int main() {
     solve_regrasp(invalid_problem, invalid_motion_config);
   require(invalid_motion.status == solve_status_e::invalid_problem);
   require(invalid_motion.failure.code == "regrasp_pick_approach_motion");
+  require_batched_equal(invalid_problem, invalid_motion_config);
 }

@@ -2,12 +2,15 @@
 
 #include "collision_alm.hpp"
 
+#include <stacking_core/geometry/bounding_volume.hpp>
 #include <stacking_core/planner/motion.hpp>
 
 #include <Eigen/Cholesky>
 
 #include <map>
 #include <optional>
+#include <span>
+#include <unordered_map>
 #include <vector>
 
 namespace stacking_core::motion_detail {
@@ -32,6 +35,38 @@ namespace stacking_core::motion_detail {
   // spans a full turn wraps its differences.
   [[nodiscard]] joint_bounds_t make_joint_bounds(KinematicModel const& model);
 
+  using scene_bounds_t = std::unordered_map<EntityId, std::vector<BoundingVolume>>;
+
+  // Everything an evaluation needs besides the path, for one motion call.
+  struct solver_context_t {
+    SceneView const& scene;
+    motion_robot_t const& robot;
+    motion_planning_config_t const& config;
+    planning_mode_e mode;
+    std::optional<attachment_t> attachment;
+    joint_bounds_t bounds;
+    // Every scene geometry's frame-space bounds.
+    scene_bounds_t scene_bounds;
+    motion_profile_t* profile = nullptr;
+  };
+
+  // A segment ready to optimize: its initial path, ends and grasped terminal
+  // tool pose.
+  struct segment_setup_t {
+    std::vector<Eigen::VectorXd> path;
+    Eigen::VectorXd q_init;
+    Eigen::VectorXd q_goal;
+    pose_t tool_goal;
+  };
+
+  struct segment_result_t {
+    std::vector<Eigen::VectorXd> path;
+    std::vector<std::optional<pose_t>> target_path;
+    planner_solver_stats_t solver;
+    bool feasible = false;
+    planner_failure_t failure;
+  };
+
   struct path_evaluation_t {
     Scalar cost = 0.0;
     Eigen::VectorXd grad;
@@ -43,6 +78,36 @@ namespace stacking_core::motion_detail {
     Scalar collision_margin = 0.0;
     std::map<planner_detail::collision_key_t, Scalar> collision_violations;
   };
+
+  // One motion call as a resumable state. next_segment() resolves the next
+  // waypoint's goal and initializes its segment; after the segment's path is
+  // optimized, finish_segment() checks it with a final FP64 evaluation and
+  // advances. done is set on completion or failure; result then holds the
+  // call's result, as solve_free_motion or solve_grasped_motion returns it.
+  struct motion_call_state_t {
+    solver_context_t context;
+    std::span<motion_waypoint_t const> waypoints;
+    motion_result_t result;
+    std::size_t waypoint = 0;
+    Eigen::VectorXd q_initial;
+    bool done = false;
+  };
+
+  [[nodiscard]] motion_call_state_t start_motion_call(
+    SceneView const& scene, motion_robot_t const& robot,
+    std::span<motion_waypoint_t const> waypoints,
+    motion_planning_config_t const& config, std::optional<attachment_t> attachment,
+    motion_profile_t* profile = nullptr);
+
+  [[nodiscard]] std::optional<segment_setup_t> next_segment(motion_call_state_t& call);
+
+  void finish_segment(
+    motion_call_state_t& call, segment_setup_t const& setup,
+    std::vector<Eigen::VectorXd> path, int iters, bool converged, Scalar path_change);
+
+  // Optimizes the segment on the CPU, as solve_free_motion does, and
+  // advances the call.
+  void solve_segment_in_call(motion_call_state_t& call, segment_setup_t setup);
 
   // One evaluation of a segment's path, exactly as the motion solver
   // evaluates it: q_init and q_goal are the segment's ends, tool_goal the

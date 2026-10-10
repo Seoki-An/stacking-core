@@ -4,6 +4,7 @@
 
 #include "collision_alm.hpp"
 #include "motion_detail.hpp"
+#include "parallel.hpp"
 #include "profile_timer.hpp"
 
 #include <Eigen/Cholesky>
@@ -16,6 +17,7 @@
 #include <span>
 #include <sstream>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -32,6 +34,10 @@ namespace stacking_core {
     using motion_detail::path_evaluation_t;
     using motion_detail::planning_mode_e;
     using motion_detail::segment_lane_t;
+    using motion_detail::scene_bounds_t;
+    using motion_detail::segment_result_t;
+    using motion_detail::segment_setup_t;
+    using motion_detail::solver_context_t;
 
     constexpr int bt_max = 20;
     constexpr Scalar bt_shrink = 0.5;
@@ -47,26 +53,7 @@ namespace stacking_core {
       Eigen::RowVectorXd d_gap;
     };
 
-    struct segment_result_t {
-      std::vector<Eigen::VectorXd> path;
-      std::vector<std::optional<pose_t>> target_path;
-      planner_solver_stats_t solver;
-      bool feasible = false;
-      planner_failure_t failure;
-    };
 
-    using scene_bounds_t = std::unordered_map<EntityId, std::vector<BoundingVolume>>;
-
-    struct solver_context_t {
-      SceneView const& scene;
-      motion_robot_t const& robot;
-      motion_planning_config_t const& config;
-      planning_mode_e mode;
-      std::optional<attachment_t> attachment;
-      joint_bounds_t bounds;
-      scene_bounds_t scene_bounds;
-      motion_profile_t* profile = nullptr;
-    };
 
     double* profile_field(
       solver_context_t const& context, double motion_profile_t::* field) {
@@ -745,38 +732,31 @@ namespace stacking_core {
       return result;
     }
 
-    segment_result_t solve_segment(
+    segment_setup_t setup_segment(
       solver_context_t const& context, Eigen::VectorXd const& q_init,
       Eigen::VectorXd const& q_goal, LinkId interpolation_link, int steps,
       bool workspace_init, bool interpolate_tool_frame) {
-      std::vector<Eigen::VectorXd> path = initialize_path(
+      segment_setup_t setup;
+      setup.path = initialize_path(
         context, q_init, q_goal, interpolation_link, steps, workspace_init,
         interpolate_tool_frame);
+      setup.q_init = q_init;
+      setup.q_goal = q_goal;
       KinematicState goal_state = context.robot.initial_state;
       goal_state.setPositions(q_goal);
-      pose_t const tool_goal =
-        tool_pose(forward_kinematics(goal_state), context.robot);
+      setup.tool_goal = tool_pose(forward_kinematics(goal_state), context.robot);
+      return setup;
+    }
 
-      motion_detail::segment_lane_t lane =
-        motion_detail::start_segment_lane(std::move(path), context.config, context.mode);
-      while (lane.phase != motion_detail::segment_lane_t::phase_e::done) {
-        if (
-          lane.phase == motion_detail::segment_lane_t::phase_e::round &&
-          context.profile != nullptr) {
-          ++context.profile->alm_rounds;
-        }
-        motion_detail::advance_segment_lane(
-          lane,
-          evaluate_path(
-            context, motion_detail::segment_lane_path(lane), q_init, q_goal,
-            tool_goal, motion_detail::segment_lane_alm(lane)),
-          context.config, context.bounds);
-      }
-      path = std::move(lane.path);
-      path_evaluation_t const path_eval = std::move(lane.path_eval);
-      int const iters = lane.iters;
-      bool const converged = lane.converged;
-      Scalar const path_change = lane.path_change;
+    // The final, multiplier-free evaluation of an optimized path, and the
+    // feasibility check and target poses of its segment.
+    segment_result_t finish_segment_path(
+      solver_context_t const& context, segment_setup_t const& setup,
+      std::vector<Eigen::VectorXd> path, int iters, bool converged,
+      Scalar path_change) {
+      int const steps = static_cast<int>(path.size());
+      path_evaluation_t const path_eval =
+        evaluate_path(context, path, setup.q_init, setup.q_goal, setup.tool_goal);
       bool feasible = path_eval.max_collision_violation <= 0.0;
       KinematicModel const& model = context.robot.initial_state.model();
       for (Eigen::VectorXd const& q : path) {
@@ -847,11 +827,35 @@ namespace stacking_core {
       };
     }
 
-    motion_result_t solve_motion(
+    segment_result_t solve_segment(
+      solver_context_t const& context, segment_setup_t setup) {
+      motion_detail::segment_lane_t lane =
+        motion_detail::start_segment_lane(setup.path, context.config, context.mode);
+      while (
+        lane.phase != motion_detail::segment_lane_t::phase_e::final &&
+        lane.phase != motion_detail::segment_lane_t::phase_e::done) {
+        if (
+          lane.phase == motion_detail::segment_lane_t::phase_e::round &&
+          context.profile != nullptr) {
+          ++context.profile->alm_rounds;
+        }
+        motion_detail::advance_segment_lane(
+          lane,
+          evaluate_path(
+            context, motion_detail::segment_lane_path(lane), setup.q_init,
+            setup.q_goal, setup.tool_goal, motion_detail::segment_lane_alm(lane)),
+          context.config, context.bounds);
+      }
+      return finish_segment_path(
+        context, setup, std::move(lane.path), lane.iters, lane.converged,
+        lane.path_change);
+    }
+
+    std::optional<motion_result_t> validate_motion(
       SceneView const& scene, motion_robot_t const& robot,
       std::span<motion_waypoint_t const> waypoints,
-      motion_planning_config_t const& config, planning_mode_e mode,
-      std::optional<attachment_t> attachment, motion_profile_t* profile) {
+      motion_planning_config_t const& config,
+      std::optional<attachment_t> const& attachment) {
       if (!valid_config(config)) {
         return invalid_result(
           "invalid_config", "motion-planning configuration is invalid");
@@ -923,65 +927,46 @@ namespace stacking_core {
         return invalid_result(
           "invalid_joint_limits", "motion model has inconsistent joint limits");
       }
-      solver_context_t const context {
-        .scene = scene,
-        .robot = robot,
-        .config = config,
-        .mode = mode,
-        .attachment = attachment,
-        .bounds = std::move(bounds),
-        .scene_bounds = make_scene_bounds(scene),
-        .profile = profile,
-      };
+      return std::nullopt;
+    }
 
-      motion_result_t result {
-        .status = solve_status_e::success,
-        .trajectory = {},
-        .solver = {.iters = 0, .converged = true},
-        .failure = {},
-      };
-      Eigen::VectorXd q_initial = robot.initial_state.positions();
-      for (motion_waypoint_t const& waypoint : waypoints) {
-        LinkId interpolation_link;
-        bool interpolate_tool_frame = false;
-        planner_failure_t failure;
-        std::optional<Eigen::VectorXd> const q_goal = resolve_goal(
-          context, q_initial, waypoint.goal, interpolation_link,
-          interpolate_tool_frame, failure);
-        if (!q_goal.has_value()) {
-          result.status = solve_status_e::infeasible;
-          result.failure = std::move(failure);
-          return result;
-        }
-        bool const workspace_init = mode == planning_mode_e::grasped ||
-          std::holds_alternative<link_pose_goal_t>(waypoint.goal);
-        segment_result_t segment = solve_segment(
-          context, q_initial, *q_goal, interpolation_link, waypoint.steps,
-          workspace_init, interpolate_tool_frame);
-        result.solver.iters += segment.solver.iters;
-        result.solver.converged =
-          result.solver.converged && segment.solver.converged;
-        result.solver.objective += segment.solver.objective;
-        result.solver.grad_norm =
-          std::max(result.solver.grad_norm, segment.solver.grad_norm);
-        for (std::size_t i = 0; i < segment.path.size(); ++i) {
-          result.trajectory.samples.push_back(trajectory_sample_t {
-            .robot =
-              robot_state_t {
-                .positions = segment.path[i],
-                .gripper_opening = robot.gripper_opening,
-              },
-            .frame_from_target = segment.target_path[i],
-          });
-        }
-        if (!segment.feasible) {
-          result.status = solve_status_e::infeasible;
-          result.failure = std::move(segment.failure);
-          return result;
-        }
-        q_initial = segment.path.back();
+    void add_segment(motion_detail::motion_call_state_t& call, segment_result_t segment) {
+      motion_result_t& result = call.result;
+      result.solver.iters += segment.solver.iters;
+      result.solver.converged = result.solver.converged && segment.solver.converged;
+      result.solver.objective += segment.solver.objective;
+      result.solver.grad_norm = std::max(result.solver.grad_norm, segment.solver.grad_norm);
+      for (std::size_t i = 0; i < segment.path.size(); ++i) {
+        result.trajectory.samples.push_back(trajectory_sample_t {
+          .robot =
+            robot_state_t {
+              .positions = segment.path[i],
+              .gripper_opening = call.context.robot.gripper_opening,
+            },
+          .frame_from_target = segment.target_path[i],
+        });
       }
-      return result;
+      if (!segment.feasible) {
+        result.status = solve_status_e::infeasible;
+        result.failure = std::move(segment.failure);
+        call.done = true;
+        return;
+      }
+      call.q_initial = segment.path.back();
+      ++call.waypoint;
+    }
+
+    motion_result_t solve_motion(
+      SceneView const& scene, motion_robot_t const& robot,
+      std::span<motion_waypoint_t const> waypoints,
+      motion_planning_config_t const& config, std::optional<attachment_t> attachment,
+      motion_profile_t* profile) {
+      motion_detail::motion_call_state_t call = motion_detail::start_motion_call(
+        scene, robot, waypoints, config, std::move(attachment), profile);
+      while (std::optional<segment_setup_t> setup = motion_detail::next_segment(call)) {
+        add_segment(call, solve_segment(call.context, std::move(*setup)));
+      }
+      return std::move(call.result);
     }
 
   }  // namespace
@@ -1036,6 +1021,81 @@ namespace stacking_core {
           bounds.upper(i) - bounds.lower(i) >= 2.0 * std::numbers::pi - 1e-9;
       }
       return bounds;
+    }
+
+    motion_call_state_t start_motion_call(
+      SceneView const& scene, motion_robot_t const& robot,
+      std::span<motion_waypoint_t const> waypoints,
+      motion_planning_config_t const& config, std::optional<attachment_t> attachment,
+      motion_profile_t* profile) {
+      std::optional<motion_result_t> invalid =
+        validate_motion(scene, robot, waypoints, config, attachment);
+      motion_call_state_t call {
+        .context =
+          {
+            .scene = scene,
+            .robot = robot,
+            .config = config,
+            .mode = attachment.has_value() ? planning_mode_e::grasped
+                                           : planning_mode_e::free,
+            .attachment = std::move(attachment),
+            .bounds = make_joint_bounds(robot.initial_state.model()),
+            .scene_bounds = invalid.has_value() ? scene_bounds_t {} : make_scene_bounds(scene),
+            .profile = profile,
+          },
+        .waypoints = waypoints,
+        .result =
+          {
+            .status = solve_status_e::success,
+            .trajectory = {},
+            .solver = {.iters = 0, .converged = true},
+            .failure = {},
+          },
+        .waypoint = 0,
+        .q_initial = robot.initial_state.positions(),
+        .done = invalid.has_value(),
+      };
+      if (invalid.has_value()) {
+        call.result = std::move(*invalid);
+      }
+      return call;
+    }
+
+    std::optional<segment_setup_t> next_segment(motion_call_state_t& call) {
+      if (call.done || call.waypoint == call.waypoints.size()) {
+        call.done = true;
+        return std::nullopt;
+      }
+      motion_waypoint_t const& waypoint = call.waypoints[call.waypoint];
+      LinkId interpolation_link;
+      bool interpolate_tool_frame = false;
+      planner_failure_t failure;
+      std::optional<Eigen::VectorXd> const q_goal = resolve_goal(
+        call.context, call.q_initial, waypoint.goal, interpolation_link,
+        interpolate_tool_frame, failure);
+      if (!q_goal.has_value()) {
+        call.result.status = solve_status_e::infeasible;
+        call.result.failure = std::move(failure);
+        call.done = true;
+        return std::nullopt;
+      }
+      bool const workspace_init = call.context.mode == planning_mode_e::grasped ||
+        std::holds_alternative<link_pose_goal_t>(waypoint.goal);
+      return setup_segment(
+        call.context, call.q_initial, *q_goal, interpolation_link, waypoint.steps,
+        workspace_init, interpolate_tool_frame);
+    }
+
+    void finish_segment(
+      motion_call_state_t& call, segment_setup_t const& setup,
+      std::vector<Eigen::VectorXd> path, int iters, bool converged, Scalar path_change) {
+      add_segment(
+        call,
+        finish_segment_path(call.context, setup, std::move(path), iters, converged, path_change));
+    }
+
+    void solve_segment_in_call(motion_call_state_t& call, segment_setup_t setup) {
+      add_segment(call, solve_segment(call.context, std::move(setup)));
     }
 
     path_evaluation_t evaluate_motion_path(
@@ -1352,8 +1412,7 @@ namespace stacking_core {
     motion_profile_t* profile) {
     detail::ProfileTimer const timer {profile == nullptr ? nullptr : &profile->seconds};
     return solve_motion(
-      problem.scene, problem.robot, problem.waypoints, config,
-      planning_mode_e::free, std::nullopt, profile);
+      problem.scene, problem.robot, problem.waypoints, config, std::nullopt, profile);
   }
 
   motion_result_t solve_grasped_motion(
@@ -1361,8 +1420,25 @@ namespace stacking_core {
     motion_profile_t* profile) {
     detail::ProfileTimer const timer {profile == nullptr ? nullptr : &profile->seconds};
     return solve_motion(
-      problem.scene, problem.robot, problem.waypoints, config,
-      planning_mode_e::grasped, problem.attachment, profile);
+      problem.scene, problem.robot, problem.waypoints, config, problem.attachment,
+      profile);
+  }
+
+  std::vector<motion_result_t> solve_motion_batch(
+    std::vector<motion_request_t> const& requests, int worker_count) {
+    std::vector<motion_result_t> results(requests.size());
+    detail::planner_parallel_for(requests.size(), worker_count, [&](std::size_t i) {
+      results[i] = std::visit(
+        [&](auto const& problem) {
+          if constexpr (std::is_same_v<std::decay_t<decltype(problem)>, free_motion_problem_t>) {
+            return solve_free_motion(problem, requests[i].config);
+          } else {
+            return solve_grasped_motion(problem, requests[i].config);
+          }
+        },
+        requests[i].problem);
+    });
+    return results;
   }
 
 }  // namespace stacking_core

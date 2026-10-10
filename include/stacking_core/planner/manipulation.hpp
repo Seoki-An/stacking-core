@@ -90,6 +90,8 @@ namespace stacking_core {
     inverse_kinematics_config_t inverse_kinematics;
     grasp_simulation_config_t grasp_simulation;
     motion_planning_config_t motion;
+    // Empty solves each motion call on its planner thread with the CPU solver.
+    motion_solver_t motion_solver;
     bool simulation_refinement = true;
     Vector3 approach_dir_tool = -Vector3::UnitY();
     Scalar approach_distance = 0.1;
@@ -105,6 +107,8 @@ namespace stacking_core {
 
   struct inhand_plan_config_t {
     motion_planning_config_t motion;
+    // Empty solves each motion call on its planner thread with the CPU solver.
+    motion_solver_t motion_solver;
     Vector3 approach_dir_tool = -Vector3::UnitY();
     Scalar approach_distance = 0.1;
     Scalar target_pos_tol = 2e-2;

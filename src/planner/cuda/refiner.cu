@@ -1,4 +1,5 @@
 #include "../../cuda/bounds.cuh"
+#include "cull.cuh"
 #include "../../cuda/runtime.hpp"
 #include "assembly.cuh"
 #include "lane.cuh"
@@ -103,34 +104,6 @@ __global__ void kinematics_kernel(round_view_t v) {
   }
 }
 
-__device__ bounds_t geometry_bounds(round_view_t const& v, cuda_body_t const& body,
-                                    unsigned geometry) {
-  cuda_geometry_t const& g = v.scene.models[body.model].geometries[geometry];
-  return bounds(g.bounds, compose(body.frame_from_body, g.body_from_geometry));
-}
-
-// Whether the bounds leave a query's gap possibly within margin; otherwise
-// its row is culled, as in add_hand_clearance.
-__device__ bool may_reach(round_view_t const& v, int job, cuda_query_t const& q, float margin) {
-  cuda_body_t const* bodies = v.scene_bodies + static_cast<long>(job) * v.scene.body_capacity;
-  bounds_t const hand = geometry_bounds(v, bodies[q.first], q.geometry_first);
-  if (q.kind == cuda_query_kind_e::contact)
-    return intersects(hand, geometry_bounds(v, bodies[q.second], q.geometry_second), margin);
-  if (hand.kind != 1)
-    return hand.kind == 2;
-  // The lowest point of the box along the plane normal.
-  vec_t n = vec(q.direction[0], q.direction[1], q.direction[2]);
-  float const length = norm(n);
-  n = n * (1.f / length);
-  float lowest = 0, magnitude = fabsf(q.bound / length);
-  for (int i = 0; i < 3; ++i) {
-    float const corner = n(i) > 0 ? hand.min(i) : hand.max(i);
-    lowest += n(i) * corner;
-    magnitude += fabsf(n(i) * corner);
-  }
-  return lowest - q.bound / length <= margin + 16 * FLT_EPSILON * magnitude;
-}
-
 // One warp per job: marks culled obstacle queries and queues the rest in
 // query order, ground queries as supports and pairs as contacts.
 __global__ void cull_kernel(round_view_t v) {
@@ -154,7 +127,7 @@ __global__ void cull_kernel(round_view_t v) {
         support = query.kind == cuda_query_kind_e::ground;
         bool const target = p == 0 && q >= problem.target_query;
         evaluate = target ||
-                   may_reach(v, job, query,
+                   query_may_reach(v.scene, v.scene_bodies + static_cast<long>(job) * v.scene.body_capacity, query,
                              v.query_margin[static_cast<long>(phase) * v.queue.capacity + q] +
                                  lane.cull_margin);
         v.culled[base + q] = !evaluate;

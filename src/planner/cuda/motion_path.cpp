@@ -7,6 +7,8 @@
 #include <stacking_core/planner/motion.hpp>
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <stdexcept>
 
 namespace stacking_core::cuda_detail {
@@ -30,9 +32,18 @@ motion_problem_tables_t pack_motion_problem(SceneView const& scene,
   layout.grasped = attachment.has_value();
   motion_detail::joint_bounds_t const bounds =
       motion_detail::make_joint_bounds(robot.initial_state.model());
+  // Limits round inward, so that a path clamped in FP32 is within them in FP64.
   for (int d = 0; d < layout.chain.dof; ++d) {
-    layout.lower[d] = static_cast<float>(bounds.lower(d));
-    layout.upper[d] = static_cast<float>(bounds.upper(d));
+    float lower = static_cast<float>(bounds.lower(d));
+    float upper = static_cast<float>(bounds.upper(d));
+    if (lower < bounds.lower(d)) {
+      lower = std::nextafter(lower, std::numeric_limits<float>::infinity());
+    }
+    if (upper > bounds.upper(d)) {
+      upper = std::nextafter(upper, -std::numeric_limits<float>::infinity());
+    }
+    layout.lower[d] = lower;
+    layout.upper[d] = upper;
     layout.full_revolution[d] = bounds.full_revolution[static_cast<std::size_t>(d)];
   }
   layout.weights = {pack_scalar(config.smooth_weight),

@@ -56,6 +56,12 @@ namespace stacking_core {
     inverse_kinematics_config_t inverse_kinematics;
     stable_pose_config_t stable_pose;
     motion_planning_config_t motion;
+    // Empty runs the CPU algorithm: handoff poses one after another, the legs
+    // of a pose on planner threads, and approach scales tried in turn. Set,
+    // every leg of every handoff pose and approach scale advances by one
+    // motion call per batch, and the result is the one the CPU algorithm
+    // returns for the same motion results.
+    motion_batch_solver_t motion_batch_solver;
     Vector3 approach_dir_tool = -Vector3::UnitY();
     Scalar approach_distance = 0.1;
     Scalar target_pos_tol = 2e-2;

@@ -55,8 +55,9 @@ template <typename T> std::vector<T> download(T const* values, std::size_t size)
 }
 
 struct all_evaluated_t {
-  __device__ bool operator()(int) const {
-    return true;
+  cuda_query_result_t const* results;
+  __device__ cuda_query_result_t const* operator()(int i) const {
+    return results + i;
   }
 };
 
@@ -87,7 +88,7 @@ __global__ void collision_kernel(motion_layout_t const* layout, motion_pair_t co
   int const t = index % steps;
   motion_collision_t const terms = cuda_detail::motion_collision_terms(
       *layout, pairs, keys, pair_count, key_count, t, steps, samples[index],
-      results + static_cast<long>(index) * pair_count, all_evaluated_t{},
+      all_evaluated_t{results + static_cast<long>(index) * pair_count},
       duals == nullptr ? nullptr : duals + static_cast<long>(t) * key_count, beta,
       violations + static_cast<long>(index) * key_count);
   if ((threadIdx.x & 31) == 0)

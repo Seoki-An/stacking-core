@@ -9,6 +9,8 @@ namespace stacking_core::detail {
     int candidate = 0;
     int handoff = -1;
     int scale = 0;
+    // Solves the call instead of the CPU solver when set.
+    motion_solver_t const* solver = nullptr;
   };
 
   // solve_free_motion or solve_grasped_motion, recorded in site.trace.

@@ -295,6 +295,18 @@ void bind_planner_motion(nb::module_ &module) {
       },
       nb::arg("problem"), nb::arg("config") = motion_planning_config_t{});
 
+  nb::class_<motion_request_t>(module, "MotionRequest")
+      .def(nb::new_([](std::variant<free_motion_problem_t, grasped_motion_problem_t> problem,
+                       motion_planning_config_t config) {
+             return motion_request_t{.problem = std::move(problem), .config = std::move(config)};
+           }),
+           nb::arg("problem"), nb::arg("config"))
+      .def_rw("problem", &motion_request_t::problem)
+      .def_rw("config", &motion_request_t::config);
+
+  module.def("solve_motion_batch", &solve_motion_batch, nb::arg("requests"),
+             nb::arg("worker_count") = 0, nb::call_guard<nb::gil_scoped_release>());
+
   nb::class_<motion_profile_t>(module, "MotionProfile")
       .def(nb::init<>())
       .def_ro("evaluations", &motion_profile_t::evaluations)
