@@ -2,6 +2,8 @@
 
 #include <stacking_core/planner/pick_place.hpp>
 
+#include <nanobind/stl/pair.h>
+#include <nanobind/stl/variant.h>
 #include <nanobind/stl/vector.h>
 
 #include <utility>
@@ -189,6 +191,33 @@ void bind_planner_pick_place(nb::module_ &module) {
          pick_place_config_t const &config) {
         nb::gil_scoped_release release;
         return solve_pick_place(problem, config);
+      },
+      nb::arg("problem"), nb::arg("config") = pick_place_config_t{});
+
+  nb::enum_<motion_planner_e>(module, "MotionPlanner")
+      .value("DIRECT", motion_planner_e::direct)
+      .value("INHAND", motion_planner_e::inhand)
+      .value("REGRASP", motion_planner_e::regrasp);
+
+  nb::class_<motion_call_t>(module, "MotionCall")
+      .def_ro("planner", &motion_call_t::planner)
+      .def_ro("candidate", &motion_call_t::candidate)
+      .def_ro("handoff", &motion_call_t::handoff)
+      .def_ro("scale", &motion_call_t::scale)
+      .def_ro("stage", &motion_call_t::stage)
+      .def_ro("problem", &motion_call_t::problem)
+      .def_ro("config", &motion_call_t::config)
+      .def_ro("result", &motion_call_t::result)
+      .def_ro("profile", &motion_call_t::profile);
+
+  module.def(
+      "solve_pick_place_traced",
+      [](pick_place_problem_t const &problem,
+         pick_place_config_t const &config) {
+        nb::gil_scoped_release release;
+        MotionTrace trace;
+        plan_result_t result = solve_pick_place(problem, config, &trace);
+        return std::pair{std::move(result), trace.calls()};
       },
       nb::arg("problem"), nb::arg("config") = pick_place_config_t{});
 }

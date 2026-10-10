@@ -3,6 +3,7 @@
 #include <stacking_core/planner/motion.hpp>
 
 #include "collision_alm.hpp"
+#include "profile_timer.hpp"
 
 #include <Eigen/Cholesky>
 
@@ -72,6 +73,8 @@ namespace stacking_core {
       planner_failure_t failure;
     };
 
+    using scene_bounds_t = std::unordered_map<EntityId, std::vector<BoundingVolume>>;
+
     struct solver_context_t {
       SceneView const& scene;
       motion_robot_t const& robot;
@@ -79,7 +82,32 @@ namespace stacking_core {
       planning_mode_e mode;
       std::optional<attachment_t> attachment;
       joint_bounds_t bounds;
+      scene_bounds_t scene_bounds;
+      motion_profile_t* profile = nullptr;
     };
+
+    double* profile_field(
+      solver_context_t const& context, double motion_profile_t::* field) {
+      return context.profile == nullptr ? nullptr : &(context.profile->*field);
+    }
+
+    KinematicSnapshot profiled_kinematics(
+      solver_context_t const& context, KinematicState const& state) {
+      detail::ProfileTimer const timer {
+        profile_field(context, &motion_profile_t::kinematics_seconds)};
+      return forward_kinematics(state);
+    }
+
+    inverse_kinematics_result_t profiled_ik(
+      solver_context_t const& context, inverse_kinematics_problem_t const& problem,
+      inverse_kinematics_config_t const& config) {
+      if (context.profile != nullptr) {
+        ++context.profile->ik_solves;
+      }
+      detail::ProfileTimer const timer {
+        profile_field(context, &motion_profile_t::ik_seconds)};
+      return solve_inverse_kinematics(problem, config);
+    }
 
     motion_result_t invalid_result(std::string code, std::string message) {
       return motion_result_t {
@@ -325,7 +353,8 @@ namespace stacking_core {
           initialization = inverse_kinematics_initialization_e::provided;
         }
       }
-      inverse_kinematics_result_t const ik = solve_inverse_kinematics(
+      inverse_kinematics_result_t const ik = profiled_ik(
+        context,
         inverse_kinematics_problem_t {
           .initial_state = state,
           .link = link_goal.link,
@@ -400,7 +429,8 @@ namespace stacking_core {
             initialization = inverse_kinematics_initialization_e::provided;
           }
         }
-        inverse_kinematics_result_t const ik = solve_inverse_kinematics(
+        inverse_kinematics_result_t const ik = profiled_ik(
+          context,
           inverse_kinematics_problem_t {
             .initial_state = state,
             .link = interpolation_link,
@@ -469,6 +499,22 @@ namespace stacking_core {
       return result;
     }
 
+    // Every scene geometry's frame-space bounds; scene bodies do not move
+    // during a motion call.
+    scene_bounds_t make_scene_bounds(SceneView const& scene) {
+      scene_bounds_t out;
+      for (EntityId id : scene.entityIds()) {
+        BodyInstance const& body = scene.body(id);
+        std::vector<BoundingVolume>& bounds = out[id];
+        for (std::size_t i = 0; i < body.model().geometryCount(); ++i) {
+          Geometry const& geometry = body.model().geometry(i);
+          bounds.push_back(transformed(
+            geometry.boundingVolume(), body.frameFromGeometry(geometry.id())));
+        }
+      }
+      return out;
+    }
+
     void add_collision_terms(
       solver_context_t const& context, KinematicSnapshot const& kinematics,
       int t, int steps, Scalar dt, Scalar& cost,
@@ -480,44 +526,59 @@ namespace stacking_core {
       }
 
       std::unordered_map<EntityId, Matrix6X const*> jac_by_entity;
-      std::vector<BodyInstance> bodies;
-      std::vector<EntityId> ids;
-      bodies.reserve(moving.size() + context.scene.bodyCount());
-      ids.reserve(moving.size() + context.scene.bodyCount());
-      for (moving_body_t const& value : moving) {
-        jac_by_entity.emplace(value.body.id(), &value.jac);
-        ids.push_back(value.body.id());
-        bodies.emplace_back(body_instance_config_t {
-          .id = value.body.id(),
-          .model = value.body.modelPtr(),
-          .frame_from_body = value.body.frameFromBody(),
-          .motion = {},
-          .mobility = mobility_e::kinematic,
-        });
+      std::unordered_map<EntityId, std::size_t> moving_index;
+      for (std::size_t i = 0; i < moving.size(); ++i) {
+        jac_by_entity.emplace(moving[i].body.id(), &moving[i].jac);
+        moving_index.emplace(moving[i].body.id(), i);
       }
-
       std::vector<EntityId> obstacle_ids;
       for (EntityId id : context.scene.entityIds()) {
         if (context.attachment.has_value() && id == context.attachment->body) {
           continue;
         }
-        BodyInstance const& body = context.scene.body(id);
         obstacle_ids.push_back(id);
-        ids.push_back(id);
-        bodies.emplace_back(body_instance_config_t {
-          .id = id,
-          .model = body.modelPtr(),
-          .frame_from_body = body.frameFromBody(),
-          .motion = body.motion(),
-          .mobility = body.mobility(),
-        });
       }
+      auto body_of = [&](EntityId id) -> BodyInstance const& {
+        auto const it = moving_index.find(id);
+        return it != moving_index.end() ? moving[it->second].body
+                                        : context.scene.body(id);
+      };
+      std::vector<std::vector<BoundingVolume>> moving_bounds(moving.size());
+      auto bounds_of = [&](EntityId id) -> std::vector<BoundingVolume> const& {
+        auto const it = moving_index.find(id);
+        if (it == moving_index.end()) {
+          return context.scene_bounds.at(id);
+        }
+        std::vector<BoundingVolume>& bounds = moving_bounds[it->second];
+        if (bounds.empty()) {
+          BodyInstance const& body = moving[it->second].body;
+          for (std::size_t i = 0; i < body.model().geometryCount(); ++i) {
+            Geometry const& geometry = body.model().geometry(i);
+            bounds.push_back(transformed(
+              geometry.boundingVolume(), body.frameFromGeometry(geometry.id())));
+          }
+        }
+        return bounds;
+      };
+      // Only geometries without a diffable feature need a shared snapshot.
+      std::shared_ptr<SceneSnapshot const> snapshot;
+      auto contact_snapshot = [&]() -> SceneSnapshot const& {
+        if (snapshot == nullptr) {
+          std::vector<BodyInstance> bodies;
+          for (moving_body_t const& value : moving) {
+            bodies.push_back(value.body);
+          }
+          for (EntityId id : obstacle_ids) {
+            bodies.push_back(context.scene.body(id));
+          }
+          snapshot = std::make_shared<SceneSnapshot>(scene_snapshot_config_t {
+            .frame = context.scene.frame(),
+            .bodies = std::move(bodies),
+          });
+        }
+        return *snapshot;
+      };
 
-      auto snapshot = std::make_shared<SceneSnapshot>(scene_snapshot_config_t {
-        .frame = context.scene.frame(),
-        .bodies = std::move(bodies),
-      });
-      SceneView const view {snapshot, ids};
       std::vector<collision_body_pair_t> body_pairs;
       for (moving_body_t const& value : moving) {
         bool const is_target = context.attachment.has_value() &&
@@ -537,86 +598,115 @@ namespace stacking_core {
         body_pairs.end(), context.robot.self_collision_pairs.begin(),
         context.robot.self_collision_pairs.end());
 
-      std::vector<collision_pair_t> const geometry_pairs =
-        brute_force_middle_phase(view, body_pairs);
       // One PHR constraint on the representative (deepest) feature of each
       // body pair, plus a clearance term on every geometry feature, as in
       // legacy process_pair. Stable entity IDs replace its gripper-side IDs.
+      // Geometry pairs follow brute_force_middle_phase.
       std::map<collision_key_t, collision_constraint_t> constraints;
-      for (collision_pair_t const& pair : geometry_pairs) {
-        Geometry const& first_geometry = snapshot->body(pair.first.entity)
-                                           .model()
-                                           .geometry(pair.first.geometry);
-        Geometry const& second_geometry = snapshot->body(pair.second.entity)
-                                            .model()
-                                            .geometry(pair.second.geometry);
-        bool const involves_plane =
-          first_geometry.type() == geometry_type_e::plane ||
-          second_geometry.type() == geometry_type_e::plane;
-        Scalar feasibility_margin =
-          involves_plane ? context.config.plane_feasibility_margin : 0.0;
-        bool const involves_target = context.attachment.has_value() &&
-          (pair.first.entity == context.attachment->body ||
-           pair.second.entity == context.attachment->body);
-        if (involves_target && !involves_plane) {
-          feasibility_margin = -context.config.target_collision_tol;
-        }
-        auto record_violation = [&](Scalar gap) {
-          Scalar const violation = feasibility_margin - gap;
-          if (violation > evaluation.max_collision_violation) {
-            evaluation.max_collision_violation = violation;
-            evaluation.collision_first = pair.first.entity;
-            evaluation.collision_second = pair.second.entity;
-            evaluation.collision_sample = t;
-            evaluation.collision_gap = gap;
-            evaluation.collision_margin = feasibility_margin;
-          }
-        };
-        auto record_constraint = [&](Scalar gap, Eigen::RowVectorXd d_gap) {
-          if (alm == nullptr) {
-            return;
-          }
-          collision_key_t const key {
-            t, std::min(pair.first.entity, pair.second.entity),
-            std::max(pair.first.entity, pair.second.entity)};
-          Scalar const c = feasibility_margin - gap;
-          auto const it = constraints.find(key);
-          if (it == constraints.end() || c > it->second.violation) {
-            constraints.insert_or_assign(
-              key, collision_constraint_t {c, std::move(d_gap)});
-          }
-        };
+      for (collision_body_pair_t const& body_pair : body_pairs) {
+        BodyInstance const& first_body = body_of(body_pair.first);
+        BodyInstance const& second_body = body_of(body_pair.second);
+        collision_key_t const key {
+          t, std::min(body_pair.first, body_pair.second),
+          std::max(body_pair.first, body_pair.second)};
+        bool const free_key = alm == nullptr || alm->multiplier(key) == 0.0;
+        for (std::size_t i = 0; i < first_body.model().geometryCount(); ++i) {
+          Geometry const& first_geometry = first_body.model().geometry(i);
+          for (std::size_t j = 0; j < second_body.model().geometryCount(); ++j) {
+            Geometry const& second_geometry = second_body.model().geometry(j);
+            if (!supports_collision_pair(first_geometry.type(), second_geometry.type())) {
+              continue;
+            }
+            collision_pair_t const pair {
+              .first = {.entity = first_body.id(), .geometry = first_geometry.id()},
+              .second = {.entity = second_body.id(), .geometry = second_geometry.id()},
+            };
+            bool const involves_plane =
+              first_geometry.type() == geometry_type_e::plane ||
+              second_geometry.type() == geometry_type_e::plane;
+            Scalar feasibility_margin =
+              involves_plane ? context.config.plane_feasibility_margin : 0.0;
+            bool const involves_target = context.attachment.has_value() &&
+              (pair.first.entity == context.attachment->body ||
+               pair.second.entity == context.attachment->body);
+            if (involves_target && !involves_plane) {
+              feasibility_margin = -context.config.target_collision_tol;
+            }
+            // A pair whose bounds prove it farther than both margins adds
+            // exactly zero: no clearance penalty, no recorded violation, and,
+            // with a zero multiplier, no PHR term or multiplier update. Pairs
+            // of keys with a positive multiplier are kept, because their PHR
+            // term holds the constant -lambda^2 / (2 beta).
+            if (
+              free_key &&
+              !bounds_may_intersect(
+                first_geometry, first_body, bounds_of(pair.first.entity)[i],
+                second_geometry, second_body, bounds_of(pair.second.entity)[j],
+                std::max(context.config.collision_margin, feasibility_margin))) {
+              if (context.profile != nullptr) {
+                ++context.profile->culled_pairs;
+              }
+              continue;
+            }
+            if (context.profile != nullptr) {
+              ++context.profile->geometry_pairs;
+            }
+            auto record_violation = [&](Scalar gap) {
+              Scalar const violation = feasibility_margin - gap;
+              if (violation > evaluation.max_collision_violation) {
+                evaluation.max_collision_violation = violation;
+                evaluation.collision_first = pair.first.entity;
+                evaluation.collision_second = pair.second.entity;
+                evaluation.collision_sample = t;
+                evaluation.collision_gap = gap;
+                evaluation.collision_margin = feasibility_margin;
+              }
+            };
+            auto record_constraint = [&](Scalar gap, Eigen::RowVectorXd d_gap) {
+              if (alm == nullptr) {
+                return;
+              }
+              Scalar const c = feasibility_margin - gap;
+              auto const it = constraints.find(key);
+              if (it == constraints.end() || c > it->second.violation) {
+                constraints.insert_or_assign(
+                  key, collision_constraint_t {c, std::move(d_gap)});
+              }
+            };
 
-        diffable_contact_feature_t feature;
-        try {
-          feature = compute_diffable_contact(*snapshot, pair);
-        } catch (std::invalid_argument const&) {
-          contact_feature_t const contact = compute_contact(*snapshot, pair);
-          record_violation(contact.gap);
-          record_constraint(contact.gap, Eigen::RowVectorXd::Zero(grad.size()));
-          continue;
-        }
-        Scalar const penetration =
-          std::max(context.config.collision_margin - feature.gap, Scalar {0.0});
-        Scalar const clamp = context.config.collision_penetration_clamp;
-        Scalar const pen_grad = clamp > 0.0 ? std::min(penetration, clamp) : penetration;
-        Scalar const pen_cost = pen_grad * (penetration - 0.5 * pen_grad);
-        Scalar const weight = dt * context.config.collision_weight *
-          (alm != nullptr ? 0.1 : 1.0);
-        cost += weight * pen_cost;
-        Eigen::RowVectorXd d_gap = Eigen::RowVectorXd::Zero(grad.size());
-        auto const first = jac_by_entity.find(pair.first.entity);
-        if (first != jac_by_entity.end()) {
-          d_gap += feature.d_gap.leftCols<6>() * *first->second;
-        }
-        auto const second = jac_by_entity.find(pair.second.entity);
-        if (second != jac_by_entity.end()) {
-          d_gap += feature.d_gap.rightCols<6>() * *second->second;
-        }
-        grad -= weight * pen_grad * d_gap.transpose();
+            diffable_contact_feature_t feature;
+            try {
+              feature = compute_diffable_contact(
+                first_body, first_geometry.id(), second_body, second_geometry.id());
+            } catch (std::invalid_argument const&) {
+              contact_feature_t const contact = compute_contact(contact_snapshot(), pair);
+              record_violation(contact.gap);
+              record_constraint(contact.gap, Eigen::RowVectorXd::Zero(grad.size()));
+              continue;
+            }
+            Scalar const penetration =
+              std::max(context.config.collision_margin - feature.gap, Scalar {0.0});
+            Scalar const clamp = context.config.collision_penetration_clamp;
+            Scalar const pen_grad = clamp > 0.0 ? std::min(penetration, clamp) : penetration;
+            Scalar const pen_cost = pen_grad * (penetration - 0.5 * pen_grad);
+            Scalar const weight = dt * context.config.collision_weight *
+              (alm != nullptr ? 0.1 : 1.0);
+            cost += weight * pen_cost;
+            Eigen::RowVectorXd d_gap = Eigen::RowVectorXd::Zero(grad.size());
+            auto const first = jac_by_entity.find(pair.first.entity);
+            if (first != jac_by_entity.end()) {
+              d_gap += feature.d_gap.leftCols<6>() * *first->second;
+            }
+            auto const second = jac_by_entity.find(pair.second.entity);
+            if (second != jac_by_entity.end()) {
+              d_gap += feature.d_gap.rightCols<6>() * *second->second;
+            }
+            grad -= weight * pen_grad * d_gap.transpose();
 
-        record_violation(feature.gap);
-        record_constraint(feature.gap, std::move(d_gap));
+            record_violation(feature.gap);
+            record_constraint(feature.gap, std::move(d_gap));
+          }
+        }
       }
       for (auto const& [key, constraint] : constraints) {
         auto const term = planner_detail::collision_alm_term(
@@ -631,6 +721,9 @@ namespace stacking_core {
       solver_context_t const& context, std::vector<Eigen::VectorXd> const& path,
       Eigen::VectorXd const& q_init, Eigen::VectorXd const& q_goal,
       pose_t const& tool_goal, collision_alm_state_t const* alm = nullptr) {
+      if (context.profile != nullptr) {
+        ++context.profile->evaluations;
+      }
       int const steps = static_cast<int>(path.size());
       int const dof = static_cast<int>(q_init.size());
       Scalar const dt = 1.0 / steps;
@@ -695,7 +788,7 @@ namespace stacking_core {
         }
 
         state.setPositions(q);
-        KinematicSnapshot const snapshot = forward_kinematics(state);
+        KinematicSnapshot const snapshot = profiled_kinematics(context, state);
         if (context.mode == planning_mode_e::grasped && t == steps - 1) {
           pose_t const achieved = tool_pose(snapshot, context.robot);
           Vector6 error = Vector6::Zero();
@@ -710,6 +803,8 @@ namespace stacking_core {
             0.5 * context.config.boundary_weight * error.squaredNorm();
           grad_at(t) += context.config.boundary_weight * J.transpose() * error;
         }
+        detail::ProfileTimer const timer {
+          profile_field(context, &motion_profile_t::collision_seconds)};
         add_collision_terms(
           context, snapshot, t, steps, dt, result.cost, grad_at(t),
           result, alm);
@@ -795,6 +890,9 @@ namespace stacking_core {
         std::vector<Eigen::VectorXd> path_new(static_cast<std::size_t>(steps));
         Scalar momentum_prev = 1.0;
         converged = false;
+        if (context.profile != nullptr) {
+          ++context.profile->alm_rounds;
+        }
         path_eval = evaluate_path(context, path, q_init, q_goal, tool_goal, alm);
         for (int iter = 0; iter < context.config.max_iters; ++iter) {
           path_evaluation_t const eval_y =
@@ -1008,7 +1106,7 @@ namespace stacking_core {
       SceneView const& scene, motion_robot_t const& robot,
       std::span<motion_waypoint_t const> waypoints,
       motion_planning_config_t const& config, planning_mode_e mode,
-      std::optional<attachment_t> attachment) {
+      std::optional<attachment_t> attachment, motion_profile_t* profile) {
       if (!valid_config(config)) {
         return invalid_result(
           "invalid_config", "motion-planning configuration is invalid");
@@ -1087,6 +1185,8 @@ namespace stacking_core {
         .mode = mode,
         .attachment = attachment,
         .bounds = std::move(bounds),
+        .scene_bounds = make_scene_bounds(scene),
+        .profile = profile,
       };
 
       motion_result_t result {
@@ -1142,19 +1242,21 @@ namespace stacking_core {
   }  // namespace
 
   motion_result_t solve_free_motion(
-    free_motion_problem_t const& problem,
-    motion_planning_config_t const& config) {
+    free_motion_problem_t const& problem, motion_planning_config_t const& config,
+    motion_profile_t* profile) {
+    detail::ProfileTimer const timer {profile == nullptr ? nullptr : &profile->seconds};
     return solve_motion(
       problem.scene, problem.robot, problem.waypoints, config,
-      planning_mode_e::free, std::nullopt);
+      planning_mode_e::free, std::nullopt, profile);
   }
 
   motion_result_t solve_grasped_motion(
-    grasped_motion_problem_t const& problem,
-    motion_planning_config_t const& config) {
+    grasped_motion_problem_t const& problem, motion_planning_config_t const& config,
+    motion_profile_t* profile) {
+    detail::ProfileTimer const timer {profile == nullptr ? nullptr : &profile->seconds};
     return solve_motion(
       problem.scene, problem.robot, problem.waypoints, config,
-      planning_mode_e::grasped, problem.attachment);
+      planning_mode_e::grasped, problem.attachment, profile);
   }
 
 }  // namespace stacking_core

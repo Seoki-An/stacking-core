@@ -3,6 +3,7 @@
 #include <stacking_core/planner/inverse_kinematics.hpp>
 #include <stacking_core/planner/motion.hpp>
 
+#include <nanobind/stl/pair.h>
 #include <nanobind/stl/shared_ptr.h>
 #include <nanobind/stl/variant.h>
 #include <nanobind/stl/vector.h>
@@ -291,6 +292,40 @@ void bind_planner_motion(nb::module_ &module) {
          motion_planning_config_t const &config) {
         nb::gil_scoped_release release;
         return solve_grasped_motion(problem, config);
+      },
+      nb::arg("problem"), nb::arg("config") = motion_planning_config_t{});
+
+  nb::class_<motion_profile_t>(module, "MotionProfile")
+      .def(nb::init<>())
+      .def_ro("evaluations", &motion_profile_t::evaluations)
+      .def_ro("alm_rounds", &motion_profile_t::alm_rounds)
+      .def_ro("ik_solves", &motion_profile_t::ik_solves)
+      .def_ro("geometry_pairs", &motion_profile_t::geometry_pairs)
+      .def_ro("culled_pairs", &motion_profile_t::culled_pairs)
+      .def_ro("seconds", &motion_profile_t::seconds)
+      .def_ro("kinematics_seconds", &motion_profile_t::kinematics_seconds)
+      .def_ro("collision_seconds", &motion_profile_t::collision_seconds)
+      .def_ro("ik_seconds", &motion_profile_t::ik_seconds);
+
+  module.def(
+      "solve_free_motion_profiled",
+      [](free_motion_problem_t const &problem,
+         motion_planning_config_t const &config) {
+        nb::gil_scoped_release release;
+        motion_profile_t profile;
+        motion_result_t result = solve_free_motion(problem, config, &profile);
+        return std::pair{std::move(result), profile};
+      },
+      nb::arg("problem"), nb::arg("config") = motion_planning_config_t{});
+
+  module.def(
+      "solve_grasped_motion_profiled",
+      [](grasped_motion_problem_t const &problem,
+         motion_planning_config_t const &config) {
+        nb::gil_scoped_release release;
+        motion_profile_t profile;
+        motion_result_t result = solve_grasped_motion(problem, config, &profile);
+        return std::pair{std::move(result), profile};
       },
       nb::arg("problem"), nb::arg("config") = motion_planning_config_t{});
 }

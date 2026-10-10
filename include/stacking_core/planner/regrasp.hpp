@@ -72,6 +72,7 @@ namespace stacking_core {
     regrasp_pose_problem_t const& problem, regrasp_config_t const& config = {});
 
   [[nodiscard]] plan_result_t solve_regrasp(
-    regrasp_problem_t const& problem, regrasp_config_t const& config = {});
+    regrasp_problem_t const& problem, regrasp_config_t const& config = {},
+    MotionTrace* trace = nullptr);
 
 }  // namespace stacking_core

@@ -180,8 +180,9 @@ namespace stacking_core {
   }  // namespace
 
   plan_result_t solve_pick_place(
-    pick_place_problem_t const& problem, pick_place_config_t const& config) {
-    plan_result_t direct = solve_direct(problem.direct, config.direct);
+    pick_place_problem_t const& problem, pick_place_config_t const& config,
+    MotionTrace* trace) {
+    plan_result_t direct = solve_direct(problem.direct, config.direct, trace);
     if (
       direct.status == solve_status_e::success || !config.allow_regrasp ||
       direct.status == solve_status_e::invalid_problem ||
@@ -244,7 +245,7 @@ namespace stacking_core {
         .handoff_position = problem.handoff_position,
         .gripper = problem.direct.gripper,
       },
-      regrasp_config);
+      regrasp_config, trace);
     planner_timings_t combined_timings = direct.timings;
     accumulate_timings(combined_timings, fallback_timings);
     accumulate_timings(combined_timings, fallback.timings);

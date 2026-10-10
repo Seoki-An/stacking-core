@@ -1,0 +1,162 @@
+{
+  "schema": 1,
+  "workload": "motion-tabletop.json.gz",
+  "workload_sha256": "997fb1907cba0ab4c1dcffc4d8c4c8725c75e19e5ba5a813b8014e63ac9605f6",
+  "source": {
+    "revision": "ed2beaf804903279818901df2a1859dc68d28a02",
+    "tracked_diff_sha256": "978df0ee5836787ca1760c3be07778b36636bf6c50c53183e801e236c6bdc271"
+  },
+  "native": {
+    "path": "/home/inrol-excavator/workspace/stacking/stacking-core/build-cuda/python/stacking_core/_native.cpython-312-x86_64-linux-gnu.so",
+    "sha256": "86ca8c168eeaf867d4bc4de9af40d8fdcbd4b5bd5b8517661c3df6f5285d1294",
+    "harness_sha256": "0d1c17d6bead7dd788097a4327c85f1ad90cd6147627f958114b4669ce858a05"
+  },
+  "platform": "Linux-6.14.0-37-generic-x86_64-with-glibc2.39",
+  "cpu_count": 24,
+  "requests": 16,
+  "calls": 1426,
+  "timing_scope": "Prepared frozen motion calls. Each request runs its planner invocations in order; an invocation runs its candidate chains on the worker threads and each chain in order, as solve_pick_place does. Results are checked bit for bit after timing.",
+  "baseline": [
+    {
+      "workers": 1,
+      "wall_seconds": {
+        "count": 3,
+        "min": 63.10992391302716,
+        "p50": 63.116247418976855,
+        "p95": 63.38011763783288,
+        "p99": 63.403572768397865,
+        "max": 63.40943655103911,
+        "sum": 189.63560788304312
+      },
+      "samples": [
+        63.10992391302716,
+        63.40943655103911,
+        63.116247418976855
+      ]
+    },
+    {
+      "workers": 20,
+      "wall_seconds": {
+        "count": 3,
+        "min": 19.71191892004572,
+        "p50": 19.748700415017083,
+        "p95": 19.797327347542158,
+        "p99": 19.801649741544388,
+        "max": 19.802730340044945,
+        "sum": 59.26334967510775
+      },
+      "samples": [
+        19.748700415017083,
+        19.71191892004572,
+        19.802730340044945
+      ]
+    }
+  ],
+  "profile": {
+    "calls": 1426,
+    "seconds": {
+      "seconds": 74.683123109,
+      "kinematics_seconds": 3.5591741890000255,
+      "collision_seconds": 50.73979733999997,
+      "ik_seconds": 19.468972899,
+      "other_seconds": 0.9151786809999933
+    },
+    "fractions": {
+      "kinematics_seconds": 0.047657007913359646,
+      "collision_seconds": 0.6794011180537436,
+      "ik_seconds": 0.26068771749924063,
+      "other_seconds": 0.012254156533656076
+    },
+    "evaluations": 136967,
+    "geometry_pairs": 4241065,
+    "culled_pairs": 168995869,
+    "by_mode": {
+      "free": {
+        "calls": 533.0,
+        "seconds": 32.61839071900001,
+        "evaluations": 53273.0,
+        "geometry_pairs": 1754206.0
+      },
+      "grasped": {
+        "calls": 893.0,
+        "seconds": 42.06473238999999,
+        "evaluations": 83694.0,
+        "geometry_pairs": 2486859.0
+      }
+    },
+    "distributions": {
+      "seconds_per_call": {
+        "count": 1426,
+        "min": 0.000134584,
+        "p50": 0.0315999435,
+        "p95": 0.1139520415,
+        "p99": 0.61936714875,
+        "max": 1.763317456,
+        "sum": 74.68312310900001
+      },
+      "evaluations_per_call": {
+        "count": 1426,
+        "min": 0.0,
+        "p50": 64.0,
+        "p95": 201.25,
+        "p99": 1134.5,
+        "max": 1138.0,
+        "sum": 136967.0
+      },
+      "alm_rounds_per_call": {
+        "count": 1426,
+        "min": 0.0,
+        "p50": 2.0,
+        "p95": 5.0,
+        "p99": 5.0,
+        "max": 10.0,
+        "sum": 2628.0
+      },
+      "geometry_pairs_per_evaluation": {
+        "count": 1377,
+        "min": 0.0,
+        "p50": 20.37226277372263,
+        "p95": 64.42832298136649,
+        "p99": 130.599379157428,
+        "max": 149.76923076923077,
+        "sum": 34614.08900523185
+      },
+      "seconds_per_evaluation": {
+        "count": 1377,
+        "min": 8.903059375e-05,
+        "p50": 0.00046433102,
+        "p95": 0.000918605751851852,
+        "p99": 0.0011884010083333333,
+        "max": 0.0016624694444444443,
+        "sum": 0.6844898699860885
+      },
+      "samples_per_call": {
+        "count": 1426,
+        "min": 10.0,
+        "p50": 25.0,
+        "p95": 25.0,
+        "p99": 25.0,
+        "max": 25.0,
+        "sum": 28880.0
+      }
+    }
+  },
+  "captured_request_seconds": [
+    14.061420814017765,
+    13.520030523999594,
+    12.761555131990463,
+    14.27806200896157,
+    11.383715111995116,
+    14.25470306002535,
+    17.76117290602997,
+    12.6129075930221,
+    14.177951006044168,
+    14.043123739014845,
+    12.980794347007759,
+    13.94945000601001,
+    20.911093325004913,
+    47.20939835300669,
+    29.37531256803777,
+    35.050894993008114
+  ]
+}

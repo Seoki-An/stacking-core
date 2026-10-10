@@ -1,11 +1,12 @@
 #pragma once
 
+#include "../profile_timer.hpp"
+
 #include <stacking_core/geometry/bounding_volume.hpp>
 #include <stacking_core/planner/grasp.hpp>
 
 #include <Eigen/Core>
 
-#include <chrono>
 #include <optional>
 #include <string>
 #include <vector>
@@ -18,33 +19,7 @@ namespace stacking_core::grasp_detail {
   using matrix3x7_t = Eigen::Matrix<Scalar, 3, 7>;
   using matrix_x7_t = Eigen::Matrix<Scalar, Eigen::Dynamic, 7>;
 
-  using profile_clock_t = std::chrono::steady_clock;
-
-  // Adds the scope's elapsed time to a profile field, when one is given.
-  class ProfileTimer {
-  public:
-    explicit ProfileTimer(double* seconds)
-        : seconds_(seconds),
-          start_(
-            seconds == nullptr ? profile_clock_t::time_point {}
-                               : profile_clock_t::now()) {
-    }
-
-    ~ProfileTimer() {
-      if (seconds_ != nullptr) {
-        *seconds_ +=
-          std::chrono::duration<double>(profile_clock_t::now() - start_)
-            .count();
-      }
-    }
-
-    ProfileTimer(ProfileTimer const&) = delete;
-    ProfileTimer& operator=(ProfileTimer const&) = delete;
-
-  private:
-    double* seconds_;
-    profile_clock_t::time_point start_;
-  };
+  using detail::ProfileTimer;
 
   [[nodiscard]] inline double* profile_field(
     grasp_refinement_profile_t* profile,

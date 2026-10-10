@@ -103,12 +103,30 @@ namespace stacking_core {
     planner_failure_t failure;
   };
 
+  // Work done by one motion call, when requested.
+  struct motion_profile_t {
+    // Path evaluations, including line-search trials and final checks.
+    std::size_t evaluations = 0;
+    std::size_t alm_rounds = 0;
+    std::size_t ik_solves = 0;
+    // Narrow-phase geometry pairs, and pairs whose bounds proved that they
+    // contribute nothing.
+    std::size_t geometry_pairs = 0;
+    std::size_t culled_pairs = 0;
+    double seconds = 0.0;
+    double kinematics_seconds = 0.0;
+    double collision_seconds = 0.0;
+    double ik_seconds = 0.0;
+  };
+
   [[nodiscard]] motion_result_t solve_free_motion(
     free_motion_problem_t const& problem,
-    motion_planning_config_t const& config = {});
+    motion_planning_config_t const& config = {},
+    motion_profile_t* profile = nullptr);
 
   [[nodiscard]] motion_result_t solve_grasped_motion(
     grasped_motion_problem_t const& problem,
-    motion_planning_config_t const& config = {});
+    motion_planning_config_t const& config = {},
+    motion_profile_t* profile = nullptr);
 
 }  // namespace stacking_core

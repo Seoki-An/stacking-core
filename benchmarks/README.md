@@ -1032,3 +1032,60 @@ all its passes.
 
 Records: [`cuda-grasp-refine-tabletop.json`](results/cuda-grasp-refine-tabletop.json),
 [`cuda-grasp-refine-excavator.json`](results/cuda-grasp-refine-excavator.json).
+
+# Motion planning workloads
+
+`motion_workload.py` freezes every motion call that `solve_pick_place` makes
+for stacking-apps placement plans, through the opt-in `MotionTrace`: rejected
+grasp candidates, approach-scale retries and regrasp legs included, each with
+its planner, candidate, handoff pose, scale and stage. The excavator capture
+mirrors the app's handoff-position retries. References come from replaying
+the frozen inputs (rebuilding a pose renormalizes its quaternion, so 136 of
+1,426 tabletop and 186 of 3,578 excavator calls differ from the live run in
+the last bits; statuses and iteration counts do not).
+
+| Corpus | Source | Requests | Motion calls |
+|---|---|---:|---:|
+| [`motion-tabletop.json.gz`](data/motion-tabletop.json.gz) | the 16 tabletop plans of the grasp corpus | 16 | 1,426 |
+| [`motion-excavator.json.gz`](data/motion-excavator.json.gz) | sessions 260707_1, 260624_2, 260611_1 | 17 | 3,578 |
+
+```bash
+PYTHONPATH=build-cuda/python python benchmarks/motion_workload.py replay \
+  --input benchmarks/data/motion-tabletop.json.gz --workers 1 20 \
+  --output benchmarks/results/<new>.json
+```
+
+Replay runs each request's planner invocations in order, a planner
+invocation's candidate chains on the worker threads, and each chain in order,
+as `solve_pick_place` does, then checks every call bit for bit. Median of
+three runs after a warmup on the Ryzen 9 9900X.
+
+| Corpus | Step 1, 20 workers | Step 2, 20 workers | Speedup | Step 2, 1 worker |
+|---|---:|---:|---:|---:|
+| tabletop | 270.1 s | 19.7 s | 13.7x | 63.1 s |
+| excavator | 181.4 s | 12.0 s | 15.1x | 52.6 s |
+
+Step 1 spent 98.3% (tabletop) and 96.6% (excavator) of motion time in
+collision terms: every robot geometry against every obstacle geometry at
+every sample of every path evaluation, about 1,200 narrow-phase pairs per
+tabletop evaluation, with a new scene snapshot per sample. Step 2 is bitwise
+identical on both corpora:
+
+- Exact culling. A geometry pair is skipped when its bounds prove it farther
+  than both its clearance margin and its feasibility margin, and only if its
+  (sample, entity pair) key has a zero multiplier; it then adds exactly zero
+  to the penalty, the PHR term and the multiplier update. Keys with a
+  positive multiplier are kept, because their PHR term holds the constant
+  -lambda^2 / (2 beta). The test runs in every evaluation, so the objective a
+  line search sees does not change within an ALM round. 97.5% of pairs are
+  culled on both corpora.
+- The narrow phase runs on body instances instead of a per-sample snapshot.
+
+After Step 2, collision takes 68% of tabletop and 57% of excavator time; IK
+during grasped path initialization takes 26% of tabletop time and forward
+kinematics 35% of excavator time. 20 workers give only 3.2x and 4.4x over one:
+candidate chains and the regrasp handoff loop are sequential. Records:
+[`motion-tabletop-step1.json`](results/motion-tabletop-step1.json),
+[`motion-tabletop-step2.json`](results/motion-tabletop-step2.json),
+[`motion-excavator-step1.json`](results/motion-excavator-step1.json),
+[`motion-excavator-step2.json`](results/motion-excavator-step2.json).

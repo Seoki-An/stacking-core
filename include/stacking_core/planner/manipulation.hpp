@@ -5,7 +5,9 @@
 #include <stacking_core/planner/motion.hpp>
 
 #include <cstddef>
+#include <mutex>
 #include <optional>
+#include <variant>
 #include <vector>
 
 namespace stacking_core {
@@ -20,6 +22,41 @@ namespace stacking_core {
     handoff_pick,
     place_approach,
     place_retreat,
+  };
+
+  enum class motion_planner_e {
+    direct,
+    inhand,
+    regrasp,
+  };
+
+  // One motion call made while planning.
+  struct motion_call_t {
+    // Where it ran: the planner, the candidate (a direct grasp candidate, or a
+    // regrasp pick or place leg, which the stage tells apart), the regrasp
+    // handoff pose (-1 elsewhere), the approach scale index, and the stage.
+    motion_planner_e planner = motion_planner_e::direct;
+    int candidate = 0;
+    int handoff = -1;
+    int scale = 0;
+    planning_stage_e stage = planning_stage_e::pick_approach;
+    std::variant<free_motion_problem_t, grasped_motion_problem_t> problem;
+    motion_planning_config_t config;
+    motion_result_t result;
+    motion_profile_t profile;
+  };
+
+  // Records the motion calls of the planning requests it is passed to.
+  // Calls from worker threads are appended as they finish; their location
+  // fields identify them.
+  class MotionTrace {
+  public:
+    void add(motion_call_t call);
+    [[nodiscard]] std::vector<motion_call_t> calls() const;
+
+  private:
+    mutable std::mutex mutex_;
+    std::vector<motion_call_t> calls_;
   };
 
   struct direct_plan_problem_t {
@@ -113,10 +150,10 @@ namespace stacking_core {
 
   [[nodiscard]] plan_result_t solve_direct(
     direct_plan_problem_t const& problem,
-    direct_plan_config_t const& config = {});
+    direct_plan_config_t const& config = {}, MotionTrace* trace = nullptr);
 
   [[nodiscard]] plan_result_t solve_inhand(
     inhand_plan_problem_t const& problem,
-    inhand_plan_config_t const& config = {});
+    inhand_plan_config_t const& config = {}, MotionTrace* trace = nullptr);
 
 }  // namespace stacking_core

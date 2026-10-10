@@ -2,6 +2,7 @@
 #include <stacking_core/planner/regrasp.hpp>
 
 #include "parallel.hpp"
+#include "motion_trace.hpp"
 #include "recovery.hpp"
 
 #include <Eigen/Geometry>
@@ -282,7 +283,8 @@ namespace stacking_core {
 
     regrasp_leg_t solve_pick_leg(
       regrasp_problem_t const& problem, phase_scene_t const& handoff,
-      grasp_candidate_t const& initial_candidate, regrasp_config_t const& config) {
+      grasp_candidate_t const& initial_candidate, regrasp_config_t const& config,
+      detail::motion_site_t site) {
       regrasp_leg_t last;
       grasp_candidate_t candidate = initial_candidate;
       std::vector<Eigen::VectorXd> recovered_positions;
@@ -314,7 +316,10 @@ namespace stacking_core {
         compose(handoff_target.frameFromBody(), body_from_grasp);
       Vector3 const approach_axis = config.approach_dir_tool.normalized();
 
-      for (Scalar scale : std::array<Scalar, 4> {1.0, 0.75, 0.5, 0.25}) {
+      std::array<Scalar, 4> const scales {1.0, 0.75, 0.5, 0.25};
+      for (std::size_t scale_index = 0; scale_index < scales.size(); ++scale_index) {
+        Scalar const scale = scales[scale_index];
+        site.scale = static_cast<int>(scale_index);
         pose_t approach_pick = grasp_pick;
         approach_pick.position += scale * config.approach_distance *
           (config.scene_approach
@@ -329,7 +334,8 @@ namespace stacking_core {
         regrasp_leg_t leg;
         leg.score = candidate.score;
         Eigen::VectorXd const q_home = problem.robot.initial_state.positions();
-        motion_result_t approach = solve_free_motion(
+        motion_result_t approach = detail::solve_motion_at(
+          site, planning_stage_e::pick_approach,
           free_motion_problem_t {
             .scene = problem.pick.scene,
             .robot =
@@ -353,7 +359,8 @@ namespace stacking_core {
         attachment_t const pick_attachment =
           attachment_at(problem.pick, problem.robot, q_pick);
 
-        motion_result_t retreat = solve_grasped_motion(
+        motion_result_t retreat = detail::solve_motion_at(
+          site, planning_stage_e::pick_retreat,
           grasped_motion_problem_t {
             .scene = problem.pick.scene,
             .robot = robot_at(problem.robot, q_pick, candidate.grasp.opening),
@@ -371,7 +378,8 @@ namespace stacking_core {
 
         attachment_t handoff_attachment = pick_attachment;
         handoff_attachment.body = handoff.target;
-        motion_result_t handoff_place = solve_grasped_motion(
+        motion_result_t handoff_place = detail::solve_motion_at(
+          site, planning_stage_e::handoff_place,
           grasped_motion_problem_t {
             .scene = handoff.scene,
             .robot = robot_at(
@@ -412,7 +420,8 @@ namespace stacking_core {
         }
         Eigen::VectorXd const q_release = endpoint(handoff_place);
 
-        motion_result_t handoff_retreat = solve_free_motion(
+        motion_result_t handoff_retreat = detail::solve_motion_at(
+          site, planning_stage_e::handoff_retreat,
           free_motion_problem_t {
             .scene = handoff.scene,
             .robot =
@@ -488,7 +497,8 @@ namespace stacking_core {
 
     regrasp_leg_t solve_place_leg(
       regrasp_problem_t const& problem, phase_scene_t const& handoff,
-      grasp_candidate_t const& initial_candidate, regrasp_config_t const& config) {
+      grasp_candidate_t const& initial_candidate, regrasp_config_t const& config,
+      detail::motion_site_t site) {
       regrasp_leg_t last;
       grasp_candidate_t candidate = initial_candidate;
       std::vector<Eigen::VectorXd> recovered_positions;
@@ -521,7 +531,10 @@ namespace stacking_core {
       pose_t const grasp_place = candidate.grasp.frame_from_grasp;
       Vector3 const approach_axis = config.approach_dir_tool.normalized();
 
-      for (Scalar scale : std::array<Scalar, 4> {1.0, 0.75, 0.5, 0.25}) {
+      std::array<Scalar, 4> const scales {1.0, 0.75, 0.5, 0.25};
+      for (std::size_t scale_index = 0; scale_index < scales.size(); ++scale_index) {
+        Scalar const scale = scales[scale_index];
+        site.scale = static_cast<int>(scale_index);
         pose_t approach_handoff = grasp_handoff;
         approach_handoff.position += scale * config.approach_distance *
           (config.scene_approach
@@ -536,7 +549,8 @@ namespace stacking_core {
         regrasp_leg_t leg;
         leg.score = candidate.score;
         Eigen::VectorXd const q_home = problem.robot.initial_state.positions();
-        motion_result_t handoff_approach = solve_free_motion(
+        motion_result_t handoff_approach = detail::solve_motion_at(
+          site, planning_stage_e::handoff_approach,
           free_motion_problem_t {
             .scene = handoff.scene,
             .robot =
@@ -562,7 +576,8 @@ namespace stacking_core {
         attachment_t const handoff_attachment =
           attachment_at(handoff, problem.robot, q_handoff);
 
-        motion_result_t handoff_pick = solve_grasped_motion(
+        motion_result_t handoff_pick = detail::solve_motion_at(
+          site, planning_stage_e::handoff_pick,
           grasped_motion_problem_t {
             .scene = handoff.scene,
             .robot =
@@ -582,7 +597,8 @@ namespace stacking_core {
 
         attachment_t place_attachment = handoff_attachment;
         place_attachment.body = problem.place.target;
-        motion_result_t place_approach = solve_grasped_motion(
+        motion_result_t place_approach = detail::solve_motion_at(
+          site, planning_stage_e::place_approach,
           grasped_motion_problem_t {
             .scene = problem.place.scene,
             .robot = robot_at(
@@ -621,7 +637,8 @@ namespace stacking_core {
         }
         Eigen::VectorXd const q_place = endpoint(place_approach);
 
-        motion_result_t place_retreat = solve_free_motion(
+        motion_result_t place_retreat = detail::solve_motion_at(
+          site, planning_stage_e::place_retreat,
           free_motion_problem_t {
             .scene = problem.place.scene,
             .robot =
@@ -782,7 +799,8 @@ namespace stacking_core {
   }
 
   plan_result_t solve_regrasp(
-    regrasp_problem_t const& problem, regrasp_config_t const& config) {
+    regrasp_problem_t const& problem, regrasp_config_t const& config,
+    MotionTrace* trace) {
     if (!valid_config(config)) {
       return invalid_plan_result(
         "invalid_config", "regrasp configuration is invalid");
@@ -869,6 +887,7 @@ namespace stacking_core {
       problem.pick_grasps.size() + problem.place_grasps.size();
     planner_clock_t::time_point const motion_start = planner_clock_t::now();
     for (regrasp_pose_t const& pose : poses.poses) {
+      int const handoff_index = static_cast<int>(&pose - poses.poses.data());
       phase_scene_t const handoff =
         phase_with_target_pose(problem.handoff, pose.frame_from_body);
       std::vector<regrasp_leg_t> pick_legs(problem.pick_grasps.size());
@@ -878,12 +897,22 @@ namespace stacking_core {
         pick_count + problem.place_grasps.size(), config.worker_count,
         [&](std::size_t i) {
           if (i < pick_count) {
-            pick_legs[i] =
-              solve_pick_leg(problem, handoff, problem.pick_grasps[i], config);
+            pick_legs[i] = solve_pick_leg(
+              problem, handoff, problem.pick_grasps[i], config,
+              detail::motion_site_t {
+                .trace = trace,
+                .planner = motion_planner_e::regrasp,
+                .candidate = static_cast<int>(i),
+                .handoff = handoff_index});
           } else {
             std::size_t const place_index = i - pick_count;
             place_legs[place_index] = solve_place_leg(
-              problem, handoff, problem.place_grasps[place_index], config);
+              problem, handoff, problem.place_grasps[place_index], config,
+              detail::motion_site_t {
+                .trace = trace,
+                .planner = motion_planner_e::regrasp,
+                .candidate = static_cast<int>(place_index),
+                .handoff = handoff_index});
           }
         });
       result.timings.motion_candidates += pick_legs.size() + place_legs.size();

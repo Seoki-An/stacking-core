@@ -1,0 +1,145 @@
+{
+  "schema": 1,
+  "workload": "motion-excavator.json.gz",
+  "workload_sha256": "49ebd7339e45597a300707580289cb5f8667107fb510198568e92b81ba543d0d",
+  "source": {
+    "revision": "ed2beaf804903279818901df2a1859dc68d28a02",
+    "tracked_diff_sha256": "46cce41ea85f657e27aa76215e075b2f5d340e04c561541a622fba46c59e2999"
+  },
+  "native": {
+    "path": "/home/inrol-excavator/workspace/stacking/stacking-core/build-cuda/python/stacking_core/_native.cpython-312-x86_64-linux-gnu.so",
+    "sha256": "51507597a3df888418f4afc013605adad0708abb5398615c388a7e8580ccc5a8",
+    "harness_sha256": "0d1c17d6bead7dd788097a4327c85f1ad90cd6147627f958114b4669ce858a05"
+  },
+  "platform": "Linux-6.14.0-37-generic-x86_64-with-glibc2.39",
+  "cpu_count": 24,
+  "requests": 17,
+  "calls": 3578,
+  "timing_scope": "Prepared frozen motion calls. Each request runs its planner invocations in order; an invocation runs its candidate chains on the worker threads and each chain in order, as solve_pick_place does. Results are checked bit for bit after timing.",
+  "baseline": [
+    {
+      "workers": 20,
+      "wall_seconds": {
+        "count": 3,
+        "min": 180.39183884102385,
+        "p50": 181.39928997302195,
+        "p95": 181.4985711833986,
+        "p99": 181.50739617987654,
+        "max": 181.509602428996,
+        "sum": 543.3007312430418
+      },
+      "samples": [
+        181.509602428996,
+        180.39183884102385,
+        181.39928997302195
+      ]
+    }
+  ],
+  "profile": {
+    "calls": 3578,
+    "seconds": {
+      "seconds": 734.239214137,
+      "kinematics_seconds": 19.64341243499985,
+      "collision_seconds": 709.2991728730004,
+      "ik_seconds": 0.795583945,
+      "other_seconds": 4.501044883999701
+    },
+    "fractions": {
+      "kinematics_seconds": 0.026753423212471775,
+      "collision_seconds": 0.9660328122173191,
+      "ik_seconds": 0.0010835486986827618,
+      "other_seconds": 0.006130215871526391
+    },
+    "evaluations": 977331,
+    "geometry_pairs": 196331823,
+    "by_mode": {
+      "free": {
+        "calls": 1669.0,
+        "seconds": 2.437213174000003,
+        "evaluations": 73544.0,
+        "geometry_pairs": 0.0
+      },
+      "grasped": {
+        "calls": 1909.0,
+        "seconds": 731.8020009629998,
+        "evaluations": 903787.0,
+        "geometry_pairs": 196331823.0
+      }
+    },
+    "distributions": {
+      "seconds_per_call": {
+        "count": 3578,
+        "min": 0.000106801,
+        "p50": 0.0026854540000000003,
+        "p95": 1.1544467149000002,
+        "p99": 2.9357019308600028,
+        "max": 7.07424317,
+        "sum": 734.239214137
+      },
+      "evaluations_per_call": {
+        "count": 3578,
+        "min": 0.0,
+        "p50": 61.0,
+        "p95": 1879.5999999999985,
+        "p99": 3065.23,
+        "max": 4100.0,
+        "sum": 977331.0
+      },
+      "alm_rounds_per_call": {
+        "count": 3578,
+        "min": 0.0,
+        "p50": 2.0,
+        "p95": 5.0,
+        "p99": 6.0,
+        "max": 6.0,
+        "sum": 5629.0
+      },
+      "geometry_pairs_per_evaluation": {
+        "count": 2943,
+        "min": 0.0,
+        "p50": 34.00482858522453,
+        "p95": 1056.0,
+        "p99": 1056.0,
+        "max": 1626.1459307764267,
+        "sum": 524049.07917943445
+      },
+      "seconds_per_evaluation": {
+        "count": 2943,
+        "min": 1.842468253968254e-05,
+        "p50": 6.687160606060606e-05,
+        "p95": 0.004386141040594625,
+        "p99": 0.006033780419838866,
+        "max": 0.006609283341440599,
+        "sum": 2.2146812541371945
+      },
+      "samples_per_call": {
+        "count": 3578,
+        "min": 10.0,
+        "p50": 25.0,
+        "p95": 25.0,
+        "p99": 25.0,
+        "max": 25.0,
+        "sum": 75025.0
+      }
+    }
+  },
+  "captured_request_seconds": [
+    7.943051804963034,
+    13.916477161983494,
+    261.3566696289927,
+    245.04450329998508,
+    249.50570053700358,
+    246.48917823500233,
+    238.6944853849709,
+    255.81992142100353,
+    252.3426036540186,
+    240.14358994801296,
+    248.1100808190531,
+    1167.8854977279552,
+    29.552443253982347,
+    18.477407874015626,
+    37.91360575100407,
+    218.51747620600509,
+    46.77632571803406
+  ]
+}

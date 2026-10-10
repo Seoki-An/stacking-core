@@ -29,6 +29,6 @@ namespace stacking_core {
   // The direct failure is retained in every fallback candidate diagnostic.
   [[nodiscard]] plan_result_t solve_pick_place(
     pick_place_problem_t const& problem,
-    pick_place_config_t const& config = {});
+    pick_place_config_t const& config = {}, MotionTrace* trace = nullptr);
 
 }  // namespace stacking_core

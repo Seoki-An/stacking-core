@@ -8,6 +8,7 @@ target_sources(
     manipulation.cpp
     recovery.cpp
     motion.cpp
+    motion_trace.cpp
     pick_place.cpp
     regrasp.cpp
     result.cpp

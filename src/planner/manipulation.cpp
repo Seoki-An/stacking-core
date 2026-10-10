@@ -1,6 +1,7 @@
 #include <stacking_core/planner/manipulation.hpp>
 
 #include "parallel.hpp"
+#include "motion_trace.hpp"
 #include "recovery.hpp"
 
 #include <algorithm>
@@ -323,7 +324,7 @@ namespace stacking_core {
     direct_candidate_result_t solve_direct_candidate(
       direct_plan_problem_t const& problem,
       joint_grasp_candidate_t const& refined,
-      direct_plan_config_t const& config) {
+      direct_plan_config_t const& config, detail::motion_site_t site) {
       BodyInstance const& pick_target =
         problem.pick.scene.body(problem.pick.target);
       BodyInstance const& place_target =
@@ -336,7 +337,10 @@ namespace stacking_core {
       pose_t const grasp_place = tool_pose_at(problem.robot, q_place);
       direct_candidate_result_t out;
 
-      for (Scalar scale : std::array<Scalar, 4> {1.0, 0.75, 0.5, 0.25}) {
+      std::array<Scalar, 4> const scales {1.0, 0.75, 0.5, 0.25};
+      for (std::size_t scale_index = 0; scale_index < scales.size(); ++scale_index) {
+        Scalar const scale = scales[scale_index];
+        site.scale = static_cast<int>(scale_index);
         pose_t pre_pick = grasp_pick;
         pre_pick.position += scale * config.approach_distance *
           (config.scene_approach
@@ -348,7 +352,8 @@ namespace stacking_core {
             ? detail::scene_approach_direction(problem.place, config.minimum_approach_up_component)
             : transform_vector(grasp_place, approach_axis));
 
-        motion_result_t pick_approach = solve_free_motion(
+        motion_result_t pick_approach = detail::solve_motion_at(
+          site, planning_stage_e::pick_approach,
           free_motion_problem_t {
             .scene = problem.pick.scene,
             .robot =
@@ -374,7 +379,8 @@ namespace stacking_core {
         attachment_t const pick_attachment =
           attachment_at(problem.pick, problem.robot, q_at_pick);
 
-        motion_result_t pick_retreat = solve_grasped_motion(
+        motion_result_t pick_retreat = detail::solve_motion_at(
+          site, planning_stage_e::pick_retreat,
           grasped_motion_problem_t {
             .scene = problem.pick.scene,
             .robot =
@@ -401,7 +407,8 @@ namespace stacking_core {
 
         attachment_t place_attachment = pick_attachment;
         place_attachment.body = problem.place.target;
-        motion_result_t transfer = solve_grasped_motion(
+        motion_result_t transfer = detail::solve_motion_at(
+          site, planning_stage_e::transfer,
           grasped_motion_problem_t {
             .scene = problem.place.scene,
             .robot = robot_at(
@@ -425,7 +432,8 @@ namespace stacking_core {
           continue;
         }
 
-        motion_result_t place_approach = solve_grasped_motion(
+        motion_result_t place_approach = detail::solve_motion_at(
+          site, planning_stage_e::place_approach,
           grasped_motion_problem_t {
             .scene = problem.place.scene,
             .robot = robot_at(
@@ -457,7 +465,8 @@ namespace stacking_core {
         Eigen::VectorXd const q_at_place = endpoint(place_approach);
         phase_scene_t const released_phase =
           phase_with_target_pose(problem.place, *released_target);
-        motion_result_t place_retreat = solve_free_motion(
+        motion_result_t place_retreat = detail::solve_motion_at(
+          site, planning_stage_e::place_retreat,
           free_motion_problem_t {
             .scene = released_phase.scene,
             .robot = robot_at(
@@ -618,7 +627,8 @@ namespace stacking_core {
   }  // namespace
 
   plan_result_t solve_direct(
-    direct_plan_problem_t const& problem, direct_plan_config_t const& config) {
+    direct_plan_problem_t const& problem, direct_plan_config_t const& config,
+    MotionTrace* trace) {
     if (!valid_direct_config(config)) {
       return invalid_result(
         "invalid_direct_config", "direct config is invalid");
@@ -739,7 +749,12 @@ namespace stacking_core {
       [&](std::size_t i) {
         attempted_count.fetch_add(1, std::memory_order_relaxed);
         direct_candidate_result_t result =
-          solve_direct_candidate(problem, refined[i], config);
+          solve_direct_candidate(
+          problem, refined[i], config,
+          detail::motion_site_t {
+            .trace = trace,
+            .planner = motion_planner_e::direct,
+            .candidate = static_cast<int>(i)});
         bool const accepted = result.status == solve_status_e::success;
         motion_results[i] = std::move(result);
         if (accepted) {
@@ -788,7 +803,9 @@ namespace stacking_core {
   }
 
   plan_result_t solve_inhand(
-    inhand_plan_problem_t const& problem, inhand_plan_config_t const& config) {
+    inhand_plan_problem_t const& problem, inhand_plan_config_t const& config,
+    MotionTrace* trace) {
+    detail::motion_site_t site {.trace = trace, .planner = motion_planner_e::inhand};
     if (!valid_inhand_config(config)) {
       return invalid_result(
         "invalid_inhand_config", "in-hand config is invalid");
@@ -829,11 +846,15 @@ namespace stacking_core {
       .timings = {},
     };
 
-    for (Scalar scale : std::array<Scalar, 4> {1.0, 0.75, 0.5, 0.25}) {
+    std::array<Scalar, 4> const scales {1.0, 0.75, 0.5, 0.25};
+      for (std::size_t scale_index = 0; scale_index < scales.size(); ++scale_index) {
+        Scalar const scale = scales[scale_index];
+        site.scale = static_cast<int>(scale_index);
       pose_t pre_place = frame_from_tool;
       pre_place.position += scale * config.approach_distance *
         transform_vector(frame_from_tool, approach_axis);
-      motion_result_t transfer = solve_grasped_motion(
+      motion_result_t transfer = detail::solve_motion_at(
+          site, planning_stage_e::transfer,
         grasped_motion_problem_t {
           .scene = problem.place.scene,
           .robot = problem.robot,
@@ -850,7 +871,8 @@ namespace stacking_core {
           stage_failure("inhand", planning_stage_e::transfer, transfer);
         continue;
       }
-      motion_result_t place_approach = solve_grasped_motion(
+      motion_result_t place_approach = detail::solve_motion_at(
+          site, planning_stage_e::place_approach,
         grasped_motion_problem_t {
           .scene = problem.place.scene,
           .robot = robot_at(
@@ -888,7 +910,8 @@ namespace stacking_core {
       Eigen::VectorXd const q_place = endpoint(place_approach);
       phase_scene_t const released_phase =
         phase_with_target_pose(problem.place, *released_target);
-      motion_result_t place_retreat = solve_free_motion(
+      motion_result_t place_retreat = detail::solve_motion_at(
+          site, planning_stage_e::place_retreat,
         free_motion_problem_t {
           .scene = released_phase.scene,
           .robot =
