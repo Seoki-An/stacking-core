@@ -17,6 +17,18 @@ adds batched FP32 scene rollouts with 3D/4D SubADMM contacts, integration,
 warm starts, and device-side stopping metrics. Application qualification is
 still pending.
 
+Pick-and-place planning has a [GPU mode](docs/gpu-design.md#gpu-mode-pick-and-place-planning):
+`configure_cuda_pick_place(config)` makes `solve_pick_place` refine grasp
+seeds, simulate grasps, recover joint grasps and optimize motions as GPU
+batches, each result checked in FP64 on the CPU. Without it, the CPU
+algorithms run unchanged.
+
+```python
+config = backend.config
+stacking_core.configure_cuda_pick_place(config)
+result = stacking_core.solve_pick_place(problem, config)
+```
+
 ## Build
 
 ```bash

@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "workload": "motion-excavator.json.gz",
+  "workload_sha256": "49ebd7339e45597a300707580289cb5f8667107fb510198568e92b81ba543d0d",
+  "source": {
+    "revision": "c12b45d962520991f53752c7c79c23936b6b75e0",
+    "tracked_diff_sha256": "784e06d7bd535ccd515900a8be76f5b7b1de2efa2dc18241fd66ceb9bdf36359"
+  },
+  "native": {
+    "path": "/home/inrol-excavator/workspace/stacking/stacking-core/build-cuda/python/stacking_core/_native.cpython-312-x86_64-linux-gnu.so",
+    "sha256": "043eb8d5435d60c929671d867500b5c75aac144a72b25029285a7a7e615b25cf",
+    "harness_sha256": "0d1c17d6bead7dd788097a4327c85f1ad90cd6147627f958114b4669ce858a05"
+  },
+  "platform": "Linux-6.14.0-37-generic-x86_64-with-glibc2.39",
+  "cpu_count": 24,
+  "requests": 17,
+  "calls": 3578,
+  "timing_scope": "Prepared frozen motion calls on CudaMotionSolver. Each request runs its planner invocations in order; an invocation batches the k-th call of all its candidate chains. Statuses are compared with the CPU references; FP32 paths are not bitwise.",
+  "wall_seconds": {
+    "count": 3,
+    "min": 22.022291911009233,
+    "p50": 22.025523529970087,
+    "p95": 22.049463007081066,
+    "p99": 22.05159096060204,
+    "max": 22.052122948982287,
+    "sum": 66.09993838996161
+  },
+  "samples": [
+    22.022291911009233,
+    22.052122948982287,
+    22.025523529970087
+  ],
+  "last_run": {
+    "batches": 417.0,
+    "rounds": 250960.0,
+    "fallback_segments": 0.0,
+    "cpu_calls": 0.0,
+    "host_seconds": 0.5989548440000003,
+    "device_seconds": 21.40659865
+  },
+  "status_agreement": {
+    "both_feasible": 2704,
+    "both_infeasible": 830,
+    "cpu_only": 11,
+    "gpu_only": 33
+  }
+}

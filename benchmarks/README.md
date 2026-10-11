@@ -1033,6 +1033,22 @@ all its passes.
 Records: [`cuda-grasp-refine-tabletop.json`](results/cuda-grasp-refine-tabletop.json),
 [`cuda-grasp-refine-excavator.json`](results/cuda-grasp-refine-excavator.json).
 
+After the latency work of GPU mode (batched ADMM reductions with a stop for
+FP32-stalled solves, warm-started separated contact queries, and culling
+bounds computed once per batch and hand geometry; see
+[the design notes](../docs/gpu-design.md#latency-work)), the same runs give:
+
+| Corpus | CPU Newton | CPU cone_admm | GPU per pass | GPU batched | Batched vs cone_admm | Batched vs Newton |
+|---|---:|---:|---:|---:|---:|---:|
+| tabletop | 12.26 s | 13.02 s | 9.85 s | 2.30 s | 5.66x | 5.33x |
+| excavator | 156.22 s | 126.85 s | 46.08 s | 21.71 s | 5.84x | 7.20x |
+
+Feasible counts stay at 479 (tabletop) and 3,074 (excavator) against CPU
+`cone_admm`'s 478 and 3,078, with the same 102 excavator feasibility
+disagreements. Records:
+[`cuda-grasp-refine-tabletop-phase-c.json`](results/cuda-grasp-refine-tabletop-phase-c.json),
+[`cuda-grasp-refine-excavator-phase-c.json`](results/cuda-grasp-refine-excavator-phase-c.json).
+
 # Motion planning workloads
 
 `motion_workload.py` freezes every motion call that `solve_pick_place` makes
@@ -1089,3 +1105,58 @@ candidate chains and the regrasp handoff loop are sequential. Records:
 [`motion-tabletop-step2.json`](results/motion-tabletop-step2.json),
 [`motion-excavator-step1.json`](results/motion-excavator-step1.json),
 [`motion-excavator-step2.json`](results/motion-excavator-step2.json).
+
+## GPU motion replay
+
+`replay-gpu` solves the same frozen calls with `CudaMotionSolver`: each
+planner invocation batches the k-th call of all its candidate chains, as the
+batched direct and regrasp algorithms batch a stage, and statuses are compared
+with the CPU references (FP32 paths are not bitwise). Median of three runs
+after a warmup, on an idle GPU.
+
+```bash
+PYTHONPATH=build-cuda/python python benchmarks/motion_workload.py replay-gpu \
+  --input benchmarks/data/motion-tabletop.json.gz --output benchmarks/results/<new>.json
+```
+
+| Corpus | CPU, 20 workers | GPU | Both feasible | Both infeasible | CPU only | GPU only | Fallback segments |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| tabletop | 19.7 s | 13.1 s | 1,161 | 264 | 0 | 1 | 0 |
+| excavator | 12.0 s | 22.0 s | 2,704 | 830 | 11 | 33 | 0 |
+
+The replay keeps the CPU algorithm's dependencies: every approach-scale retry
+and every regrasp handoff pose is its own dependent step, so excavator
+batches stay small (417 batches of 600 rounds on average) and the GPU loses to
+20 CPU workers. The batched GPU-mode algorithms remove those dependencies by
+speculating scales and admitting handoff poses together; their end-to-end
+effect is measured in [GPU-mode pick and place](#gpu-mode-pick-and-place).
+Records: [`motion-tabletop-gpu.json`](results/motion-tabletop-gpu.json),
+[`motion-excavator-gpu.json`](results/motion-excavator-gpu.json).
+
+# GPU-mode pick and place
+
+`cuda_pick_place.py` solves stacking-apps placement plans with
+`solve_pick_place` in CPU mode and in GPU mode (`configure_cuda_pick_place`),
+each with the app's configuration unchanged. Grasp sampling shuffles its seeds
+in both modes, so plans are compared by outcome and time, not bit for bit.
+One run per plan and mode, on an idle GPU; excavator plans generated from
+legacy sessions 260611_1 and 260707_1 (two steps each).
+
+```bash
+PYTHONPATH=build-cuda/python python benchmarks/cuda_pick_place.py --platform excavator \
+  --stack <plan>.stack --limit 2 --output benchmarks/results/<new>.json
+```
+
+| Plan, step | CPU | GPU | Speedup | CPU: grasp generation (recovery IK) / simulation / motion | GPU: grasp generation (recovery IK) / simulation / motion |
+|---|---:|---:|---:|---|---|
+| 260611_1, 1 | 12.3 s | 1.8 s | 6.8x | 6.7 (3.6) / 5.2 / 0.4 s | 1.4 (0.0) / 0.2 / 0.3 s |
+| 260611_1, 2 (direct fails, regrasp) | 210.6 s | 40.3 s | 5.2x | 115.9 (77.4) / 5.9 / 88.8 s | 20.0 (8.6) / 1.4 / 18.9 s |
+| 260707_1, 1 | 4.7 s | 1.7 s | 2.7x | 3.4 (0.0) / 1.2 / 0.1 s | 1.2 (0.0) / 0.2 / 0.4 s |
+| 260707_1, 2 | 11.1 s | 3.6 s | 3.1x | 7.5 (4.8) / 3.5 / 0.1 s | 2.5 (1.0) / 0.7 / 0.4 s |
+
+Every plan succeeds in both modes. In 260611_1's second step direct planning
+fails and regrasp runs: the GPU's speculative regrasp tries 516 legs (the
+CPU 156) and still finishes 5.2x sooner. Remaining GPU time there is grasp
+sampling and recovery batches (20.0 s) and regrasp motion batches (18.9 s).
+Record: [`cuda-pick-place-excavator.json`](results/cuda-pick-place-excavator.json).
+

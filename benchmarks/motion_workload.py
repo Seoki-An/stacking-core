@@ -10,7 +10,7 @@ call bit for bit against its captured result.
 from __future__ import annotations
 
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
@@ -367,6 +367,60 @@ def replay(args):
                       'fractions': report['profile']['fractions']}))
 
 
+def run_gpu(workload, prepared, solver):
+    """Wall seconds of a GPU replay, every result, and summed solver profiles.
+    Each planner invocation batches the k-th call of all its candidate
+    chains, as the batched direct and regrasp algorithms batch a stage."""
+    results = [None] * len(prepared)
+    totals = defaultdict(float)
+    begin = time.perf_counter()
+    for group in chains(workload):
+        for k in range(max(len(chain) for chain in group)):
+            indices = [chain[k] for chain in group if len(chain) > k]
+            batch, profile = solver.solve_profiled(
+                [core.MotionRequest(*prepared[i]) for i in indices])
+            for i, result in zip(indices, batch):
+                results[i] = result
+            totals['batches'] += 1
+            for name in ('rounds', 'fallback_segments', 'cpu_calls', 'host_seconds',
+                         'device_seconds'):
+                totals[name] += getattr(profile, name)
+    return time.perf_counter() - begin, results, dict(totals)
+
+
+def replay_gpu(args):
+    workload = read_json(args.input)
+    with tempfile.TemporaryDirectory() as directory:
+        prepared = prepare(workload, Path(directory))
+        solver = core.CudaMotionSolver()
+        run_gpu(workload, prepared, solver)  # warmup
+        runs = []
+        for _ in range(args.repeats):
+            elapsed, results, totals = run_gpu(workload, prepared, solver)
+            runs.append(elapsed)
+    agreement = Counter()
+    for call, result in zip(workload['calls'], results):
+        cpu = call['reference']['status'] == 'SUCCESS'
+        gpu = result.status == core.SolveStatus.SUCCESS
+        agreement[{(True, True): 'both_feasible', (False, False): 'both_infeasible',
+                   (True, False): 'cpu_only', (False, True): 'gpu_only'}[(cpu, gpu)]] += 1
+    report = {'schema': 1, 'workload': args.input.name,
+              'workload_sha256': hashlib.sha256(args.input.read_bytes()).hexdigest(),
+              'source': fingerprint(ROOT), 'native': native_identity(),
+              'platform': platform.platform(), 'cpu_count': os.cpu_count(),
+              'requests': len(workload['requests']), 'calls': len(workload['calls']),
+              'timing_scope': 'Prepared frozen motion calls on CudaMotionSolver. Each request '
+                              'runs its planner invocations in order; an invocation batches the '
+                              'k-th call of all its candidate chains. Statuses are compared with '
+                              'the CPU references; FP32 paths are not bitwise.',
+              'wall_seconds': distribution(runs), 'samples': runs,
+              'last_run': totals, 'status_agreement': dict(agreement)}
+    write_json(args.output, report)
+    print(json.dumps({'workload': args.input.name, 'calls': report['calls'],
+                      'wall_seconds': round(report['wall_seconds']['p50'], 3),
+                      'status_agreement': report['status_agreement'], 'last_run': totals}))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
@@ -385,6 +439,11 @@ def main():
     rep.add_argument('--repeats', type=int, default=3)
     rep.add_argument('--output', type=Path, required=True)
     rep.set_defaults(function=replay)
+    gpu = commands.add_parser('replay-gpu')
+    gpu.add_argument('--input', type=Path, required=True)
+    gpu.add_argument('--repeats', type=int, default=3)
+    gpu.add_argument('--output', type=Path, required=True)
+    gpu.set_defaults(function=replay_gpu)
     args = parser.parse_args()
     if getattr(args, 'repeats', 1) <= 0 or any(w <= 0 for w in getattr(args, 'workers', None) or []):
         parser.error('repeats and workers must be positive')

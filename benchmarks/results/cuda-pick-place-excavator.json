@@ -1,0 +1,134 @@
+{
+  "schema": 1,
+  "platform_name": "excavator",
+  "stacks": {
+    "plan_260611_1.stack": "d300bf62f4ed5c64b0e40e513955f8437173fa24709f2c21f5a43e1120fb46a2",
+    "plan_260707_1.stack": "ae4972a577e44521f79b5c9b8d77408b8f1df97ffbe004a814be7852326f1984"
+  },
+  "source": {
+    "revision": "c12b45d962520991f53752c7c79c23936b6b75e0",
+    "tracked_diff_sha256": "ec00bd81f17fdc2e1473c25e75edba81d0f272818d2aee579448906c8024a0ab"
+  },
+  "native": {
+    "path": "/home/inrol-excavator/workspace/stacking/stacking-core/build-cuda/python/stacking_core/_native.cpython-312-x86_64-linux-gnu.so",
+    "sha256": "520619b522e16605354049d23389bbc830870aabc1eb96e84506005b609acbe0",
+    "harness_sha256": "0d1c17d6bead7dd788097a4327c85f1ad90cd6147627f958114b4669ce858a05"
+  },
+  "platform": "Linux-6.14.0-37-generic-x86_64-with-glibc2.39",
+  "cpu_count": 24,
+  "timing_scope": "One solve_pick_place per plan and mode with the app configuration; GPU mode adds configure_cuda_pick_place. Sampling is not seeded.",
+  "plans": [
+    {
+      "stack": "plan_260611_1.stack",
+      "step": 1,
+      "modes": {
+        "cpu": {
+          "status": "SUCCESS",
+          "failure": "",
+          "seconds": 12.278571510978509,
+          "score": 11.337618952221721,
+          "grasp_generation_seconds": 6.687524073,
+          "grasp_ik_seconds": 3.631397505,
+          "simulation_refinement_seconds": 5.217499894,
+          "trajectory_optimization_seconds": 0.373445411,
+          "motion_candidates": 7
+        },
+        "gpu": {
+          "status": "SUCCESS",
+          "failure": "",
+          "seconds": 1.8206693110405467,
+          "score": 11.546587821574864,
+          "grasp_generation_seconds": 1.352052996,
+          "grasp_ik_seconds": 0.000163689,
+          "simulation_refinement_seconds": 0.165071213,
+          "trajectory_optimization_seconds": 0.303490127,
+          "motion_candidates": 1
+        }
+      }
+    },
+    {
+      "stack": "plan_260611_1.stack",
+      "step": 2,
+      "modes": {
+        "cpu": {
+          "status": "SUCCESS",
+          "failure": "",
+          "seconds": 210.5923270410276,
+          "score": 5.737166970314967,
+          "grasp_generation_seconds": 115.92959665400001,
+          "grasp_ik_seconds": 77.418893382,
+          "simulation_refinement_seconds": 5.895195739,
+          "trajectory_optimization_seconds": 88.767375658,
+          "motion_candidates": 156
+        },
+        "gpu": {
+          "status": "SUCCESS",
+          "failure": "",
+          "seconds": 40.30999412701931,
+          "score": 11.65567668182935,
+          "grasp_generation_seconds": 20.030889709999997,
+          "grasp_ik_seconds": 8.561718384999999,
+          "simulation_refinement_seconds": 1.395464571,
+          "trajectory_optimization_seconds": 18.883496576,
+          "motion_candidates": 516
+        }
+      }
+    },
+    {
+      "stack": "plan_260707_1.stack",
+      "step": 1,
+      "modes": {
+        "cpu": {
+          "status": "SUCCESS",
+          "failure": "",
+          "seconds": 4.6776863150298595,
+          "score": 12.229132741702188,
+          "grasp_generation_seconds": 3.418103956,
+          "grasp_ik_seconds": 0.000310176,
+          "simulation_refinement_seconds": 1.152044858,
+          "trajectory_optimization_seconds": 0.107434335,
+          "motion_candidates": 8
+        },
+        "gpu": {
+          "status": "SUCCESS",
+          "failure": "",
+          "seconds": 1.7074585399823263,
+          "score": 11.896656217495178,
+          "grasp_generation_seconds": 1.178882806,
+          "grasp_ik_seconds": 0.000184759,
+          "simulation_refinement_seconds": 0.162441596,
+          "trajectory_optimization_seconds": 0.366076388,
+          "motion_candidates": 1
+        }
+      }
+    },
+    {
+      "stack": "plan_260707_1.stack",
+      "step": 2,
+      "modes": {
+        "cpu": {
+          "status": "SUCCESS",
+          "failure": "",
+          "seconds": 11.131177213042974,
+          "score": 10.813797654984969,
+          "grasp_generation_seconds": 7.49103683,
+          "grasp_ik_seconds": 4.800762522,
+          "simulation_refinement_seconds": 3.518006165,
+          "trajectory_optimization_seconds": 0.122032437,
+          "motion_candidates": 8
+        },
+        "gpu": {
+          "status": "SUCCESS",
+          "failure": "",
+          "seconds": 3.5879663300001994,
+          "score": 11.983711096246672,
+          "grasp_generation_seconds": 2.502454728,
+          "grasp_ik_seconds": 1.012560471,
+          "simulation_refinement_seconds": 0.657875514,
+          "trajectory_optimization_seconds": 0.427585804,
+          "motion_candidates": 1
+        }
+      }
+    }
+  ]
+}

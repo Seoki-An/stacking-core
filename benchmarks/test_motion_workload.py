@@ -44,6 +44,19 @@ class FrozenMotionWorkloadTest(unittest.TestCase):
         with self.assertRaises(AssertionError):
             workload.check(altered, 0, result)
 
+    @unittest.skipUnless(hasattr(workload.core, 'CudaMotionSolver'), 'needs the CUDA module')
+    def test_gpu_replay_solves_every_call(self):
+        data = cheapest(workload.read_json(
+            Path(__file__).parent / 'data/motion-tabletop.json.gz'), 2)
+        if not workload.core.cuda_capabilities().get('devices'):
+            self.skipTest('no CUDA device')
+        with tempfile.TemporaryDirectory() as directory:
+            prepared = workload.prepare(data, Path(directory))
+            _, results, totals = workload.run_gpu(
+                data, prepared, workload.core.CudaMotionSolver())
+        self.assertTrue(all(result is not None for result in results))
+        self.assertGreater(totals['batches'], 0)
+
     def test_unsupported_schema_is_rejected(self):
         with self.assertRaisesRegex(ValueError, 'schema'):
             workload.prepare({'schema': 2}, Path('.'))

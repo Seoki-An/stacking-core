@@ -1824,9 +1824,132 @@ The device is latency-bound at a pass's size (30-120 lanes): a round costs
 contact query and the slowest ADMM job. Batching amortizes that cost; what
 remains is that a batch runs until its slowest lane finishes (about 3,500
 rounds per excavator batch while the median lane needs 471 iterations).
-Unfinished work:
+`sample_grasps` now uses the refiner through
+`grasp_sampling_config_t::seed_batch_solver`, and `simulate_grasp` and grasp
+recovery run on the device too; see
+[GPU-mode pick-and-place planning](#gpu-mode-pick-and-place-planning). Still
+open: a compact query result (each slot keeps a full 588-byte result).
 
-- Integration into `refine_grasp_seeds` and `sample_grasps`, including the
-  `max_candidates` early stop.
-- A compact query result: each slot keeps a full 588-byte result.
-- `simulate_grasp` and IK acceptance of GPU candidates.
+## GPU-mode pick-and-place planning
+
+`configure_cuda_pick_place(config, device)` switches `solve_pick_place` to GPU
+mode. It sets batch-solver hooks on the direct and regrasp configurations; with
+the hooks empty, every planner runs its CPU algorithm unchanged.
+
+| Hook | Batched algorithm | Device solver |
+|---|---|---|
+| `direct.grasp_sampling.seed_batch_solver` | `refine_grasp_seeds` and the fallback grasps refine every seed or candidate as one batch and keep every result | `CudaGraspRefiner::refine` |
+| `direct.grasp_simulation_batch_solver` | simulation refinement and the fallback grasps simulate every candidate as one batch | `CudaGraspRefiner::simulate` |
+| `direct.joint_grasp_batch_solver`, `regrasp.joint_grasp_batch_solver` | `resolve_grasps_with_recovery`: IK on planner threads, then the first-phase and final joint grasp solves as one batch each | `CudaGraspRefiner::solve_joint` |
+| `direct.motion_batch_solver` | candidates x 4 approach scales x 5 stages, one motion call per attempt per batch | `CudaMotionSolver` |
+| `regrasp.motion_batch_solver` | handoff poses x legs x 4 approach scales x 4 stages, one motion call per attempt per batch | `CudaMotionSolver` |
+
+`make_cuda_grasp_solvers` returns the three grasp solvers of one shared
+`CudaGraspRefiner`, and one `CudaMotionSolver` serves both planners.
+
+Two rules hold for every stage:
+
+- A batched algorithm returns what its CPU algorithm returns for the same
+  solver results. Speculative work (every approach scale, every handoff pose,
+  every recovery candidate) is committed in the CPU's order: a candidate takes
+  its smallest succeeding scale, handoff poses and candidates settle in order,
+  and `max_candidates` stops the commit. Grasp refinement is the exception:
+  the CPU's `max_candidates` early stop only saves work, and its threads keep
+  the candidates in flight, so a batch keeps every result, as the CPU does
+  with a worker per candidate. Keeping only the first one starved regrasp of
+  grasps on the excavator. Plugging in the CPU batch solvers
+  (`solve_grasp_pose_batch`, `simulate_grasp_batch`, `solve_joint_grasp_batch`,
+  `solve_motion_batch`) reproduces the CPU algorithms bit for bit; the unit
+  tests and gates check this.
+- The device proposes in FP32 and an FP64 CPU check decides each result with
+  the CPU's own code: `evaluate_grasp` for a refined grasp, a replay of the
+  last simulation step for a simulated grasp, `finish_joint_grasp` for a joint
+  grasp, and `finish_segment` for every motion segment. The device force term
+  is always `cone_admm`, while the check uses the configured force solver;
+  feasibility depends only on constraint rows, so a result keeps its CPU
+  meaning.
+
+### Scheduling
+
+Regrasp speculation is limited where it costs CPU work: without a GPU joint
+solver, grasp recovery runs on planner threads, so the regrasp scheduler admits
+one handoff pose at a time; with one, it admits every pose at once. Direct
+recovery resolves candidates in windows that start at one recovery batch and
+double, replaying the CPU's batch-by-batch selection, so a run that succeeds
+early recovers no more than the CPU does.
+
+### Device solvers
+
+- Motion: `CudaMotionSolver` optimizes every segment of a batch as one lane,
+  the FP32 counterpart of the CPU's projected, preconditioned FISTA with the
+  per-key PHR ALM. One round, captured as a CUDA Graph, runs the robot
+  kinematics of every sample, multiplier-gated exact culling into 96 query
+  slots per sample ([motion culling](motion-culling.md)), the queued contact
+  queries, collision assembly, and the lane step. The host keeps goal IK, path
+  initialization and the FP64 final check of each segment.
+- Joint grasps: a joint lane drives a grasp lane. It writes its trial's
+  phase-0 grasp (robot forward kinematics) into the grasp lane, whose
+  kinematics, culled queries, assembly and force fill the usual 7-D rows; the
+  joint lane maps them through the grasp map, adds joint-limit and consistency
+  rows, and takes the trust-region truncated-CG step on the Gauss-Newton model
+  `G^T (beta sum J J^T) G` with both ALM penalties. Rows stay 7-D.
+- Grasp simulation: each step gathers the contacts within margin in
+  `evaluate_grasp_dynamics_contacts` order from the grasp-lane queries, and
+  warp lane 0 runs the projected Gauss-Seidel sweep matrix-free, keeping
+  `w = J^T impulse` so the CPU's sweep order needs no 3n x 3n matrix. A lane
+  with more than 128 simultaneous contacts is simulated on the CPU.
+
+### Latency work
+
+Small batches made the GPU latency-bound, so each round was measured with
+Nsight Systems (graph nodes traced) and a host time breakdown
+(`cuda_motion_profile_t`):
+
+- Motion fallbacks were all FP32 contact queries reporting `ill_conditioned`
+  on trial or extrapolated points; each re-solved its whole segment on the
+  CPU. A failed trial is now a rejected step and a failed extrapolated point
+  restarts the momentum; only a failed round start falls back.
+- The motion lane step ran one thread per lane (63% of an excavator round).
+  It and the sample kinematics now run one warp per lane and job
+  (`warp_lane_t`), parallel over samples and joints.
+- The ADMM force kernel waited, in almost every launch, for one job that ran
+  1,000 iterations because FP32 stalled above `tol_rel`; solves now stop after
+  three balancing intervals without a 1% residual improvement (mean 20
+  iterations), and the matrix and right-hand-side sums reduce in one butterfly.
+- Contact queries in grasp lanes start from their slot's previous normal when
+  that result was separated (`cuda_direction_config_t::warm_start`). A
+  penetrating pair can have several optimal directions, and warm-starting
+  those changed grasp outcomes against the CPU.
+- Culling bounds each obstacle geometry once per batch and each hand geometry
+  once per job and round instead of per query.
+
+| Round | Before | After |
+|---|---:|---:|
+| Motion, tabletop corpus | 0.277 ms | 0.193 ms |
+| Motion, excavator corpus | 0.134 ms | 0.085 ms |
+| Grasp and joint lanes, excavator | ~880 us | ~580 us |
+
+### Measured results
+
+End to end on excavator placement plans (one run per plan and mode, app
+configuration, idle GPU; [benchmarks](../benchmarks/README.md#gpu-mode-pick-and-place)):
+
+| Plan, step | CPU | GPU | Speedup | CPU: grasp generation (recovery IK) / simulation / motion | GPU: grasp generation (recovery IK) / simulation / motion |
+|---|---:|---:|---:|---|---|
+| 260611_1, 1 | 12.3 s | 1.8 s | 6.8x | 6.7 (3.6) / 5.2 / 0.4 s | 1.4 (0.0) / 0.2 / 0.3 s |
+| 260611_1, 2 (direct fails, regrasp) | 210.6 s | 40.3 s | 5.2x | 115.9 (77.4) / 5.9 / 88.8 s | 20.0 (8.6) / 1.4 / 18.9 s |
+| 260707_1, 1 | 4.7 s | 1.7 s | 2.7x | 3.4 (0.0) / 1.2 / 0.1 s | 1.2 (0.0) / 0.2 / 0.4 s |
+| 260707_1, 2 | 11.1 s | 3.6 s | 3.1x | 7.5 (4.8) / 3.5 / 0.1 s | 2.5 (1.0) / 0.7 / 0.4 s |
+
+On the frozen motion corpora, which keep the CPU's call dependencies, GPU
+replay is 1.5x faster than 20 CPU workers on tabletop and 0.55x on excavator,
+whose retries and handoff poses are dependent steps there; tabletop and
+excavator statuses agree with the CPU on 1,425 of 1,426 and 3,534 of 3,578
+calls.
+
+Device IK for motion path initialization was evaluated and rejected. On the
+tabletop corpus it moved 0.76 s of host time to 1.46 s of device time
+(parallel-seeded) or far more (sequential, one thread per segment): a wave
+waits for its slowest IK, and a non-converging solve runs at least the
+50-iteration stall limit with forward kinematics on one GPU thread.
+
