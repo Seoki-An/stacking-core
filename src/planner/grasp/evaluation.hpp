@@ -4,6 +4,7 @@
 
 #include <stacking_core/geometry/bounding_volume.hpp>
 #include <stacking_core/planner/grasp.hpp>
+#include <stacking_core/planner/grasp/simulation.hpp>
 
 #include <Eigen/Core>
 
@@ -162,6 +163,18 @@ namespace stacking_core::grasp_detail {
   // final variables and their evaluation.
   [[nodiscard]] std::optional<planner_failure_t> validate_joint_problem(
     joint_grasp_problem_t const& problem, grasp_generation_config_t const& config);
+
+  // simulate_grasp's check of its problem and configuration: the
+  // invalid_problem result, or nullopt.
+  [[nodiscard]] std::optional<grasp_simulation_result_t> invalid_grasp_simulation(
+    grasp_simulation_problem_t const& problem, grasp_simulation_config_t const& config);
+
+  // simulate_grasp's result from another solver's pre-step grasps and the
+  // velocity entering its last step: the last step is replayed in FP64 and
+  // the result decided as simulate_grasp decides it.
+  [[nodiscard]] grasp_simulation_result_t finish_grasp_simulation(
+    grasp_simulation_problem_t const& problem, grasp_simulation_config_t const& config,
+    std::vector<grasp_t> trajectory, vector7_t velocity);
 
   [[nodiscard]] Eigen::VectorXd initial_joint_variables(
     joint_grasp_problem_t const& problem);

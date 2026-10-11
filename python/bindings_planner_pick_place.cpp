@@ -24,6 +24,9 @@ void bind_planner_pick_place(nb::module_ &module) {
       .def_rw("grasp_simulation", &direct_plan_config_t::grasp_simulation)
       .def_rw("motion", &direct_plan_config_t::motion)
       .def_rw("joint_grasp_recovery", &direct_plan_config_t::joint_grasp_recovery)
+      .def_rw("grasp_simulation_batch_solver", &direct_plan_config_t::grasp_simulation_batch_solver)
+      .def_rw("motion_batch_solver", &direct_plan_config_t::motion_batch_solver)
+      .def_rw("joint_grasp_batch_solver", &direct_plan_config_t::joint_grasp_batch_solver)
       .def_rw("scene_approach", &direct_plan_config_t::scene_approach)
       .def_rw("minimum_approach_up_component", &direct_plan_config_t::minimum_approach_up_component)
       .def_rw("simulation_refinement",
@@ -67,7 +70,8 @@ void bind_planner_pick_place(nb::module_ &module) {
       .def_rw("yaw_samples", &regrasp_config_t::yaw_samples)
       .def_rw("max_candidates", &regrasp_config_t::max_candidates)
       .def_rw("worker_count", &regrasp_config_t::worker_count)
-      .def_rw("motion_batch_solver", &regrasp_config_t::motion_batch_solver);
+      .def_rw("motion_batch_solver", &regrasp_config_t::motion_batch_solver)
+      .def_rw("joint_grasp_batch_solver", &regrasp_config_t::joint_grasp_batch_solver);
 
   nb::class_<pick_place_config_t>(module, "PickPlaceConfig")
       .def(nb::init<>())

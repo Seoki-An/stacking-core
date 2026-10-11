@@ -19,12 +19,24 @@ struct grasp_obstacle_row_t {
   float margin = 0;
 };
 
+// One contact candidate of simulate_grasp: a first-phase query, the hand
+// body slot it uses, its contact margin, and the side of the hand geometry's
+// target contact role (-1 without one).
+struct grasp_simulation_entry_t {
+  int query = 0, hand = 0;
+  float margin = 0;
+  int side = -1;
+};
+
 // One problem's place in the batch tables.
 struct grasp_problem_layout_t {
   int phases = 0, hand_bodies = 0, target_query = 0;
   int row_count = 0, obstacle_rows = 0;
   // The problem's first phase in the per-phase tables and first row in rows.
   int phase_offset = 0, row_offset = 0;
+  // Its simulation candidates in simulation_entries, in the order of
+  // evaluate_grasp_dynamics_contacts.
+  int simulation_offset = 0, simulation_count = 0;
 };
 
 // The fixed device layout of a batch of problems. Every lane has one job per
@@ -50,6 +62,7 @@ struct grasp_batch_t {
   std::vector<float> query_margin;
   std::vector<int> query_counts;
   std::vector<grasp_obstacle_row_t> rows;
+  std::vector<grasp_simulation_entry_t> simulation_entries;
 };
 
 struct grasp_lane_outcome_t {
@@ -71,6 +84,29 @@ struct grasp_device_evaluation_t {
 struct joint_device_evaluation_t {
   float objective = 0, score = 0;
   std::vector<float> grad, c_ineq, jac_ineq, c_eq, jac_eq;
+};
+
+// simulate_grasp's settings, and the fixed terms of one problem.
+struct simulation_params_t {
+  int steps = 0, pgs_iters = 0;
+  float dt = 0, closing_effort = 0, approach_force = 0, damping = 0, friction = 0,
+        error_reduction_ratio = 0, active_impulse_tol = 0, target_margin = 0;
+};
+
+struct simulation_problem_t {
+  float target[3] = {};
+  float opening_lower = 0, opening_upper = 0;
+};
+
+// Contacts a simulation step can hold; a lane with more falls back.
+inline constexpr int simulation_max_contacts = 128;
+
+// A simulated grasp: its pre-step grasps [x, y, z, qx, qy, qz, qw, opening]
+// per step, the velocity entering the last step, and whether it overflowed.
+struct simulation_outcome_t {
+  std::vector<float> trajectory;
+  float velocity[7] = {};
+  bool overflow = false;
 };
 
 // Device buffers and the round kernels of a batch. lane_problem holds each
@@ -110,6 +146,14 @@ public:
   evaluate_joint(grasp_batch_t const& batch, std::span<int const> lane_problem,
                  std::span<joint_problem_t const> joints, std::span<float const> variables,
                  scene_data_t scene, cuda_body_t* bodies, cudaStream_t stream);
+
+  // Runs simulate_grasp's steps for every lane from its grasp in the first
+  // phase of its problem.
+  void simulate(grasp_batch_t const& batch, std::span<int const> lane_problem,
+                std::span<cuda_pose_t const> poses, std::span<float const> openings,
+                std::span<simulation_problem_t const> problems,
+                simulation_params_t const& params, scene_data_t scene, cuda_body_t* bodies,
+                cudaStream_t stream, std::vector<simulation_outcome_t>& outcomes);
 
 private:
   struct storage_t;

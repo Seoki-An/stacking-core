@@ -2,6 +2,7 @@
 
 #include <stacking_core/planner/grasp.hpp>
 
+#include <functional>
 #include <vector>
 
 namespace stacking_core {
@@ -51,5 +52,17 @@ namespace stacking_core {
   [[nodiscard]] grasp_simulation_result_t simulate_grasp(
     grasp_simulation_problem_t const& problem,
     grasp_simulation_config_t const& config = {});
+
+  // Simulates many independent grasps at once, one result per problem in
+  // order, for example as one GPU batch.
+  using grasp_simulation_batch_solver_t = std::function<std::vector<grasp_simulation_result_t>(
+    std::vector<grasp_simulation_problem_t> const& problems,
+    grasp_simulation_config_t const& config)>;
+
+  // simulate_grasp for every problem on planner threads: the CPU
+  // grasp_simulation_batch_solver_t.
+  [[nodiscard]] std::vector<grasp_simulation_result_t> simulate_grasp_batch(
+    std::vector<grasp_simulation_problem_t> const& problems,
+    grasp_simulation_config_t const& config, int worker_count = 0);
 
 }  // namespace stacking_core

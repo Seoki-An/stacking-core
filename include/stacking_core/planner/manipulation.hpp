@@ -92,6 +92,20 @@ namespace stacking_core {
     motion_planning_config_t motion;
     // Empty solves each motion call on its planner thread with the CPU solver.
     motion_solver_t motion_solver;
+    // Set, the grasp simulations of simulation refinement, and of the
+    // pick-and-place fallback grasps, run as one batch through it.
+    grasp_simulation_batch_solver_t grasp_simulation_batch_solver;
+    // Set, the motion stage runs a batched algorithm: every approach scale
+    // of every candidate advances by one motion call per batch, and the
+    // result is the one the CPU algorithm returns for the same motion
+    // results. motion_solver is then unused.
+    motion_batch_solver_t motion_batch_solver;
+    // Set, the grasp-recovery joint grasps of the sampled candidates are
+    // solved through it in windows that double from one recovery batch, and
+    // those of all simulated candidates as one batch; the chosen candidates
+    // are those the CPU algorithm chooses for the same recovery results.
+    // Empty recovers on planner threads, a few at a time.
+    joint_grasp_batch_solver_t joint_grasp_batch_solver;
     bool simulation_refinement = true;
     Vector3 approach_dir_tool = -Vector3::UnitY();
     Scalar approach_distance = 0.1;

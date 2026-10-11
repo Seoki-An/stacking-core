@@ -78,6 +78,11 @@ target_link_libraries(stacking-core-cuda-joint-grasp-test PRIVATE stacking-core-
 add_test(NAME stacking-core.cuda-joint-grasp COMMAND stacking-core-cuda-joint-grasp-test)
 set_tests_properties(stacking-core.cuda-joint-grasp PROPERTIES SKIP_RETURN_CODE 77)
 
+add_executable(stacking-core-cuda-grasp-simulation-test grasp_simulation_test.cpp)
+target_link_libraries(stacking-core-cuda-grasp-simulation-test PRIVATE stacking-core-planner-cuda CUDA::cudart)
+add_test(NAME stacking-core.cuda-grasp-simulation COMMAND stacking-core-cuda-grasp-simulation-test)
+set_tests_properties(stacking-core.cuda-grasp-simulation PROPERTIES SKIP_RETURN_CODE 77)
+
 add_executable(stacking-core-cuda-motion-robot-test motion_robot_test.cu)
 target_link_libraries(stacking-core-cuda-motion-robot-test PRIVATE stacking-core-planner-cuda CUDA::cudart)
 target_compile_definitions(stacking-core-cuda-motion-robot-test PRIVATE

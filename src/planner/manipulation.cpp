@@ -291,6 +291,47 @@ namespace stacking_core {
       };
     }
 
+    // resolve_grasp_ik for the candidates whose resolve flag is set: with
+    // grasp recovery, as one resolve_grasps_with_recovery through
+    // config.joint_grasp_batch_solver.
+    std::vector<std::optional<joint_grasp_candidate_t>> resolve_grasps_ik(
+      direct_plan_problem_t const& problem, std::vector<grasp_candidate_t> const& candidates,
+      std::vector<bool> const& resolve, direct_plan_config_t const& config,
+      std::vector<planner_failure_t>& failures) {
+      std::vector<std::optional<joint_grasp_candidate_t>> out(candidates.size());
+      failures.assign(candidates.size(), {});
+      if (!config.joint_grasp_recovery) {
+        detail::planner_parallel_for(candidates.size(), config.worker_count, [&](std::size_t i) {
+          if (resolve[i])
+            out[i] = resolve_grasp_ik(problem, candidates[i], config, failures[i]);
+        });
+        return out;
+      }
+      std::vector<std::size_t> index;
+      std::vector<detail::recovery_request_t> requests;
+      for (std::size_t i = 0; i < candidates.size(); ++i) {
+        if (resolve[i]) {
+          index.push_back(i);
+          requests.push_back({{problem.pick, problem.place}, candidates[i]});
+        }
+      }
+      joint_grasp_batch_solver_t const solve = config.joint_grasp_batch_solver
+        ? config.joint_grasp_batch_solver
+        : joint_grasp_batch_solver_t {
+            [&](std::vector<joint_grasp_problem_t> const& problems,
+                grasp_generation_config_t const& generation) {
+              return solve_joint_grasp_batch(problems, generation, config.worker_count);
+            }};
+      std::vector<detail::recovery_result_t> results = detail::resolve_grasps_with_recovery(
+        requests, problem.robot, problem.gripper, config.inverse_kinematics,
+        config.grasp_generation, solve, config.worker_count);
+      for (std::size_t j = 0; j < index.size(); ++j) {
+        out[index[j]] = std::move(results[j].recovered);
+        failures[index[j]] = std::move(results[j].failure);
+      }
+      return out;
+    }
+
     std::optional<joint_grasp_candidate_t> simulation_refine(
       direct_plan_problem_t const& problem,
       joint_grasp_candidate_t const& candidate,
@@ -321,228 +362,320 @@ namespace stacking_core {
       planner_failure_t failure;
     };
 
+    constexpr std::array<Scalar, 4> approach_scales {1.0, 0.75, 0.5, 0.25};
+    constexpr std::array<planning_stage_e, 5> direct_stages {
+      planning_stage_e::pick_approach, planning_stage_e::pick_retreat,
+      planning_stage_e::transfer, planning_stage_e::place_approach,
+      planning_stage_e::place_retreat};
+
+    // One approach scale of a direct candidate: up to five motion calls,
+    // each starting where the previous one ended.
+    struct direct_attempt_t {
+      joint_grasp_candidate_t const* refined = nullptr;
+      int scale = 0;
+      // The next motion call, or 5 once the attempt succeeded.
+      int stage = 0;
+      pose_t pre_pick;
+      pose_t pre_place;
+      std::array<trajectory_t, 5> trajectories;
+      Eigen::VectorXd q_at_pick;
+      Eigen::VectorXd q_at_place;
+      attachment_t pick_attachment;
+      pose_t released_target;
+      std::optional<phase_scene_t> released_phase;
+      bool done = false;
+      direct_candidate_result_t out;
+    };
+
+    direct_attempt_t start_direct_attempt(
+      direct_plan_problem_t const& problem, joint_grasp_candidate_t const& refined,
+      int scale_index, direct_plan_config_t const& config) {
+      Scalar const scale = approach_scales[static_cast<std::size_t>(scale_index)];
+      Vector3 const approach_axis = config.approach_dir_tool.normalized();
+      pose_t const grasp_pick = tool_pose_at(problem.robot, refined.positions[0]);
+      pose_t const grasp_place = tool_pose_at(problem.robot, refined.positions[1]);
+      direct_attempt_t attempt {.refined = &refined, .scale = scale_index};
+      attempt.pre_pick = grasp_pick;
+      attempt.pre_pick.position += scale * config.approach_distance *
+        (config.scene_approach
+          ? detail::scene_approach_direction(problem.pick, config.minimum_approach_up_component)
+          : transform_vector(grasp_pick, approach_axis));
+      attempt.pre_place = grasp_place;
+      attempt.pre_place.position += scale * config.approach_distance *
+        (config.scene_approach
+          ? detail::scene_approach_direction(problem.place, config.minimum_approach_up_component)
+          : transform_vector(grasp_place, approach_axis));
+      return attempt;
+    }
+
+    // The attempt's next motion call.
+    motion_request_t direct_request(
+      direct_attempt_t const& attempt, direct_plan_problem_t const& problem,
+      direct_plan_config_t const& config) {
+      motion_robot_t const& robot = problem.robot;
+      Eigen::VectorXd const q_home = robot.initial_state.positions();
+      Eigen::VectorXd const& q_pick = attempt.refined->positions[0];
+      Eigen::VectorXd const& q_place = attempt.refined->positions[1];
+      Scalar const opening = attempt.refined->grasp.grasp.opening;
+      auto approach = [&](pose_t const& tool_pose, Eigen::VectorXd const& q_goal, int steps) {
+        return config.joint_grasp_recovery
+          ? detail::subgoal_waypoint(robot, tool_pose, q_goal, steps, config.motion)
+          : tool_waypoint(robot, tool_pose, steps);
+      };
+      attachment_t place_attachment = attempt.pick_attachment;
+      place_attachment.body = problem.place.target;
+      switch (attempt.stage) {
+      case 0:
+        return {free_motion_problem_t {
+                  .scene = problem.pick.scene,
+                  .robot = robot_at(robot, q_home, robot.gripper_opening),
+                  .waypoints = {approach(attempt.pre_pick, q_pick, config.move_steps),
+                                joint_waypoint(q_pick, config.grasp_steps)},
+                },
+                config.motion};
+      case 1:
+        // Keep the carry in the pick scene until it has retreated via the
+        // approach subgoal to home, matching legacy AO_g. The next segment
+        // starts from the actual endpoint with this attachment.
+        return {grasped_motion_problem_t {
+                  .scene = problem.pick.scene,
+                  .robot = robot_at(robot, attempt.q_at_pick, opening),
+                  .attachment = attempt.pick_attachment,
+                  .waypoints = {approach(attempt.pre_pick, q_pick, config.grasp_steps),
+                                joint_waypoint(q_home, config.move_steps)},
+                },
+                config.motion};
+      case 2:
+        return {grasped_motion_problem_t {
+                  .scene = problem.place.scene,
+                  .robot = robot_at(
+                    robot, attempt.trajectories[1].samples.back().robot.positions, opening),
+                  .attachment = place_attachment,
+                  .waypoints = {approach(attempt.pre_place, q_place, config.move_steps)},
+                },
+                config.motion};
+      case 3:
+        return {grasped_motion_problem_t {
+                  .scene = problem.place.scene,
+                  .robot = robot_at(
+                    robot, attempt.trajectories[2].samples.back().robot.positions, opening),
+                  .attachment = place_attachment,
+                  .waypoints = {joint_waypoint(q_place, config.grasp_steps)},
+                },
+                config.motion};
+      default:
+        return {free_motion_problem_t {
+                  .scene = attempt.released_phase->scene,
+                  .robot = robot_at(robot, attempt.q_at_place, robot.gripper_opening),
+                  .waypoints = {approach(attempt.pre_place, q_place, config.grasp_steps),
+                                joint_waypoint(q_home, config.move_steps)},
+                },
+                config.motion};
+      }
+    }
+
+    // Advances the attempt by the result of its next motion call.
+    void advance_direct(
+      direct_attempt_t& attempt, motion_result_t motion, direct_plan_problem_t const& problem,
+      direct_plan_config_t const& config) {
+      planning_stage_e const stage = direct_stages[static_cast<std::size_t>(attempt.stage)];
+      if (motion.status == solve_status_e::invalid_problem) {
+        attempt.out.status = solve_status_e::invalid_problem;
+        attempt.out.failure = motion.failure;
+        attempt.done = true;
+        return;
+      }
+      if (motion.status != solve_status_e::success) {
+        attempt.out.failure = stage_failure("direct", stage, motion);
+        attempt.done = true;
+        return;
+      }
+      switch (attempt.stage) {
+      case 0:
+        set_static_target(
+          motion.trajectory, problem.pick.scene.body(problem.pick.target).frameFromBody());
+        attempt.q_at_pick = endpoint(motion);
+        attempt.pick_attachment = attachment_at(problem.pick, problem.robot, attempt.q_at_pick);
+        break;
+      case 3: {
+        std::optional<pose_t> const released_target = terminal_target(motion);
+        if (
+          !released_target.has_value() ||
+          !pose_close(
+            *released_target, problem.place.scene.body(problem.place.target).frameFromBody(),
+            config.target_pos_tol, config.target_rot_tol)) {
+          attempt.out.failure = target_boundary_failure("direct");
+          attempt.done = true;
+          return;
+        }
+        attempt.q_at_place = endpoint(motion);
+        attempt.released_target = *released_target;
+        attempt.released_phase = phase_with_target_pose(problem.place, *released_target);
+        break;
+      }
+      case 4:
+        set_static_target(motion.trajectory, attempt.released_target);
+        break;
+      default:
+        break;
+      }
+      attempt.trajectories[static_cast<std::size_t>(attempt.stage)] = std::move(motion.trajectory);
+      if (++attempt.stage < 5) {
+        return;
+      }
+      std::array<motion_mode_e, 5> const modes {
+        motion_mode_e::free, motion_mode_e::attached, motion_mode_e::attached,
+        motion_mode_e::attached, motion_mode_e::free};
+      Scalar const opening = attempt.refined->grasp.grasp.opening;
+      plan_candidate_t candidate;
+      candidate.score = attempt.refined->grasp.score;
+      for (std::size_t i = 0; i < 5; ++i) {
+        candidate.segments.push_back(plan_segment_t {
+          .stage = direct_stages[i],
+          .mode = modes[i],
+          .trajectory = std::move(attempt.trajectories[i]),
+        });
+      }
+      candidate.grasp_events = {
+        grasp_event_t {
+          .event = grasp_event_e::acquire,
+          .segment_index = 0,
+          .sample_index = candidate.segments[0].trajectory.samples.size() - 1,
+          .grasp =
+            grasp_t {
+              .frame_from_grasp = tool_pose_at(problem.robot, attempt.q_at_pick),
+              .opening = opening,
+            },
+        },
+        grasp_event_t {
+          .event = grasp_event_e::release,
+          .segment_index = 3,
+          .sample_index = candidate.segments[3].trajectory.samples.size() - 1,
+          .grasp =
+            grasp_t {
+              .frame_from_grasp = tool_pose_at(problem.robot, attempt.q_at_place),
+              .opening = opening,
+            },
+        }};
+      attempt.out.status = solve_status_e::success;
+      attempt.out.candidate = std::move(candidate);
+      attempt.out.failure = {};
+      attempt.done = true;
+    }
+
+    // A candidate on the calling thread: approach scales in turn until one
+    // succeeds or finds the problem invalid.
     direct_candidate_result_t solve_direct_candidate(
       direct_plan_problem_t const& problem,
       joint_grasp_candidate_t const& refined,
       direct_plan_config_t const& config, detail::motion_site_t site) {
-      BodyInstance const& pick_target =
-        problem.pick.scene.body(problem.pick.target);
-      BodyInstance const& place_target =
-        problem.place.scene.body(problem.place.target);
-      Vector3 const approach_axis = config.approach_dir_tool.normalized();
-      Eigen::VectorXd const q_home = problem.robot.initial_state.positions();
-      Eigen::VectorXd const& q_pick = refined.positions[0];
-      Eigen::VectorXd const& q_place = refined.positions[1];
-      pose_t const grasp_pick = tool_pose_at(problem.robot, q_pick);
-      pose_t const grasp_place = tool_pose_at(problem.robot, q_place);
       direct_candidate_result_t out;
-
-      std::array<Scalar, 4> const scales {1.0, 0.75, 0.5, 0.25};
-      for (std::size_t scale_index = 0; scale_index < scales.size(); ++scale_index) {
-        Scalar const scale = scales[scale_index];
-        site.scale = static_cast<int>(scale_index);
-        pose_t pre_pick = grasp_pick;
-        pre_pick.position += scale * config.approach_distance *
-          (config.scene_approach
-            ? detail::scene_approach_direction(problem.pick, config.minimum_approach_up_component)
-            : transform_vector(grasp_pick, approach_axis));
-        pose_t pre_place = grasp_place;
-        pre_place.position += scale * config.approach_distance *
-          (config.scene_approach
-            ? detail::scene_approach_direction(problem.place, config.minimum_approach_up_component)
-            : transform_vector(grasp_place, approach_axis));
-
-        motion_result_t pick_approach = detail::solve_motion_at(
-          site, planning_stage_e::pick_approach,
-          free_motion_problem_t {
-            .scene = problem.pick.scene,
-            .robot =
-              robot_at(problem.robot, q_home, problem.robot.gripper_opening),
-            .waypoints =
-              {(config.joint_grasp_recovery ? detail::subgoal_waypoint(problem.robot, pre_pick, q_pick, config.move_steps, config.motion) : tool_waypoint(problem.robot, pre_pick, config.move_steps)),
-               joint_waypoint(q_pick, config.grasp_steps)},
-          },
-          config.motion);
-        if (pick_approach.status == solve_status_e::invalid_problem) {
-          out.status = solve_status_e::invalid_problem;
-          out.failure = pick_approach.failure;
-          return out;
+      for (int scale = 0; scale < static_cast<int>(approach_scales.size()); ++scale) {
+        site.scale = scale;
+        direct_attempt_t attempt = start_direct_attempt(problem, refined, scale, config);
+        while (!attempt.done) {
+          motion_result_t motion = detail::solve_motion_at(
+            site, direct_stages[static_cast<std::size_t>(attempt.stage)],
+            direct_request(attempt, problem, config));
+          advance_direct(attempt, std::move(motion), problem, config);
         }
-        if (pick_approach.status != solve_status_e::success) {
-          out.failure = stage_failure(
-            "direct", planning_stage_e::pick_approach, pick_approach);
-          continue;
+        if (attempt.out.status != solve_status_e::infeasible) {
+          return std::move(attempt.out);
         }
-        set_static_target(
-          pick_approach.trajectory, pick_target.frameFromBody());
-        Eigen::VectorXd const q_at_pick = endpoint(pick_approach);
-        attachment_t const pick_attachment =
-          attachment_at(problem.pick, problem.robot, q_at_pick);
-
-        motion_result_t pick_retreat = detail::solve_motion_at(
-          site, planning_stage_e::pick_retreat,
-          grasped_motion_problem_t {
-            .scene = problem.pick.scene,
-            .robot =
-              robot_at(problem.robot, q_at_pick, refined.grasp.grasp.opening),
-            .attachment = pick_attachment,
-            // Keep the carry in the pick scene until it has retreated via
-            // the approach subgoal to home, matching legacy AO_g. The next
-            // segment starts from the actual endpoint with this attachment.
-            .waypoints = {
-              (config.joint_grasp_recovery ? detail::subgoal_waypoint(problem.robot, pre_pick, q_pick, config.grasp_steps, config.motion) : tool_waypoint(problem.robot, pre_pick, config.grasp_steps)),
-              joint_waypoint(q_home, config.move_steps)},
-          },
-          config.motion);
-        if (pick_retreat.status == solve_status_e::invalid_problem) {
-          out.status = solve_status_e::invalid_problem;
-          out.failure = pick_retreat.failure;
-          return out;
-        }
-        if (pick_retreat.status != solve_status_e::success) {
-          out.failure = stage_failure(
-            "direct", planning_stage_e::pick_retreat, pick_retreat);
-          continue;
-        }
-
-        attachment_t place_attachment = pick_attachment;
-        place_attachment.body = problem.place.target;
-        motion_result_t transfer = detail::solve_motion_at(
-          site, planning_stage_e::transfer,
-          grasped_motion_problem_t {
-            .scene = problem.place.scene,
-            .robot = robot_at(
-              problem.robot, endpoint(pick_retreat),
-              refined.grasp.grasp.opening),
-            .attachment = place_attachment,
-            .waypoints = {(config.joint_grasp_recovery
-              ? detail::subgoal_waypoint(problem.robot, pre_place, q_place,
-                  config.move_steps, config.motion)
-              : tool_waypoint(problem.robot, pre_place, config.move_steps))},
-          },
-          config.motion);
-        if (transfer.status == solve_status_e::invalid_problem) {
-          out.status = solve_status_e::invalid_problem;
-          out.failure = transfer.failure;
-          return out;
-        }
-        if (transfer.status != solve_status_e::success) {
-          out.failure =
-            stage_failure("direct", planning_stage_e::transfer, transfer);
-          continue;
-        }
-
-        motion_result_t place_approach = detail::solve_motion_at(
-          site, planning_stage_e::place_approach,
-          grasped_motion_problem_t {
-            .scene = problem.place.scene,
-            .robot = robot_at(
-              problem.robot, endpoint(transfer), refined.grasp.grasp.opening),
-            .attachment = place_attachment,
-            .waypoints = {joint_waypoint(q_place, config.grasp_steps)},
-          },
-          config.motion);
-        if (place_approach.status == solve_status_e::invalid_problem) {
-          out.status = solve_status_e::invalid_problem;
-          out.failure = place_approach.failure;
-          return out;
-        }
-        std::optional<pose_t> const released_target =
-          terminal_target(place_approach);
-        if (place_approach.status != solve_status_e::success) {
-          out.failure = stage_failure(
-            "direct", planning_stage_e::place_approach, place_approach);
-          continue;
-        }
-        if (
-          !released_target.has_value() ||
-          !pose_close(
-            *released_target, place_target.frameFromBody(),
-            config.target_pos_tol, config.target_rot_tol)) {
-          out.failure = target_boundary_failure("direct");
-          continue;
-        }
-        Eigen::VectorXd const q_at_place = endpoint(place_approach);
-        phase_scene_t const released_phase =
-          phase_with_target_pose(problem.place, *released_target);
-        motion_result_t place_retreat = detail::solve_motion_at(
-          site, planning_stage_e::place_retreat,
-          free_motion_problem_t {
-            .scene = released_phase.scene,
-            .robot = robot_at(
-              problem.robot, q_at_place, problem.robot.gripper_opening),
-            .waypoints =
-              {(config.joint_grasp_recovery ? detail::subgoal_waypoint(problem.robot, pre_place, q_place, config.grasp_steps, config.motion) : tool_waypoint(problem.robot, pre_place, config.grasp_steps)),
-               joint_waypoint(q_home, config.move_steps)},
-          },
-          config.motion);
-        if (place_retreat.status == solve_status_e::invalid_problem) {
-          out.status = solve_status_e::invalid_problem;
-          out.failure = place_retreat.failure;
-          return out;
-        }
-        if (place_retreat.status != solve_status_e::success) {
-          out.failure = stage_failure(
-            "direct", planning_stage_e::place_retreat, place_retreat);
-          continue;
-        }
-        set_static_target(place_retreat.trajectory, *released_target);
-
-        plan_candidate_t candidate;
-        candidate.score = refined.grasp.score;
-        candidate.segments = {
-          plan_segment_t {
-            .stage = planning_stage_e::pick_approach,
-            .mode = motion_mode_e::free,
-            .trajectory = std::move(pick_approach.trajectory),
-          },
-          plan_segment_t {
-            .stage = planning_stage_e::pick_retreat,
-            .mode = motion_mode_e::attached,
-            .trajectory = std::move(pick_retreat.trajectory),
-          },
-          plan_segment_t {
-            .stage = planning_stage_e::transfer,
-            .mode = motion_mode_e::attached,
-            .trajectory = std::move(transfer.trajectory),
-          },
-          plan_segment_t {
-            .stage = planning_stage_e::place_approach,
-            .mode = motion_mode_e::attached,
-            .trajectory = std::move(place_approach.trajectory),
-          },
-          plan_segment_t {
-            .stage = planning_stage_e::place_retreat,
-            .mode = motion_mode_e::free,
-            .trajectory = std::move(place_retreat.trajectory),
-          }};
-        candidate.grasp_events = {
-          grasp_event_t {
-            .event = grasp_event_e::acquire,
-            .segment_index = 0,
-            .sample_index = candidate.segments[0].trajectory.samples.size() - 1,
-            .grasp =
-              grasp_t {
-                .frame_from_grasp = tool_pose_at(problem.robot, q_at_pick),
-                .opening = refined.grasp.grasp.opening,
-              },
-          },
-          grasp_event_t {
-            .event = grasp_event_e::release,
-            .segment_index = 3,
-            .sample_index = candidate.segments[3].trajectory.samples.size() - 1,
-            .grasp =
-              grasp_t {
-                .frame_from_grasp = tool_pose_at(problem.robot, q_at_place),
-                .opening = refined.grasp.grasp.opening,
-              },
-          }};
-        out.status = solve_status_e::success;
-        out.candidate = std::move(candidate);
-        out.failure = {};
-        return out;
+        out.failure = std::move(attempt.out.failure);
       }
       return out;
+    }
+
+    // The batched motion stage of solve_direct. Every approach scale of every
+    // candidate starts at once, and each batch solves the next motion call of
+    // every attempt still needed. A candidate's outcome is its first scale
+    // that succeeds or finds the problem invalid, else its last scale's
+    // failure. Candidates settle in order until max_candidates succeed or one
+    // is invalid; motion_results then holds exactly what the CPU algorithm
+    // reads from it.
+    std::size_t solve_direct_batched(
+      direct_plan_problem_t const& problem, std::vector<joint_grasp_candidate_t> const& refined,
+      direct_plan_config_t const& config, MotionTrace* trace,
+      std::vector<std::optional<direct_candidate_result_t>>& motion_results) {
+      std::size_t const n = refined.size(), scales = approach_scales.size();
+      std::vector<direct_attempt_t> attempts;
+      attempts.reserve(n * scales);
+      for (std::size_t k = 0; k < n; ++k) {
+        for (std::size_t s = 0; s < scales; ++s) {
+          attempts.push_back(start_direct_attempt(problem, refined[k], static_cast<int>(s), config));
+        }
+      }
+      std::vector<bool> cancelled(attempts.size(), false);
+      auto decided = [&](direct_attempt_t const& a) {
+        return a.done && a.out.status != solve_status_e::infeasible;
+      };
+      std::size_t committed = 0, accepted = 0;
+      while (true) {
+        // Cancel the scales above a candidate's deciding scale, and settle
+        // candidates in order.
+        for (std::size_t k = committed; k < n; ++k) {
+          bool stop = false;
+          for (std::size_t s = 0; s < scales; ++s) {
+            std::size_t const a = k * scales + s;
+            cancelled[a] = cancelled[a] || stop;
+            stop = stop || decided(attempts[a]);
+          }
+        }
+        while (committed < n && accepted < static_cast<std::size_t>(config.max_candidates)) {
+          direct_attempt_t const* scale = &attempts[committed * scales];
+          std::optional<direct_candidate_result_t> outcome;
+          direct_candidate_result_t failed;
+          for (std::size_t s = 0; s < scales && !outcome; ++s) {
+            if (!scale[s].done) {
+              break;
+            }
+            if (decided(scale[s])) {
+              outcome = scale[s].out;
+            } else {
+              failed.failure = scale[s].out.failure;
+              if (s + 1 == scales) {
+                outcome = failed;
+              }
+            }
+          }
+          if (!outcome) {
+            break;
+          }
+          if (outcome->status == solve_status_e::success) {
+            ++accepted;
+          }
+          bool const invalid = outcome->status == solve_status_e::invalid_problem;
+          motion_results[committed++] = std::move(outcome);
+          if (invalid) {
+            return committed;
+          }
+        }
+        if (committed == n || accepted >= static_cast<std::size_t>(config.max_candidates)) {
+          return committed;
+        }
+
+        std::vector<std::size_t> live;
+        std::vector<motion_request_t> requests;
+        for (std::size_t a = committed * scales; a < attempts.size(); ++a) {
+          if (!attempts[a].done && !cancelled[a]) {
+            live.push_back(a);
+            requests.push_back(direct_request(attempts[a], problem, config));
+          }
+        }
+        std::vector<motion_result_t> motions = config.motion_batch_solver(requests);
+        for (std::size_t i = 0; i < live.size(); ++i) {
+          direct_attempt_t& attempt = attempts[live[i]];
+          detail::record_motion_call(
+            detail::motion_site_t {
+              .trace = trace,
+              .planner = motion_planner_e::direct,
+              .candidate = static_cast<int>(live[i] / scales),
+              .scale = attempt.scale},
+            direct_stages[static_cast<std::size_t>(attempt.stage)], requests[i], motions[i]);
+          advance_direct(attempt, std::move(motions[i]), problem, config);
+        }
+      }
     }
 
     std::vector<joint_grasp_candidate_t> direct_grasps(
@@ -574,22 +707,48 @@ namespace stacking_core {
         candidate_target = static_cast<std::size_t>(config.grasp_sampling.fallback_min_candidates);
       // Legacy fills a small reachable pool. Recover one bounded batch at a
       // time, preserving score order and avoiding unused joint optimizations.
+      // With a batch solver, candidates are resolved ahead in windows that
+      // start at one batch and double, and the batches below only read the
+      // results; without a target every candidate is resolved at once.
       std::size_t const batch_size = candidate_target == 0 ? 1 : candidate_target;
-      for (std::size_t start = 0; start < sampled.candidates.size(); start += batch_size) {
-        std::size_t count = std::min(batch_size, sampled.candidates.size() - start);
-        std::vector<std::optional<joint_grasp_candidate_t>> resolved(count);
-        std::vector<planner_failure_t> failures(count);
-        planner_clock_t::time_point const ik_start = planner_clock_t::now();
-        detail::planner_parallel_for(count, config.worker_count, [&](std::size_t i) {
-          auto const& candidate = sampled.candidates[start + i];
-          if (candidate.failure.code.empty())
-            resolved[i] = resolve_grasp_ik(problem, candidate, config, failures[i]);
-        });
-        ik_seconds += elapsed_seconds(ik_start);
-        for (std::size_t i = 0; i < count; ++i) {
-          if (resolved[i]) reachable.push_back(std::move(*resolved[i]));
-          else if (!failures[i].code.empty()) {
-            failure = std::move(failures[i]);
+      bool const batched = static_cast<bool>(config.joint_grasp_batch_solver);
+      std::size_t const n = sampled.candidates.size();
+      std::vector<std::optional<joint_grasp_candidate_t>> resolved(n);
+      std::vector<planner_failure_t> failures(n);
+      std::size_t resolved_end = 0, window = candidate_target == 0 ? n : batch_size;
+      for (std::size_t start = 0; start < n; start += batch_size) {
+        std::size_t count = std::min(batch_size, n - start);
+        if (batched && start >= resolved_end) {
+          std::size_t const end = std::min(n, start + window);
+          std::vector<bool> resolve(n, false);
+          for (std::size_t i = start; i < end; ++i)
+            resolve[i] = sampled.candidates[i].failure.code.empty();
+          planner_clock_t::time_point const ik_start = planner_clock_t::now();
+          std::vector<planner_failure_t> window_failures;
+          std::vector<std::optional<joint_grasp_candidate_t>> window_resolved =
+            resolve_grasps_ik(problem, sampled.candidates, resolve, config, window_failures);
+          ik_seconds += elapsed_seconds(ik_start);
+          for (std::size_t i = start; i < end; ++i) {
+            resolved[i] = std::move(window_resolved[i]);
+            failures[i] = std::move(window_failures[i]);
+          }
+          resolved_end = end;
+          window *= 2;
+        }
+        if (!batched) {
+          planner_clock_t::time_point const ik_start = planner_clock_t::now();
+          detail::planner_parallel_for(count, config.worker_count, [&](std::size_t i) {
+            auto const& candidate = sampled.candidates[start + i];
+            if (candidate.failure.code.empty())
+              resolved[start + i] =
+                resolve_grasp_ik(problem, candidate, config, failures[start + i]);
+          });
+          ik_seconds += elapsed_seconds(ik_start);
+        }
+        for (std::size_t k = start; k < start + count; ++k) {
+          if (resolved[k]) reachable.push_back(std::move(*resolved[k]));
+          else if (!failures[k].code.empty()) {
+            failure = std::move(failures[k]);
             if (!failure.retryable) {
               status = solve_status_e::invalid_problem;
               return {};
@@ -707,11 +866,48 @@ namespace stacking_core {
     std::vector<std::optional<joint_grasp_candidate_t>> refined_results(
       grasps.size());
     std::vector<planner_failure_t> refinement_failures(grasps.size());
-    detail::planner_parallel_for(
-      grasps.size(), config.worker_count, [&](std::size_t i) {
-        refined_results[i] =
-          simulation_refine(problem, grasps[i], config, refinement_failures[i]);
-      });
+    if (
+      (config.joint_grasp_batch_solver || config.grasp_simulation_batch_solver) &&
+      config.simulation_refinement) {
+      // Simulate every grasp as one batch, then resolve every simulated
+      // grasp as one batch.
+      std::vector<grasp_simulation_problem_t> simulations;
+      for (joint_grasp_candidate_t const& grasp : grasps) {
+        simulations.push_back(grasp_simulation_problem_t {
+          .phase = problem.pick,
+          .gripper = problem.gripper,
+          .initial_grasp = grasp.grasp.grasp,
+        });
+      }
+      std::vector<grasp_simulation_result_t> const simulation_results =
+        config.grasp_simulation_batch_solver
+          ? config.grasp_simulation_batch_solver(simulations, config.grasp_simulation)
+          : simulate_grasp_batch(simulations, config.grasp_simulation, config.worker_count);
+      std::vector<grasp_candidate_t> simulated(grasps.size());
+      std::vector<bool> resolve(grasps.size(), false);
+      for (std::size_t i = 0; i < grasps.size(); ++i) {
+        grasp_simulation_result_t const& result = simulation_results[i];
+        if (result.status != solve_status_e::success) {
+          refinement_failures[i] = result.failure;
+          continue;
+        }
+        simulated[i] = grasps[i].grasp;
+        simulated[i].grasp = result.grasp;
+        resolve[i] = true;
+      }
+      std::vector<planner_failure_t> failures;
+      refined_results = resolve_grasps_ik(problem, simulated, resolve, config, failures);
+      for (std::size_t i = 0; i < grasps.size(); ++i) {
+        if (resolve[i])
+          refinement_failures[i] = std::move(failures[i]);
+      }
+    } else {
+      detail::planner_parallel_for(
+        grasps.size(), config.worker_count, [&](std::size_t i) {
+          refined_results[i] =
+            simulation_refine(problem, grasps[i], config, refinement_failures[i]);
+        });
+    }
     out.timings.simulation_refinement_seconds =
       elapsed_seconds(refinement_start);
 
@@ -744,7 +940,9 @@ namespace stacking_core {
       return accepted_count.load(std::memory_order_relaxed) >=
         static_cast<std::size_t>(config.max_candidates);
     };
-    detail::planner_parallel_for(
+    if (config.motion_batch_solver) {
+      attempted_count = solve_direct_batched(problem, refined, config, trace, motion_results);
+    } else detail::planner_parallel_for(
       refined.size(), config.worker_count, enough_candidates,
       [&](std::size_t i) {
         attempted_count.fetch_add(1, std::memory_order_relaxed);

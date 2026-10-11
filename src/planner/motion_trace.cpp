@@ -1,6 +1,7 @@
 #include "motion_trace.hpp"
 
 #include <utility>
+#include <variant>
 
 namespace stacking_core {
 
@@ -61,6 +62,32 @@ namespace stacking_core {
       grasped_motion_problem_t const& problem, motion_planning_config_t const& config) {
       return solve_at(site, stage, problem, config, [](auto const& p, auto const& c, motion_profile_t* profile) {
         return solve_grasped_motion(p, c, profile);
+      });
+    }
+
+    motion_result_t solve_motion_at(
+      motion_site_t const& site, planning_stage_e stage, motion_request_t const& request) {
+      return std::visit(
+        [&](auto const& problem) { return solve_motion_at(site, stage, problem, request.config); },
+        request.problem);
+    }
+
+    void record_motion_call(
+      motion_site_t const& site, planning_stage_e stage, motion_request_t const& request,
+      motion_result_t const& result) {
+      if (site.trace == nullptr) {
+        return;
+      }
+      site.trace->add(motion_call_t {
+        .planner = site.planner,
+        .candidate = site.candidate,
+        .handoff = site.handoff,
+        .scale = site.scale,
+        .stage = stage,
+        .problem = request.problem,
+        .config = request.config,
+        .result = result,
+        .profile = {},
       });
     }
 

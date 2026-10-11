@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stacking_core/planner/grasp/sampling.hpp>
+#include <stacking_core/planner/grasp/simulation.hpp>
 
 #include <memory>
 #include <span>
@@ -59,6 +60,16 @@ namespace stacking_core {
       grasp_generation_config_t const& config,
       cuda_grasp_refinement_profile_t* profile = nullptr);
 
+    // Runs simulate_grasp for every problem as GPU lanes in lockstep, in
+    // FP32: hand kinematics, contact queries and the projected Gauss-Seidel
+    // step stay on the device. Each result is decided by replaying the last
+    // step in FP64 on the CPU from the device's state, so it means what
+    // simulate_grasp returns; a problem with more simultaneous contacts than
+    // the device holds is simulated on the CPU.
+    [[nodiscard]] std::vector<grasp_simulation_result_t> simulate(
+      std::span<grasp_simulation_problem_t const> problems,
+      grasp_simulation_config_t const& config);
+
   private:
     class Impl;
     std::unique_ptr<Impl> impl_;
@@ -68,5 +79,10 @@ namespace stacking_core {
   // A joint_grasp_batch_solver_t backed by one CudaGraspRefiner's
   // solve_joint; batches from several threads run one after another.
   [[nodiscard]] joint_grasp_batch_solver_t make_cuda_joint_grasp_batch_solver(int device = 0);
+
+  // A grasp_simulation_batch_solver_t backed by one CudaGraspRefiner's
+  // simulate; batches from several threads run one after another.
+  [[nodiscard]] grasp_simulation_batch_solver_t make_cuda_grasp_simulation_batch_solver(
+    int device = 0);
 
 }  // namespace stacking_core

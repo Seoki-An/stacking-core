@@ -292,6 +292,73 @@ void bind_planner_grasp(nb::module_ &module) {
       .def_ro("selected_index", &grasp_result_t::selected_index)
       .def_ro("failure", &grasp_result_t::failure);
 
+  nb::class_<grasp_simulation_problem_t>(module, "GraspSimulationProblem")
+      .def(nb::new_([](phase_scene_t phase, gripper_model_t gripper, grasp_t initial_grasp) {
+             return grasp_simulation_problem_t{.phase = std::move(phase),
+                                               .gripper = std::move(gripper),
+                                               .initial_grasp = initial_grasp};
+           }),
+           nb::arg("phase"), nb::arg("gripper"), nb::arg("initial_grasp"))
+      .def_rw("phase", &grasp_simulation_problem_t::phase)
+      .def_rw("gripper", &grasp_simulation_problem_t::gripper)
+      .def_rw("initial_grasp", &grasp_simulation_problem_t::initial_grasp);
+
+  nb::class_<grasp_simulation_result_t>(module, "GraspSimulationResult")
+      .def_ro("status", &grasp_simulation_result_t::status)
+      .def_ro("grasp", &grasp_simulation_result_t::grasp)
+      .def_ro("trajectory", &grasp_simulation_result_t::trajectory)
+      .def_ro("contacts", &grasp_simulation_result_t::contacts)
+      .def_ro("terminal_velocity_norm", &grasp_simulation_result_t::terminal_velocity_norm)
+      .def_ro("settled", &grasp_simulation_result_t::settled)
+      .def_ro("left_contact", &grasp_simulation_result_t::left_contact)
+      .def_ro("right_contact", &grasp_simulation_result_t::right_contact)
+      .def_ro("failure", &grasp_simulation_result_t::failure);
+
+  module.def("simulate_grasp", &simulate_grasp, nb::arg("problem"),
+             nb::arg("config") = grasp_simulation_config_t{},
+             nb::call_guard<nb::gil_scoped_release>());
+  module.def("simulate_grasp_batch", &simulate_grasp_batch, nb::arg("problems"),
+             nb::arg("config"), nb::arg("worker_count") = 0,
+             nb::call_guard<nb::gil_scoped_release>());
+
+  nb::class_<grasp_problem_t>(module, "GraspProblem")
+      .def(nb::new_([](std::vector<phase_scene_t> phases, gripper_model_t gripper, grasp_t seed) {
+             return grasp_problem_t{
+                 .phases = std::move(phases), .gripper = std::move(gripper), .seed = seed};
+           }),
+           nb::arg("phases"), nb::arg("gripper"), nb::arg("seed"))
+      .def_rw("phases", &grasp_problem_t::phases)
+      .def_rw("gripper", &grasp_problem_t::gripper)
+      .def_rw("seed", &grasp_problem_t::seed);
+
+  nb::class_<joint_grasp_problem_t>(module, "JointGraspProblem")
+      .def(nb::new_([](grasp_problem_t grasp, std::vector<KinematicState> initial_states,
+                       LinkId grasp_link, pose_t link_from_grasp) {
+             return joint_grasp_problem_t{.grasp = std::move(grasp),
+                                          .initial_states = std::move(initial_states),
+                                          .grasp_link = grasp_link,
+                                          .link_from_grasp = link_from_grasp};
+           }),
+           nb::arg("grasp"), nb::arg("initial_states"), nb::arg("grasp_link"),
+           nb::arg("link_from_grasp"))
+      .def_rw("grasp", &joint_grasp_problem_t::grasp)
+      .def_rw("initial_states", &joint_grasp_problem_t::initial_states)
+      .def_rw("grasp_link", &joint_grasp_problem_t::grasp_link)
+      .def_rw("link_from_grasp", &joint_grasp_problem_t::link_from_grasp);
+
+  nb::class_<joint_grasp_result_t>(module, "JointGraspResult")
+      .def_ro("status", &joint_grasp_result_t::status)
+      .def_ro("candidates", &joint_grasp_result_t::candidates)
+      .def_ro("selected_index", &joint_grasp_result_t::selected_index)
+      .def_ro("failure", &joint_grasp_result_t::failure);
+
+  module.def("solve_joint_grasp", &solve_joint_grasp, nb::arg("problem"),
+             nb::arg("config") = grasp_generation_config_t{},
+             nb::call_guard<nb::gil_scoped_release>());
+  module.def("solve_joint_grasp_batch", &solve_joint_grasp_batch, nb::arg("problems"),
+             nb::arg("config"), nb::arg("worker_count") = 0,
+             nb::call_guard<nb::gil_scoped_release>());
+
   nb::class_<grasp_sampling_problem_t>(module, "GraspSamplingProblem")
       .def(nb::new_([](std::vector<phase_scene_t> phases,
                        gripper_model_t gripper) {

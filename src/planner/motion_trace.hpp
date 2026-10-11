@@ -21,4 +21,12 @@ namespace stacking_core::detail {
   [[nodiscard]] motion_result_t solve_motion_at(
     motion_site_t const& site, planning_stage_e stage,
     grasped_motion_problem_t const& problem, motion_planning_config_t const& config);
+
+  [[nodiscard]] motion_result_t solve_motion_at(
+    motion_site_t const& site, planning_stage_e stage, motion_request_t const& request);
+
+  // Records a call solved elsewhere, such as in a batch, in site.trace.
+  void record_motion_call(
+    motion_site_t const& site, planning_stage_e stage, motion_request_t const& request,
+    motion_result_t const& result);
 }  // namespace stacking_core::detail

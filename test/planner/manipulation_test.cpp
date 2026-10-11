@@ -178,6 +178,28 @@ int main() {
       }
     }
   }
+  // The batched motion stage with the CPU motion solver: the serial result,
+  // bit for bit.
+  direct_plan_config_t batched_config = direct_config;
+  batched_config.motion_batch_solver = [](std::vector<motion_request_t> const& requests) {
+    return solve_motion_batch(requests);
+  };
+  plan_result_t const batched = solve_direct(direct_problem, batched_config);
+  require(batched.status == serial.status);
+  require(batched.candidates.size() == serial.candidates.size());
+  for (std::size_t i = 0; i < batched.candidates.size(); ++i) {
+    require(batched.candidates[i].score == serial.candidates[i].score);
+    require(batched.candidates[i].segments.size() == serial.candidates[i].segments.size());
+    for (std::size_t j = 0; j < batched.candidates[i].segments.size(); ++j) {
+      trajectory_t const& lhs = serial.candidates[i].segments[j].trajectory;
+      trajectory_t const& rhs = batched.candidates[i].segments[j].trajectory;
+      require(lhs.samples.size() == rhs.samples.size());
+      for (std::size_t k = 0; k < lhs.samples.size(); ++k) {
+        require(lhs.samples[k].robot.positions == rhs.samples[k].robot.positions);
+      }
+    }
+  }
+  require(batched.timings.motion_candidates == 2);
   require(direct.timings.grasp_candidates == 3);
   require(direct.timings.refined_candidates == 3);
   require(direct.timings.motion_candidates == 3);

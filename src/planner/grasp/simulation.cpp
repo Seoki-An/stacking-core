@@ -1,4 +1,5 @@
 #include "evaluation.hpp"
+#include "../parallel.hpp"
 
 #include <stacking_core/planner/grasp/simulation.hpp>
 
@@ -158,39 +159,32 @@ namespace stacking_core {
 
   }  // namespace
 
-  grasp_simulation_result_t simulate_grasp(
-    grasp_simulation_problem_t const& problem,
-    grasp_simulation_config_t const& config) {
-    if (!valid_config(config)) {
-      return invalid_result(
-        "invalid_grasp_simulation_config",
-        "grasp simulation configuration is invalid");
-    }
-    grasp_generation_config_t validation_config;
-    validation_config.contact_margin = config.target_contact_margin;
-    validation_config.separate_margin = config.obstacle_margin;
-    validation_config.plane_separate_margin = config.plane_obstacle_margin;
-    grasp_problem_t const grasp_problem {
-      .phases = {problem.phase},
-      .gripper = problem.gripper,
-      .seed = problem.initial_grasp,
-    };
-    if (
-      auto const failure = grasp_detail::validate_grasp_problem(
-        grasp_problem, validation_config)) {
-      return invalid_result(failure->code, failure->message);
+  namespace {
+
+    grasp_generation_config_t validation_config(grasp_simulation_config_t const& config) {
+      grasp_generation_config_t out;
+      out.contact_margin = config.target_contact_margin;
+      out.separate_margin = config.obstacle_margin;
+      out.plane_separate_margin = config.plane_obstacle_margin;
+      return out;
     }
 
-    grasp_simulation_result_t out;
-    out.status = solve_status_e::infeasible;
-    out.grasp = problem.initial_grasp;
-    out.trajectory.reserve(static_cast<std::size_t>(config.steps));
-    vector7_t velocity = vector7_t::Zero();
-    Scalar const inertia_inv = 1.0 / (1.0 + config.dt * config.damping);
-    std::vector<pgs_contact_t> active_target;
+    grasp_problem_t simulation_grasp_problem(grasp_simulation_problem_t const& problem) {
+      return grasp_problem_t {
+        .phases = {problem.phase},
+        .gripper = problem.gripper,
+        .seed = problem.initial_grasp,
+      };
+    }
 
-    for (int step = 0; step < config.steps; ++step) {
-      out.trajectory.push_back(out.grasp);
+    // One step of simulate_grasp from out.grasp and velocity: contacts,
+    // impulses, the new velocity and the stepped grasp. active_target and
+    // out.contacts receive the step's active target contacts.
+    void simulation_step(
+      grasp_simulation_problem_t const& problem, grasp_simulation_config_t const& config,
+      grasp_problem_t const& grasp_problem, grasp_simulation_result_t& out,
+      vector7_t& velocity, std::vector<pgs_contact_t>& active_target) {
+      Scalar const inertia_inv = 1.0 / (1.0 + config.dt * config.damping);
       std::vector<grasp_detail::grasp_dynamics_contact_t> const detected =
         grasp_detail::evaluate_grasp_dynamics_contacts(
           grasp_problem, out.grasp,
@@ -278,35 +272,100 @@ namespace stacking_core {
         problem.gripper.opening_upper);
     }
 
-    // Legacy refinement consumes the final stored pre-step state. Preserve
-    // that convention so numerical comparisons do not gain one hidden step.
-    out.grasp = out.trajectory.back();
-    out.terminal_velocity_norm = velocity.norm();
-    out.settled = out.terminal_velocity_norm <= config.settled_velocity_tol;
-    for (pgs_contact_t const& contact : active_target) {
-      if (!contact.contact.side.has_value()) {
-        continue;
+    // The decision of simulate_grasp after its last step.
+    grasp_simulation_result_t finish_simulation(
+      grasp_simulation_problem_t const& problem, grasp_simulation_config_t const& config,
+      grasp_simulation_result_t out, vector7_t const& velocity,
+      std::vector<pgs_contact_t> const& active_target) {
+      // Legacy refinement consumes the final stored pre-step state. Preserve
+      // that convention so numerical comparisons do not gain one hidden step.
+      out.grasp = out.trajectory.back();
+      out.terminal_velocity_norm = velocity.norm();
+      out.settled = out.terminal_velocity_norm <= config.settled_velocity_tol;
+      for (pgs_contact_t const& contact : active_target) {
+        if (!contact.contact.side.has_value()) {
+          continue;
+        }
+        out.left_contact |= *contact.contact.side == grasp_contact_side_e::left;
+        out.right_contact |= *contact.contact.side == grasp_contact_side_e::right;
       }
-      out.left_contact |= *contact.contact.side == grasp_contact_side_e::left;
-      out.right_contact |= *contact.contact.side == grasp_contact_side_e::right;
-    }
-    Vector3 const offset = out.grasp.frame_from_grasp.orientation.conjugate() *
-      (problem.phase.scene.body(problem.phase.target).frameFromBody().position -
-       out.grasp.frame_from_grasp.position);
-    bool const centered =
-      (offset.cwiseAbs().array() <= config.grasp_offset_tol.array()).all();
-    bool const both_sides = out.left_contact && out.right_contact;
-    bool const relaxed = config.accept_relaxed && !out.settled &&
-      out.terminal_velocity_norm <= config.relaxed_velocity_tol && centered &&
-      both_sides;
-    if ((out.settled || relaxed) && centered && both_sides) {
-      out.status = solve_status_e::success;
+      Vector3 const offset = out.grasp.frame_from_grasp.orientation.conjugate() *
+        (problem.phase.scene.body(problem.phase.target).frameFromBody().position -
+         out.grasp.frame_from_grasp.position);
+      bool const centered =
+        (offset.cwiseAbs().array() <= config.grasp_offset_tol.array()).all();
+      bool const both_sides = out.left_contact && out.right_contact;
+      bool const relaxed = config.accept_relaxed && !out.settled &&
+        out.terminal_velocity_norm <= config.relaxed_velocity_tol && centered &&
+        both_sides;
+      if ((out.settled || relaxed) && centered && both_sides) {
+        out.status = solve_status_e::success;
+        return out;
+      }
+      out.failure = infeasible_failure(
+        out.settled, out.left_contact, out.right_contact, offset,
+        config.grasp_offset_tol);
       return out;
     }
-    out.failure = infeasible_failure(
-      out.settled, out.left_contact, out.right_contact, offset,
-      config.grasp_offset_tol);
-    return out;
+
+  }  // namespace
+
+  std::optional<grasp_simulation_result_t> grasp_detail::invalid_grasp_simulation(
+    grasp_simulation_problem_t const& problem, grasp_simulation_config_t const& config) {
+    if (!valid_config(config)) {
+      return invalid_result(
+        "invalid_grasp_simulation_config",
+        "grasp simulation configuration is invalid");
+    }
+    if (
+      auto const failure = grasp_detail::validate_grasp_problem(
+        simulation_grasp_problem(problem), validation_config(config))) {
+      return invalid_result(failure->code, failure->message);
+    }
+    return std::nullopt;
+  }
+
+  grasp_simulation_result_t grasp_detail::finish_grasp_simulation(
+    grasp_simulation_problem_t const& problem, grasp_simulation_config_t const& config,
+    std::vector<grasp_t> trajectory, vector7_t velocity) {
+    grasp_simulation_result_t out;
+    out.status = solve_status_e::infeasible;
+    out.grasp = trajectory.back();
+    out.trajectory = std::move(trajectory);
+    std::vector<pgs_contact_t> active_target;
+    simulation_step(
+      problem, config, simulation_grasp_problem(problem), out, velocity, active_target);
+    return finish_simulation(problem, config, std::move(out), velocity, active_target);
+  }
+
+  grasp_simulation_result_t simulate_grasp(
+    grasp_simulation_problem_t const& problem,
+    grasp_simulation_config_t const& config) {
+    if (auto invalid = grasp_detail::invalid_grasp_simulation(problem, config)) {
+      return std::move(*invalid);
+    }
+    grasp_problem_t const grasp_problem = simulation_grasp_problem(problem);
+    grasp_simulation_result_t out;
+    out.status = solve_status_e::infeasible;
+    out.grasp = problem.initial_grasp;
+    out.trajectory.reserve(static_cast<std::size_t>(config.steps));
+    vector7_t velocity = vector7_t::Zero();
+    std::vector<pgs_contact_t> active_target;
+    for (int step = 0; step < config.steps; ++step) {
+      out.trajectory.push_back(out.grasp);
+      simulation_step(problem, config, grasp_problem, out, velocity, active_target);
+    }
+    return finish_simulation(problem, config, std::move(out), velocity, active_target);
+  }
+
+  std::vector<grasp_simulation_result_t> simulate_grasp_batch(
+    std::vector<grasp_simulation_problem_t> const& problems,
+    grasp_simulation_config_t const& config, int worker_count) {
+    std::vector<grasp_simulation_result_t> results(problems.size());
+    detail::planner_parallel_for(problems.size(), worker_count, [&](std::size_t i) {
+      results[i] = simulate_grasp(problems[i], config);
+    });
+    return results;
   }
 
 }  // namespace stacking_core

@@ -555,16 +555,6 @@ namespace stacking_core {
       attempt.done = true;
     }
 
-    motion_result_t solve_request_at(
-      detail::motion_site_t const& site, planning_stage_e stage,
-      motion_request_t const& request) {
-      return std::visit(
-        [&](auto const& problem) {
-          return detail::solve_motion_at(site, stage, problem, request.config);
-        },
-        request.problem);
-    }
-
     // A leg on the calling thread: approach scales in turn until one
     // succeeds.
     regrasp_leg_t solve_leg(
@@ -591,7 +581,7 @@ namespace stacking_core {
         site.scale = scale;
         leg_attempt_t attempt = start_attempt(*leg, scale, config);
         while (!attempt.done) {
-          motion_result_t motion = solve_request_at(
+          motion_result_t motion = detail::solve_motion_at(
             site, leg->stages[static_cast<std::size_t>(attempt.stage)],
             attempt_request(attempt, problem, config));
           advance_attempt(attempt, std::move(motion), problem, config);
@@ -858,19 +848,12 @@ namespace stacking_core {
         for (std::size_t i = 0; i < live.size(); ++i) {
           leg_attempt_t& attempt = attempts[live[i]];
           std::size_t const k = live[i] / scale_count;
-          if (trace != nullptr) {
-            trace->add(motion_call_t {
-              .planner = motion_planner_e::regrasp,
-              .candidate = static_cast<int>(index_of(k)),
-              .handoff = static_cast<int>(k / leg_count),
-              .scale = attempt.scale,
-              .stage = attempt.leg->stages[static_cast<std::size_t>(attempt.stage)],
-              .problem = requests[i].problem,
-              .config = requests[i].config,
-              .result = motions[i],
-              .profile = {},
-            });
-          }
+          detail::motion_site_t site =
+            leg_site(trace, index_of(k), static_cast<int>(k / leg_count));
+          site.scale = attempt.scale;
+          detail::record_motion_call(
+            site, attempt.leg->stages[static_cast<std::size_t>(attempt.stage)], requests[i],
+            motions[i]);
           advance_attempt(attempt, std::move(motions[i]), problem, config);
         }
       }

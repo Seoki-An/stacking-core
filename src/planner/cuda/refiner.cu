@@ -247,6 +247,177 @@ __global__ void count_kernel(round_view_t v) {
     atomicAdd(v.active, 1);
 }
 
+// One simulation lane: its grasp, velocity, the velocity entering the last
+// step, and its step.
+struct simulation_lane_t {
+  cuda_pose_t grasp;
+  float opening = 0;
+  float velocity[7] = {}, velocity_last[7] = {};
+  int step = 0, overflow = 0;
+};
+
+// A contact of one simulation step: dt-scaled rows [normal; tangent 0;
+// tangent 1] in the grasp variables, the right-hand side, the impulse and
+// the inverse diagonal of the Delassus matrix.
+struct simulation_contact_t {
+  float J[3][7];
+  float g[3], impulse[3], diag_inv[3];
+};
+
+struct simulation_view_t {
+  grasp_simulation_entry_t const* entries;
+  simulation_problem_t const* problems;
+  simulation_lane_t* lanes;
+  simulation_contact_t* contacts;
+  float* trajectory;
+  simulation_params_t params;
+};
+
+// The rotation of the angle-axis vector v.
+__device__ cuda_pose_t angle_axis_pose(vec_t v) {
+  cuda_pose_t out;
+  float const angle = norm(v);
+  if (angle > 0.f) {
+    float const s = sinf(0.5f * angle) / angle;
+    out.value[3] = s * v(0);
+    out.value[4] = s * v(1);
+    out.value[5] = s * v(2);
+    out.value[6] = cosf(0.5f * angle);
+  }
+  return out;
+}
+
+// One warp per lane: one step of simulate_grasp. The contacts within their
+// margins are gathered in evaluate_grasp_dynamics_contacts order; warp lane
+// 0 runs the projected Gauss-Seidel sweep matrix-free, keeping w = J^T
+// impulse, then steps the grasp and hands it to the next kinematics.
+__global__ void simulation_kernel(round_view_t v, simulation_view_t sim) {
+  int const l = warp_index();
+  if (l >= v.lanes.count)
+    return;
+  unsigned const lane_id = threadIdx.x & 31;
+  simulation_params_t const& p = sim.params;
+  simulation_lane_t lane = sim.lanes[l];
+  int const k = v.lane_problem[l];
+  grasp_problem_layout_t const& layout = v.problems[k];
+  grasp_simulation_entry_t const* entries = sim.entries + layout.simulation_offset;
+  long const job = v.lane_job[l], base = job * v.queue.capacity;
+  simulation_contact_t* contacts = sim.contacts + static_cast<long>(l) * simulation_max_contacts;
+  int count = 0;
+  for (int start = 0; start < layout.simulation_count; start += 32) {
+    int const e = start + lane_id;
+    bool take = false;
+    if (e < layout.simulation_count) {
+      long const index = base + entries[e].query;
+      cuda_query_result_t const& r = v.results[index];
+      take = !v.culled[index] && r.status == cuda_query_status_e::success && isfinite(r.gap) &&
+             r.gap <= entries[e].margin;
+    }
+    unsigned const mask = __ballot_sync(full, take);
+    int const at = count + __popc(mask & ((1u << lane_id) - 1u));
+    if (take && at < simulation_max_contacts) {
+      cuda_query_result_t const& r = v.results[base + entries[e].query];
+      mat_t<6, 7> const& jac = v.hands[job * 2 * v.hand_stride + entries[e].hand].jac;
+      vec_t n = load(r.normal);
+      n = dot(n, n) < 1e-12f ? vec(0, 0, 1) : unit(n);
+      vec_t const axis = fabsf(n(2)) < 0.9f ? vec(0, 0, 1) : vec(0, 1, 0);
+      vec_t const t0 = unit(cross(n, axis));
+      vec_t const t1 = unit(cross(n, t0));
+      mat_t<1, 7> const d_gap = grasp_derivative<1>(r.d_gap, jac);
+      mat_t<3, 7> const d_point = grasp_derivative<3>(r.d_point_first, jac);
+      simulation_contact_t& c = contacts[at];
+      for (int col = 0; col < 7; ++col) {
+        c.J[0][col] = p.dt * d_gap(0, col);
+        c.J[1][col] = p.dt * (t0(0) * d_point(0, col) + t0(1) * d_point(1, col) + t0(2) * d_point(2, col));
+        c.J[2][col] = p.dt * (t1(0) * d_point(0, col) + t1(1) * d_point(1, col) + t1(2) * d_point(2, col));
+      }
+      c.g[0] = p.error_reduction_ratio * r.gap;
+      c.g[1] = c.g[2] = 0.f;
+    }
+    count += __popc(mask);
+  }
+  if (count > simulation_max_contacts) {
+    lane.overflow = 1;
+    count = simulation_max_contacts;
+  }
+  __syncwarp();
+  if (lane_id != 0)
+    return;
+
+  simulation_problem_t const& problem = sim.problems[k];
+  float const inertia_inv = 1.f / (1.f + p.dt * p.damping);
+  float effort[7] = {};
+  for (int a = 0; a < 3; ++a)
+    effort[a] = p.approach_force * (problem.target[a] - lane.grasp.value[a]);
+  effort[6] = -p.closing_effort;
+  float free_velocity[7], w[7] = {};
+  for (int a = 0; a < 7; ++a)
+    free_velocity[a] =
+        lane.velocity[a] + p.dt * inertia_inv * (effort[a] - p.damping * lane.velocity[a]);
+  for (int i = 0; i < count; ++i) {
+    simulation_contact_t& c = contacts[i];
+    for (int r = 0; r < 3; ++r) {
+      float sq = 0.f;
+      for (int a = 0; a < 7; ++a) {
+        c.g[r] += c.J[r][a] * free_velocity[a];
+        sq += c.J[r][a] * c.J[r][a];
+      }
+      float const diagonal = inertia_inv * sq;
+      c.diag_inv[r] = diagonal > 1e-9f ? 1.f / diagonal : 0.f;
+      c.impulse[r] = 0.f;
+    }
+  }
+  for (int iter = 0; iter < p.pgs_iters; ++iter)
+    for (int i = 0; i < count; ++i) {
+      simulation_contact_t& c = contacts[i];
+      float local[3];
+      for (int r = 0; r < 3; ++r) {
+        float residual = c.g[r];
+        for (int a = 0; a < 7; ++a)
+          residual += inertia_inv * c.J[r][a] * w[a];
+        local[r] = c.impulse[r] - residual * c.diag_inv[r];
+      }
+      // project_cone
+      local[0] = fmaxf(0.f, local[0]);
+      float const tangent = sqrtf(local[1] * local[1] + local[2] * local[2]);
+      float const limit = p.friction * local[0];
+      if (tangent > limit) {
+        float const scale = limit <= 0.f ? 0.f : limit / tangent;
+        local[1] *= scale;
+        local[2] *= scale;
+      }
+      for (int r = 0; r < 3; ++r) {
+        float const delta = local[r] - c.impulse[r];
+        for (int a = 0; a < 7; ++a)
+          w[a] += c.J[r][a] * delta;
+        c.impulse[r] = local[r];
+      }
+    }
+
+  float* record = sim.trajectory + (static_cast<long>(l) * p.steps + lane.step) * 8;
+  for (int a = 0; a < 7; ++a)
+    record[a] = lane.grasp.value[a];
+  record[7] = lane.opening;
+  if (lane.step == p.steps - 1)
+    for (int a = 0; a < 7; ++a)
+      lane.velocity_last[a] = lane.velocity[a];
+  for (int a = 0; a < 7; ++a)
+    lane.velocity[a] = free_velocity[a] + inertia_inv * w[a];
+  // apply_grasp_step: translate in the frame, rotate in the grasp frame.
+  cuda_pose_t stepped = normalized_pose(compose(
+      lane.grasp, angle_axis_pose(vec(lane.velocity[3], lane.velocity[4], lane.velocity[5]) * p.dt)));
+  for (int a = 0; a < 3; ++a)
+    stepped.value[a] = lane.grasp.value[a] + p.dt * lane.velocity[a];
+  lane.grasp = stepped;
+  lane.opening = fminf(fmaxf(lane.opening + p.dt * lane.velocity[6], problem.opening_lower),
+                       problem.opening_upper);
+  ++lane.step;
+  sim.lanes[l] = lane;
+  grasp_lane_state_t& pose = v.lanes.lanes[l];
+  pose.trial_frame_from_grasp = lane.grasp;
+  pose.trial_opening = lane.opening;
+}
+
 template <typename T>
 T* upload_all(Buffer<T>& buffer, std::vector<T> const& values, cudaStream_t stream) {
   buffer.resize(values.size());
@@ -278,6 +449,11 @@ struct GraspLaneRunner::storage_t {
   Buffer<grasp_force_feature_t> features;
   Buffer<grasp_force_contact_t> contacts;
   Buffer<grasp_force_job_t> force_jobs;
+  Buffer<grasp_simulation_entry_t> simulation_entries;
+  Buffer<simulation_problem_t> simulation_problems;
+  Buffer<simulation_lane_t> simulation_lanes;
+  Buffer<simulation_contact_t> simulation_contacts;
+  Buffer<float> simulation_trajectory;
   Buffer<joint_lane_state_t> joint_lanes;
   Buffer<joint_problem_t> joint_problems;
   Buffer<float> joint_variables;
@@ -512,6 +688,62 @@ int GraspLaneRunner::solve_joint(grasp_batch_t const& batch, std::span<int const
     outcomes[l].alm_rounds = lanes[l].alm_rounds;
   }
   return rounds;
+}
+
+void GraspLaneRunner::simulate(grasp_batch_t const& batch, std::span<int const> lane_problem,
+                               std::span<cuda_pose_t const> poses, std::span<float const> openings,
+                               std::span<simulation_problem_t const> problems,
+                               simulation_params_t const& params, scene_data_t scene,
+                               cuda_body_t* bodies, cudaStream_t stream,
+                               std::vector<simulation_outcome_t>& outcomes) {
+  storage_t& s = *storage_;
+  s.prepare(batch, lane_problem, poses, openings, scene, bodies, stream);
+  std::size_t const count = poses.size();
+  std::vector<simulation_lane_t> lanes(count);
+  for (std::size_t l = 0; l < count; ++l) {
+    lanes[l].grasp = poses[l];
+    lanes[l].opening = openings[l];
+  }
+  std::vector<simulation_problem_t> const problem_values(problems.begin(), problems.end());
+  s.simulation_contacts.resize(count * simulation_max_contacts);
+  s.simulation_trajectory.resize(count * static_cast<std::size_t>(params.steps) * 8);
+  simulation_view_t const sim{upload_all(s.simulation_entries, batch.simulation_entries, stream),
+                              upload_all(s.simulation_problems, problem_values, stream),
+                              upload_all(s.simulation_lanes, lanes, stream),
+                              s.simulation_contacts.get(), s.simulation_trajectory.get(), params};
+
+  // One step as a graph: kinematics, culling, queries and the step.
+  round_view_t const& v = s.view;
+  int const threads = 128;
+  cudaGraph_t graph = nullptr;
+  cudaGraphExec_t exec = nullptr;
+  check(cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal), "capture simulation step");
+  kinematics_kernel<<<(v.jobs + threads - 1) / threads, threads, 0, stream>>>(v);
+  launched("simulation kinematics");
+  cull_kernel<<<(v.jobs + 3) / 4, threads, 0, stream>>>(v);
+  launched("simulation culling");
+  launch_queued_queries(v.scene, v.queries, v.results, v.queue, cuda_direction_config_t{},
+                        nullptr, stream);
+  simulation_kernel<<<(v.lanes.count + 3) / 4, threads, 0, stream>>>(v, sim);
+  launched("simulation step");
+  check(cudaStreamEndCapture(stream, &graph), "capture simulation step");
+  check(cudaGraphInstantiate(&exec, graph, 0), "instantiate simulation step");
+  for (int step = 0; step < params.steps; ++step)
+    check(cudaGraphLaunch(exec, stream), "launch simulation step");
+  check(cudaStreamSynchronize(stream), "simulation steps");
+  cudaGraphExecDestroy(exec);
+  cudaGraphDestroy(graph);
+
+  std::vector<simulation_lane_t> const finished = s.simulation_lanes.download(stream);
+  std::vector<float> const trajectory = s.simulation_trajectory.download(stream);
+  std::size_t const stride = static_cast<std::size_t>(params.steps) * 8;
+  outcomes.resize(count);
+  for (std::size_t l = 0; l < count; ++l) {
+    outcomes[l].trajectory.assign(trajectory.begin() + l * stride,
+                                  trajectory.begin() + (l + 1) * stride);
+    std::copy(finished[l].velocity_last, finished[l].velocity_last + 7, outcomes[l].velocity);
+    outcomes[l].overflow = finished[l].overflow != 0;
+  }
 }
 
 std::vector<joint_device_evaluation_t>

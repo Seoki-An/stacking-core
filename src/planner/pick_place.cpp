@@ -63,6 +63,19 @@ namespace stacking_core {
 
       planner_clock_t::time_point const refinement_start =
         planner_clock_t::now();
+      // With a batch solver every candidate is simulated at once first.
+      std::vector<grasp_simulation_result_t> batched;
+      if (config.grasp_simulation_batch_solver) {
+        std::vector<grasp_simulation_problem_t> simulations;
+        for (grasp_candidate_t const& candidate : sampled.candidates) {
+          simulations.push_back(grasp_simulation_problem_t {
+            .phase = phase,
+            .gripper = problem.gripper,
+            .initial_grasp = candidate.grasp,
+          });
+        }
+        batched = config.grasp_simulation_batch_solver(simulations, config.grasp_simulation);
+      }
       std::vector<std::optional<fallback_evaluation_t>> evaluated(
         sampled.candidates.size());
       std::atomic<std::size_t> feasible_count {0};
@@ -81,13 +94,15 @@ namespace stacking_core {
             };
             return;
           }
-          grasp_simulation_result_t const simulated = simulate_grasp(
-            grasp_simulation_problem_t {
-              .phase = phase,
-              .gripper = problem.gripper,
-              .initial_grasp = candidate.grasp,
-            },
-            config.grasp_simulation);
+          grasp_simulation_result_t const simulated = batched.empty()
+            ? simulate_grasp(
+                grasp_simulation_problem_t {
+                  .phase = phase,
+                  .gripper = problem.gripper,
+                  .initial_grasp = candidate.grasp,
+                },
+                config.grasp_simulation)
+            : batched[i];
           if (simulated.status != solve_status_e::success) {
             grasp_candidate_t rejected = candidate;
             rejected.failure = simulated.failure;
