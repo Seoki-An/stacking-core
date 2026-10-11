@@ -25,6 +25,10 @@ struct cuda_direction_config_t {
   float dir_tol = 1e-6f, radius_init = 10, subproblem_tol = 0.1f;
   float gain_lower = 0.05f, gain_upper = 0.9f, radius_reduction = 0.25f,
         radius_expansion = 3;
+  // A contact query starts from the normal its result slot holds from a
+  // previous successful, separated evaluation, for callers whose slots keep
+  // their pair across evaluations of nearby poses.
+  bool warm_start = false;
 };
 struct cuda_query_t {
   cuda_query_kind_e kind = cuda_query_kind_e::geometry_support;

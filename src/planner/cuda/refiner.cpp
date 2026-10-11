@@ -327,6 +327,23 @@ namespace stacking_core {
       }
       int const cap = std::max(1, batch.support_capacity + contacts);
       batch.query_capacity = cap;
+      // The distinct first geometries of every phase's queries.
+      std::vector<std::vector<std::pair<int, int>>> keys;
+      for (problem_tables_t const& t : tables) {
+        for (std::vector<cuda_query_t> const& queries : t.queries) {
+          std::vector<std::pair<int, int>>& phase = keys.emplace_back();
+          for (cuda_query_t const& query : queries) {
+            std::pair<int, int> const key {static_cast<int>(query.first),
+                                           static_cast<int>(query.geometry_first)};
+            if (std::find(phase.begin(), phase.end(), key) == phase.end()) {
+              phase.push_back(key);
+            }
+          }
+          batch.hand_key_capacity =
+            std::max(batch.hand_key_capacity, static_cast<int>(phase.size()));
+        }
+      }
+      batch.hand_key_capacity = std::max(1, batch.hand_key_capacity);
       for (problem_tables_t& t : tables) {
         t.layout.phase_offset = static_cast<int>(batch.phase_from_ref.size());
         t.layout.row_offset = static_cast<int>(batch.rows.size());
@@ -340,6 +357,24 @@ namespace stacking_core {
                                     t.phase_from_ref.end());
         batch.hand_view.insert(batch.hand_view.end(), t.hand_view.begin(), t.hand_view.end());
         for (std::size_t p = 0; p < t.queries.size(); ++p) {
+          std::vector<std::pair<int, int>> const& phase_keys =
+            keys[batch.query_counts.size()];
+          batch.hand_key_counts.push_back(static_cast<int>(phase_keys.size()));
+          for (int k = 0; k < batch.hand_key_capacity; ++k) {
+            bool const used = k < static_cast<int>(phase_keys.size());
+            batch.hand_keys.push_back(used ? phase_keys[k].first : 0);
+            batch.hand_keys.push_back(used ? phase_keys[k].second : 0);
+          }
+          for (int q = 0; q < cap; ++q) {
+            int index = -1;
+            if (q < static_cast<int>(t.queries[p].size())) {
+              std::pair<int, int> const key {static_cast<int>(t.queries[p][q].first),
+                                             static_cast<int>(t.queries[p][q].geometry_first)};
+              index = static_cast<int>(
+                std::find(phase_keys.begin(), phase_keys.end(), key) - phase_keys.begin());
+            }
+            batch.query_hand.push_back(index);
+          }
           batch.query_counts.push_back(static_cast<int>(t.queries[p].size()));
           t.queries[p].resize(cap);
           t.margins[p].resize(cap);

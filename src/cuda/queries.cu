@@ -181,11 +181,16 @@ evaluate_contact(scene_data_t scene, cuda_query_t const *queries,
       (Hausdorff ? cuda_query_kind_e::hausdorff : cuda_query_kind_e::contact))
     return;
   auto &out = results[index];
+  if (configs)
+    config = configs[q.job];
+  vec_t warm = vec(0, 0, 0);
+  // Separated convex geometries have one optimal direction; a penetrating
+  // pair may have several, and starts from the centers like the CPU.
+  if (config.warm_start && out.status == cuda_query_status_e::success && out.gap > 0.f)
+    warm = vec(out.normal[0], out.normal[1], out.normal[2]);
   clear_result(out);
   if (!validate(scene, q, true, out))
     return;
-  if (configs)
-    config = configs[q.job];
   unsigned lane = threadIdx.x & 31;
   auto first = scene.bodies[q.job * scene.body_capacity + q.first];
   auto second = scene.bodies[q.job * scene.body_capacity + q.second];
@@ -223,6 +228,8 @@ evaluate_contact(scene_data_t scene, cuda_query_t const *queries,
   auto dir = center2 - center1;
   dir = finite(dir) && norm(dir) > (Hausdorff ? 1e-6f : 0.f) ? unit(dir)
                                                              : vec(0, 0, 1);
+  if (finite(warm) && norm(warm) > 0.5f)
+    dir = unit(warm);
   float radius = config.radius_init;
   cuda_termination_e termination = cuda_termination_e::iteration_limit;
   support_result_t a, b;

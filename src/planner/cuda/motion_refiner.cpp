@@ -239,10 +239,13 @@ namespace stacking_core {
       }
     }
 
+    stats.call_seconds = seconds_since(start);
     double device_seconds = 0.0;
     std::vector<std::optional<motion_detail::segment_setup_t>> setups(count);
     while (true) {
+      auto const segment_start = solve_clock_t::now();
       parallel(count, [&](std::size_t i) { setups[i] = motion_detail::next_segment(calls[i]); });
+      stats.segment_seconds += seconds_since(segment_start);
       std::vector<std::size_t> lanes;
       std::vector<std::size_t> cpu;
       for (std::size_t i = 0; i < count; ++i) {
@@ -271,8 +274,10 @@ namespace stacking_core {
           lane_tables.push_back(&*tables[i]);
           segments.push_back(make_segment(problem_of[i], *setups[i]));
         }
+        auto const upload_start = solve_clock_t::now();
         motion_batch_t const batch = make_batch(problems);
         impl_->upload(lane_tables, segments);
+        stats.upload_seconds += seconds_since(upload_start);
         auto const device_start = solve_clock_t::now();
         workspace_access_t::run(*impl_->workspace, [&](scene_data_t data, cuda_body_t* bodies,
                                                        cudaStream_t stream) {
@@ -284,6 +289,7 @@ namespace stacking_core {
       std::vector<std::size_t> work(cpu);
       work.insert(work.end(), lanes.begin(), lanes.end());
       std::vector<int> fallback(work.size(), 0);
+      auto const finish_start = solve_clock_t::now();
       parallel(work.size(), [&](std::size_t w) {
         std::size_t const i = work[w];
         motion_detail::segment_setup_t& setup = *setups[i];
@@ -303,6 +309,7 @@ namespace stacking_core {
                       static_cast<int>(setup.q_init.size())),
           outcome.iters, outcome.converged != 0, outcome.path_change);
       });
+      stats.finish_seconds += seconds_since(finish_start);
       for (int value : fallback) {
         stats.fallback_segments += value;
       }

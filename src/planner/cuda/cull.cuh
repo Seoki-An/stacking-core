@@ -9,15 +9,12 @@ __device__ inline bounds_t query_geometry_bounds(scene_data_t const& scene, cuda
   return bounds(g.bounds, compose(body.frame_from_body, g.body_from_geometry));
 }
 
-// Whether a contact or ground query's gap may be within margin, from the
-// outward-rounded FP32 bounds of its geometries in the job's bodies. False
-// proves the gap larger than margin.
-__device__ inline bool query_may_reach(scene_data_t const& scene, cuda_body_t const* bodies,
-                                       cuda_query_t const& q, float margin) {
-  bounds_t const first = query_geometry_bounds(scene, bodies[q.first], q.geometry_first);
+// query_may_reach from the bounds of the query's first geometry and, for a
+// contact query, of its second.
+__device__ inline bool bounds_may_reach(bounds_t const& first, bounds_t const& second,
+                                        cuda_query_t const& q, float margin) {
   if (q.kind == cuda_query_kind_e::contact)
-    return intersects(first, query_geometry_bounds(scene, bodies[q.second], q.geometry_second),
-                      margin);
+    return intersects(first, second, margin);
   if (first.kind != 1)
     return first.kind == 2;
   // The lowest point of the box along the plane normal.
@@ -31,5 +28,17 @@ __device__ inline bool query_may_reach(scene_data_t const& scene, cuda_body_t co
     magnitude += fabsf(n(i) * corner);
   }
   return lowest - q.bound / length <= margin + 16 * FLT_EPSILON * magnitude;
+}
+
+// Whether a contact or ground query's gap may be within margin, from the
+// outward-rounded FP32 bounds of its geometries in the job's bodies. False
+// proves the gap larger than margin.
+__device__ inline bool query_may_reach(scene_data_t const& scene, cuda_body_t const* bodies,
+                                       cuda_query_t const& q, float margin) {
+  bounds_t const first = query_geometry_bounds(scene, bodies[q.first], q.geometry_first);
+  bounds_t second{};
+  if (q.kind == cuda_query_kind_e::contact)
+    second = query_geometry_bounds(scene, bodies[q.second], q.geometry_second);
+  return bounds_may_reach(first, second, q, margin);
 }
 } // namespace stacking_core::cuda_detail

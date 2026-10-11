@@ -121,6 +121,25 @@ __device__ inline float warp_max(float value) {
     value = fmaxf(value, __shfl_down_sync(0xffffffffu, value, d));
   return __shfl_sync(0xffffffffu, value, 0);
 }
+// The threads that run one task together: a whole warp (count 32), or one
+// thread alone (count 1). Loops stride by count from id; reductions and
+// syncs are no-ops for one thread.
+struct warp_lane_t {
+  int id = 0, count = 1;
+  __device__ float sum(float value) const {
+    return count == 1 ? value : warp_sum(value);
+  }
+  __device__ float max(float value) const {
+    return count == 1 ? value : warp_max(value);
+  }
+  __device__ void sync() const {
+    if (count > 1)
+      __syncwarp();
+  }
+  __device__ bool leader() const {
+    return id == 0;
+  }
+};
 // Fixed scalar rows avoid dynamically indexed local arrays in pivoted LU.
 struct factor_t {
   vec_t r0, r1, r2;

@@ -74,6 +74,14 @@ __device__ void project_cone(float* f, float friction) {
   f[3] = n;
 }
 
+// Butterfly reductions of several values at once, so their shuffles
+// overlap; every lane receives the results.
+template <int N> __device__ void warp_sum_all(float (&values)[N]) {
+  for (int offset = 16; offset > 0; offset /= 2)
+    for (int k = 0; k < N; ++k)
+      values[k] += __shfl_xor_sync(0xffffffffu, values[k], offset);
+}
+
 // One warp per job and one lane per contact. The loop is the FP32 form of
 // grasp_detail::solve_admm_forces: Woodbury force update, lifted cone
 // projection, dual update, bounded residual-balanced beta, and its stopping
@@ -108,18 +116,28 @@ __global__ void grasp_force_kernel(grasp_force_job_t* jobs, int job_count,
   bool dirty = true;
   int iters = 0;
   bool converged = false;
+  // The residual-to-tolerance ratio at the last interval, and how many
+  // intervals in a row it failed to improve: FP32 can stall above the
+  // tolerance, and the launch would wait for max_iters.
+  float checkpoint = INFINITY;
+  int stalled = 0;
   for (int iter = 0; iter < p.max_iters; ++iter) {
     float rhs[3] = {beta * aux[0] - dual[0], beta * aux[1] - dual[1],
                     beta * aux[3] - dual[3]};
     if (dirty) {
       d_inv = active ? 1.f / (diag + beta) : 0.f;
+      float sums[36];
       for (int a = 0; a < 6; ++a)
         for (int b = 0; b < 6; ++b) {
           float sum = 0.f;
           for (int r = 0; r < 3; ++r)
             sum += jac[6 * r + a] * d_inv * jac[6 * r + b];
-          lu[6 * a + b] = p.weight[a] * warp_sum(sum) + (a == b ? 1.f : 0.f);
+          sums[6 * a + b] = sum;
         }
+      warp_sum_all(sums);
+      for (int a = 0; a < 6; ++a)
+        for (int b = 0; b < 6; ++b)
+          lu[6 * a + b] = p.weight[a] * sums[6 * a + b] + (a == b ? 1.f : 0.f);
       factor6(lu, piv);
     }
     for (int r = 0; r < 3; ++r)
@@ -129,8 +147,11 @@ __global__ void grasp_force_kernel(grasp_force_job_t* jobs, int job_count,
       float sum = 0.f;
       for (int r = 0; r < 3; ++r)
         sum += jac[6 * r + a] * d_inv * rhs[r];
-      y[a] = p.weight[a] * warp_sum(sum);
+      y[a] = sum;
     }
+    warp_sum_all(y);
+    for (int a = 0; a < 6; ++a)
+      y[a] *= p.weight[a];
     solve6(lu, piv, y);
     float force[3];
     for (int r = 0; r < 3; ++r) {
@@ -179,6 +200,13 @@ __global__ void grasp_force_kernel(grasp_force_job_t* jobs, int job_count,
     dual_scale = fmaxf(dual_scale, warp_max(local_dual_scale));
 
     dirty = false;
+    float const ratio_to_tol =
+        fmaxf(primal_res / (p.tol_abs + p.tol_rel * primal_scale),
+              dual_res / (p.tol_abs + p.tol_rel * dual_scale));
+    if ((iter + 1) % p.interval == 0) {
+      stalled = ratio_to_tol < 0.99f * checkpoint ? 0 : stalled + 1;
+      checkpoint = fminf(checkpoint, ratio_to_tol);
+    }
     if ((iter + 1) % p.interval == 0) {
       float const primal_ratio = primal_res / primal_scale;
       float const dual_ratio = dual_res / dual_scale;
@@ -194,6 +222,8 @@ __global__ void grasp_force_kernel(grasp_force_job_t* jobs, int job_count,
       converged = true;
       break;
     }
+    if (stalled >= 3)
+      break;
   }
   if (active)
     for (int k = 0; k < 4; ++k) {

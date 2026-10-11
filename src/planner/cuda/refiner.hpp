@@ -63,6 +63,13 @@ struct grasp_batch_t {
   std::vector<int> query_counts;
   std::vector<grasp_obstacle_row_t> rows;
   std::vector<grasp_simulation_entry_t> simulation_entries;
+  // The distinct first geometries (view, geometry) of each phase's queries,
+  // hand_key_capacity per phase, and each query's index among them: culling
+  // bounds each hand geometry once per job.
+  int hand_key_capacity = 0;
+  std::vector<int> hand_key_counts;
+  std::vector<int> hand_keys;
+  std::vector<int> query_hand;
 };
 
 struct grasp_lane_outcome_t {

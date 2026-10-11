@@ -23,12 +23,14 @@ struct motion_collision_t {
   int violation_pair = -1;
 };
 
+// Each thread of w runs the forward kinematics and fills every count-th
+// moving body.
 __device__ inline void motion_sample_kinematics(motion_layout_t const& layout, float const* q,
-                                                motion_sample_t& out) {
+                                                motion_sample_t& out, warp_lane_t const& w = {}) {
   cuda_pose_t poses[robot_max_links];
   vec_t axes[robot_max_links];
   robot_poses(layout.chain, q, poses, axes);
-  for (int m = 0; m < layout.moving_count; ++m) {
+  for (int m = w.id; m < layout.moving_count; m += w.count) {
     motion_moving_t const& body = layout.moving[m];
     out.pose[m] = compose(poses[body.link], body.link_from_body);
     out.jacobian[m] = robot_body_jacobian(
@@ -159,79 +161,91 @@ __device__ inline vec_t motion_orientation_error(cuda_pose_t const& target,
 
 // The smoothness, boundary, joint-limit and grasped tool-pose terms of
 // evaluate_path for a path of steps samples, row-major steps x dof. grad
-// receives their gradient.
+// receives their gradient. Each thread of w owns every count-th path
+// element and every thread returns the whole cost.
 __device__ inline float motion_path_terms(motion_layout_t const& layout, int steps,
                                           float const* path, float const* q_init,
                                           float const* q_goal, cuda_pose_t const& tool_goal,
-                                          float* grad) {
-  motion_weights_t const& w = layout.weights;
+                                          float* grad, warp_lane_t const& w = {}) {
+  motion_weights_t const& weights = layout.weights;
   int const dof = layout.chain.dof;
   float const dt = 1.f / steps;
   float const T_half = fmaxf(1.f, (steps - 1) * 0.5f);
-  for (int i = 0; i < steps * dof; ++i)
-    grad[i] = 0.f;
-  float cost = 0;
-  for (int d = 0; d < dof; ++d) {
-    float const dq = motion_wrapped(layout, d, q_init[d] - path[d]);
-    cost += 0.5f * w.boundary * dq * dq;
-    grad[d] -= w.boundary * dq;
-  }
-  for (int t = 0; t + 1 < steps; ++t) {
+  auto smooth_weight = [&](int t) {
     float const dist = fminf(t, steps - 2 - t);
-    float const weight = dt * w.smooth * expf(w.smooth_boundary_alpha * (1.f - dist / T_half));
-    for (int d = 0; d < dof; ++d) {
-      float const dq = motion_wrapped(layout, d, path[(t + 1) * dof + d] - path[t * dof + d]);
-      float const weighted = d == 0 ? dq * w.swing_smoothness_scale : dq;
+    return dt * weights.smooth * expf(weights.smooth_boundary_alpha * (1.f - dist / T_half));
+  };
+  float cost = 0;
+  for (int i = w.id; i < steps * dof; i += w.count) {
+    int const t = i / dof, d = i % dof;
+    float g = 0.f;
+    if (t == 0) {
+      float const dq = motion_wrapped(layout, d, q_init[d] - path[d]);
+      cost += 0.5f * weights.boundary * dq * dq;
+      g -= weights.boundary * dq;
+    }
+    // The smoothness pair (t, t + 1) is costed by its first sample.
+    if (t + 1 < steps) {
+      float const weight = smooth_weight(t);
+      float const dq = motion_wrapped(layout, d, path[i + dof] - path[i]);
+      float const weighted = d == 0 ? dq * weights.swing_smoothness_scale : dq;
       cost += 0.5f * weight * dq * weighted;
-      grad[t * dof + d] -= weight * weighted;
-      grad[(t + 1) * dof + d] += weight * weighted;
+      g -= weight * weighted;
     }
-  }
-  float const* last = path + (steps - 1) * dof;
-  if (!layout.grasped)
-    for (int d = 0; d < dof; ++d) {
-      float const dq = motion_wrapped(layout, d, q_goal[d] - last[d]);
-      cost += 0.5f * w.boundary * dq * dq;
-      grad[(steps - 1) * dof + d] -= w.boundary * dq;
+    if (t > 0) {
+      float const weight = smooth_weight(t - 1);
+      float const dq = motion_wrapped(layout, d, path[i] - path[i - dof]);
+      g += weight * (d == 0 ? dq * weights.swing_smoothness_scale : dq);
     }
-  for (int t = 0; t < steps; ++t)
-    for (int d = 0; d < dof; ++d) {
-      if (!isfinite(layout.lower[d]) || !isfinite(layout.upper[d]))
-        continue;
-      float const q = path[t * dof + d];
-      float const upper = fmaxf(q - layout.upper[d] + w.joint_limit_margin, 0.f);
-      float const lower = fmaxf(layout.lower[d] + w.joint_limit_margin - q, 0.f);
+    if (!layout.grasped && t == steps - 1) {
+      float const dq = motion_wrapped(layout, d, q_goal[d] - path[i]);
+      cost += 0.5f * weights.boundary * dq * dq;
+      g -= weights.boundary * dq;
+    }
+    if (isfinite(layout.lower[d]) && isfinite(layout.upper[d])) {
+      float const q = path[i];
+      float const upper = fmaxf(q - layout.upper[d] + weights.joint_limit_margin, 0.f);
+      float const lower = fmaxf(layout.lower[d] + weights.joint_limit_margin - q, 0.f);
       float const violation = upper + lower;
-      cost += 0.5f * dt * w.joint_limit * violation * violation;
-      grad[t * dof + d] += dt * w.joint_limit * (upper - lower);
+      cost += 0.5f * dt * weights.joint_limit * violation * violation;
+      g += dt * weights.joint_limit * (upper - lower);
     }
+    grad[i] = g;
+  }
+  cost = w.sum(cost);
   if (layout.grasped) {
+    // Every thread evaluates the tool term; the leader adds its gradient.
+    float const* last = path + (steps - 1) * dof;
     cuda_pose_t poses[robot_max_links];
     vec_t axes[robot_max_links];
     robot_poses(layout.chain, last, poses, axes);
     cuda_pose_t const& link = poses[layout.tool_link];
     cuda_pose_t const achieved = compose(link, layout.link_from_tool);
     vec_t const position_error = (position(achieved) - position(tool_goal)) *
-                                 w.grasped_boundary_pos_scale;
+                                 weights.grasped_boundary_pos_scale;
     vec_t const rotation_error =
-        motion_orientation_error(tool_goal, achieved) * w.grasped_boundary_rot_scale;
-    robot_jacobian_t const J = robot_body_jacobian(
-        robot_link_jacobian(layout.chain, poses, axes, layout.tool_link), link,
-        layout.link_from_tool);
+        motion_orientation_error(tool_goal, achieved) * weights.grasped_boundary_rot_scale;
     float error[6];
     for (int k = 0; k < 3; ++k) {
       error[k] = position_error(k);
       error[3 + k] = rotation_error(k);
-      cost += 0.5f * w.boundary * (error[k] * error[k] + error[3 + k] * error[3 + k]);
+      cost += 0.5f * weights.boundary * (error[k] * error[k] + error[3 + k] * error[3 + k]);
     }
-    for (int d = 0; d < dof; ++d) {
-      float sum = 0;
-      for (int k = 0; k < 3; ++k)
-        sum += J(k, d) * w.grasped_boundary_pos_scale * error[k] +
-               J(3 + k, d) * w.grasped_boundary_rot_scale * error[3 + k];
-      grad[(steps - 1) * dof + d] += w.boundary * sum;
+    w.sync();
+    if (w.leader()) {
+      robot_jacobian_t const J = robot_body_jacobian(
+          robot_link_jacobian(layout.chain, poses, axes, layout.tool_link), link,
+          layout.link_from_tool);
+      for (int d = 0; d < dof; ++d) {
+        float sum = 0;
+        for (int k = 0; k < 3; ++k)
+          sum += J(k, d) * weights.grasped_boundary_pos_scale * error[k] +
+                 J(3 + k, d) * weights.grasped_boundary_rot_scale * error[3 + k];
+        grad[(steps - 1) * dof + d] += weights.boundary * sum;
+      }
     }
   }
+  w.sync();
   return cost;
 }
 } // namespace stacking_core::cuda_detail

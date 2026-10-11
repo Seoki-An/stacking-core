@@ -88,7 +88,11 @@ void bind_cuda_planner(nb::module_ &module) {
       .def_ro("fallback_segments", &cuda_motion_profile_t::fallback_segments)
       .def_ro("cpu_calls", &cuda_motion_profile_t::cpu_calls)
       .def_ro("host_seconds", &cuda_motion_profile_t::host_seconds)
-      .def_ro("device_seconds", &cuda_motion_profile_t::device_seconds);
+      .def_ro("device_seconds", &cuda_motion_profile_t::device_seconds)
+      .def_ro("call_seconds", &cuda_motion_profile_t::call_seconds)
+      .def_ro("segment_seconds", &cuda_motion_profile_t::segment_seconds)
+      .def_ro("upload_seconds", &cuda_motion_profile_t::upload_seconds)
+      .def_ro("finish_seconds", &cuda_motion_profile_t::finish_seconds);
   nb::class_<CudaMotionSolver>(module, "CudaMotionSolver")
       .def(nb::init<int>(), nb::arg("device") = 0)
       .def(

@@ -33,6 +33,15 @@ struct round_view_t {
   query_queue_t queue;
   unsigned char* culled;
   grasp_obstacle_row_t const* rows;
+  // Culling tables: each phase's hand geometry keys, each query's key, the
+  // per-job hand bounds of the round, and each job query's static second
+  // bounds.
+  int hand_key_capacity;
+  int const* hand_key_counts;
+  int const* hand_keys;
+  int const* query_hand;
+  bounds_t* hand_bounds;
+  bounds_t* second_bounds;
   // Per job, the closed then the open hand bodies, hand_stride slots each.
   grasp_hand_body_t* hands;
   int hand_stride;
@@ -119,6 +128,13 @@ __global__ void cull_kernel(round_view_t v) {
   grasp_lane_state_t const& lane = v.lanes.lanes[l];
   unsigned supports = 0, contacts = 0;
   if (!lane.done) {
+    // The round's bounds of each hand geometry of this job.
+    cuda_body_t const* bodies = v.scene_bodies + static_cast<long>(job) * v.scene.body_capacity;
+    bounds_t* hand = v.hand_bounds + static_cast<long>(job) * v.hand_key_capacity;
+    int const* keys = v.hand_keys + 2L * phase * v.hand_key_capacity;
+    for (int k = lane_id; k < v.hand_key_counts[phase]; k += 32)
+      hand[k] = query_geometry_bounds(v.scene, bodies[keys[2 * k]], keys[2 * k + 1]);
+    __syncwarp();
     int const count = v.query_counts[phase];
     for (int start = 0; start < count; start += 32) {
       int const q = start + lane_id;
@@ -128,9 +144,10 @@ __global__ void cull_kernel(round_view_t v) {
         support = query.kind == cuda_query_kind_e::ground;
         bool const target = p == 0 && q >= problem.target_query;
         evaluate = target ||
-                   query_may_reach(v.scene, v.scene_bodies + static_cast<long>(job) * v.scene.body_capacity, query,
-                             v.query_margin[static_cast<long>(phase) * v.queue.capacity + q] +
-                                 lane.cull_margin);
+                   bounds_may_reach(hand[v.query_hand[static_cast<long>(phase) * v.queue.capacity + q]],
+                                    v.second_bounds[base + q], query,
+                                    v.query_margin[static_cast<long>(phase) * v.queue.capacity + q] +
+                                        lane.cull_margin);
         v.culled[base + q] = !evaluate;
       }
       unsigned const support_mask = __ballot_sync(full, evaluate && support);
@@ -239,6 +256,21 @@ __global__ void envelope_kernel(round_view_t v) {
   value.objective += grasp_force_envelope(
       v.assemblies[v.lane_problem[l]], v.features + l * max_contacts, count,
       v.force_state + static_cast<long>(l) * 5 * max_contacts * 8, value.grad);
+}
+
+// The static bounds of each job query's second geometry: only the hand
+// moves within a batch.
+__global__ void second_bounds_kernel(round_view_t v) {
+  long const index = thread_index();
+  if (index >= static_cast<long>(v.jobs) * v.queue.capacity)
+    return;
+  cuda_query_t const& query = v.queries[index];
+  bounds_t out{};
+  if (query.kind == cuda_query_kind_e::contact)
+    out = query_geometry_bounds(
+        v.scene, v.scene_bodies[static_cast<long>(query.job) * v.scene.body_capacity + query.second],
+        query.geometry_second);
+  v.second_bounds[index] = out;
 }
 
 __global__ void count_kernel(round_view_t v) {
@@ -418,6 +450,14 @@ __global__ void simulation_kernel(round_view_t v, simulation_view_t sim) {
   pose.trial_opening = lane.opening;
 }
 
+// A job's query slots keep their pair across rounds, so contact queries
+// start from the previous round's normal.
+cuda_direction_config_t warm_queries() {
+  cuda_direction_config_t config;
+  config.warm_start = true;
+  return config;
+}
+
 template <typename T>
 T* upload_all(Buffer<T>& buffer, std::vector<T> const& values, cudaStream_t stream) {
   buffer.resize(values.size());
@@ -442,6 +482,8 @@ struct GraspLaneRunner::storage_t {
   Buffer<unsigned> queue_indices, queue_counts;
   Buffer<unsigned char> culled;
   Buffer<grasp_obstacle_row_t> rows;
+  Buffer<int> hand_key_counts, hand_keys, query_hand;
+  Buffer<bounds_t> hand_bounds, second_bounds;
   Buffer<grasp_lane_state_t> lanes;
   Buffer<grasp_value_t> values;
   Buffer<grasp_row_t> lane_rows;
@@ -534,7 +576,17 @@ struct GraspLaneRunner::storage_t {
     v.query_margin = upload_all(query_margin, batch.query_margin, stream);
     v.query_counts = upload_all(query_counts, batch.query_counts, stream);
     v.rows = upload_all(rows, batch.rows, stream);
+    v.hand_key_capacity = batch.hand_key_capacity;
+    v.hand_key_counts = upload_all(hand_key_counts, batch.hand_key_counts, stream);
+    v.hand_keys = upload_all(hand_keys, batch.hand_keys, stream);
+    v.query_hand = upload_all(query_hand, batch.query_hand, stream);
+    hand_bounds.resize(jobs * batch.hand_key_capacity);
+    second_bounds.resize(jobs * cap);
+    v.hand_bounds = hand_bounds.get();
+    v.second_bounds = second_bounds.get();
     results.resize(jobs * cap);
+    // No slot has a previous normal yet.
+    check(cudaMemsetAsync(results.get(), 0, results.bytes(), stream), "grasp query results");
     culled.resize(jobs * cap);
     queue_indices.resize(jobs * cap);
     queue_counts.resize(3 * jobs);
@@ -573,6 +625,9 @@ struct GraspLaneRunner::storage_t {
     init_kernel<<<(static_cast<int>(count) + threads - 1) / threads, threads, 0, stream>>>(
         v, poses.get(), openings.get());
     launched("grasp lane init");
+    second_bounds_kernel<<<static_cast<unsigned>((jobs * cap + threads - 1) / threads), threads, 0,
+                           stream>>>(v);
+    launched("grasp second bounds");
   }
 
   // Evaluates every unfinished lane's trial into its trial buffer.
@@ -584,7 +639,7 @@ struct GraspLaneRunner::storage_t {
     launched("grasp kinematics");
     cull_kernel<<<(v.jobs + 3) / 4, threads, 0, stream>>>(v);
     launched("grasp culling");
-    launch_queued_queries(v.scene, v.queries, v.results, v.queue, cuda_direction_config_t{},
+    launch_queued_queries(v.scene, v.queries, v.results, v.queue, warm_queries(),
                           nullptr, stream);
     assemble_kernel<<<(count + 3) / 4, threads, 0, stream>>>(v);
     launched("grasp assembly");
@@ -722,7 +777,7 @@ void GraspLaneRunner::simulate(grasp_batch_t const& batch, std::span<int const> 
   launched("simulation kinematics");
   cull_kernel<<<(v.jobs + 3) / 4, threads, 0, stream>>>(v);
   launched("simulation culling");
-  launch_queued_queries(v.scene, v.queries, v.results, v.queue, cuda_direction_config_t{},
+  launch_queued_queries(v.scene, v.queries, v.results, v.queue, warm_queries(),
                         nullptr, stream);
   simulation_kernel<<<(v.lanes.count + 3) / 4, threads, 0, stream>>>(v, sim);
   launched("simulation step");

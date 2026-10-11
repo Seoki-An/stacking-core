@@ -19,6 +19,13 @@ namespace stacking_core {
     int cpu_calls = 0;
     double host_seconds = 0.0;
     double device_seconds = 0.0;
+    // Parts of host_seconds: starting the calls and packing their device
+    // tables, goal IK and path initialization of each wave, uploading each
+    // wave's sample jobs, and the FP64 final checks with CPU fallbacks.
+    double call_seconds = 0.0;
+    double segment_seconds = 0.0;
+    double upload_seconds = 0.0;
+    double finish_seconds = 0.0;
   };
 
   // Solves many motion calls with their segment optimizations as GPU lanes in

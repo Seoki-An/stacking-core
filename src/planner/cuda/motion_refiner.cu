@@ -37,6 +37,8 @@ struct motion_view_t {
   int* slots;
   query_queue_t queue;
   int* fallback;
+  // Per lane: whether a contact query of the current evaluation failed.
+  int* failed;
   int* active;
 };
 
@@ -61,6 +63,7 @@ __global__ void init_kernel(motion_view_t v) {
   motion_lane_start(v.lanes[l], v.layouts[segment.problem], problem.params, segment.steps,
                     segment.path);
   v.fallback[l] = 0;
+  v.failed[l] = 0;
   for (int i = 0; i < segment.steps * problem.key_count; ++i)
     v.duals[v.dual_offset[l] + i] = 0.f;
 }
@@ -68,19 +71,21 @@ __global__ void init_kernel(motion_view_t v) {
 // The moving bodies of each lane's requested path at every sample; their
 // poses go to the scene.
 __global__ void kinematics_kernel(motion_view_t v) {
-  int const job = thread_index();
+  int const job = warp_index();
   if (job >= v.jobs)
     return;
   int const l = v.job_lane[job];
   if (!lane_active(v, l))
     return;
+  warp_lane_t const w{static_cast<int>(threadIdx.x & 31), 32};
   int const t = job - v.lane_job[l];
   int const k = v.segments[l].problem;
   motion_layout_t const& layout = v.layouts[k];
   motion_sample_t& sample = v.samples[job];
-  motion_sample_kinematics(layout, motion_lane_path(v.lanes[l]) + t * layout.chain.dof, sample);
+  motion_sample_kinematics(layout, motion_lane_path(v.lanes[l]) + t * layout.chain.dof, sample,
+                           w);
   cuda_body_t* bodies = v.scene_bodies + static_cast<long>(job) * v.scene.body_capacity;
-  for (int m = 0; m < layout.moving_count; ++m)
+  for (int m = w.id; m < layout.moving_count; m += w.count)
     bodies[v.moving_view[v.problems[k].moving_offset + m]].frame_from_body = sample.pose[m];
 }
 
@@ -182,13 +187,13 @@ __global__ void collision_kernel(motion_view_t v) {
   motion_problem_layout_t const& problem = v.problems[k];
   cuda_query_result_t const* results = v.results + static_cast<long>(job) * v.queue.capacity;
   int const* slots = v.slots + v.job_slot[job];
-  // A failed query has no usable derivative: the CPU takes the lane.
+  // A failed query has no usable derivative: the lane steps around it.
   bool failed = false;
   for (int i = threadIdx.x & 31; i < problem.pair_count; i += 32)
     failed = failed || (slots[i] >= 0 && results[slots[i]].status != cuda_query_status_e::success);
   if (__any_sync(full, failed)) {
     if ((threadIdx.x & 31) == 0)
-      v.fallback[l] = 1;
+      v.failed[l] = 1;
     return;
   }
   bool const alm = motion_lane_alm(lane, problem.params);
@@ -203,33 +208,47 @@ __global__ void collision_kernel(motion_view_t v) {
 }
 
 // The lane's evaluation: path terms plus every sample's collision terms.
-__device__ motion_eval_view_t lane_evaluation(motion_view_t const& v, int l) {
+__device__ motion_eval_view_t lane_evaluation(motion_view_t const& v, int l,
+                                              warp_lane_t const& w = {}) {
   motion_segment_t const& segment = v.segments[l];
   motion_lane_t const& lane = v.lanes[l];
   motion_layout_t const& layout = v.layouts[segment.problem];
   int const dof = layout.chain.dof;
   float* grad = v.grads + static_cast<long>(l) * S * D;
   float cost = motion_path_terms(layout, lane.steps, motion_lane_path(lane), segment.q_init,
-                                 segment.q_goal, segment.tool_goal, grad);
-  float max_violation = 0.f;
-  for (int t = 0; t < lane.steps; ++t) {
-    motion_collision_t const& terms = v.collision[v.lane_job[l] + t];
-    cost += terms.cost;
-    max_violation = fmaxf(max_violation, terms.max_violation);
-    for (int d = 0; d < dof; ++d)
-      grad[t * dof + d] += terms.grad(d);
+                                 segment.q_goal, segment.tool_goal, grad, w);
+  motion_collision_t const* collision = v.collision + v.lane_job[l];
+  float collision_cost = 0.f, max_violation = 0.f;
+  for (int t = w.id; t < lane.steps; t += w.count) {
+    collision_cost += collision[t].cost;
+    max_violation = fmaxf(max_violation, collision[t].max_violation);
   }
+  for (int i = w.id; i < lane.steps * dof; i += w.count)
+    grad[i] += collision[i / dof].grad(i % dof);
+  cost += w.sum(collision_cost);
+  max_violation = w.max(max_violation);
+  w.sync();
   return {cost, grad, max_violation, v.violations + v.dual_offset[l]};
 }
 
+// One warp per lane.
 __global__ void lane_kernel(motion_view_t v) {
-  int const l = thread_index();
+  int const l = warp_index();
   if (l >= v.lane_count || !lane_active(v, l))
     return;
+  warp_lane_t const w{static_cast<int>(threadIdx.x & 31), 32};
   motion_segment_t const& segment = v.segments[l];
   motion_problem_layout_t const& problem = v.problems[segment.problem];
+  if (v.failed[l]) {
+    w.sync();
+    if (w.leader())
+      v.failed[l] = 0;
+    if (!motion_lane_failed(v.lanes[l], v.layouts[segment.problem], w) && w.leader())
+      v.fallback[l] = 1;
+    return;
+  }
   motion_lane_advance(v.lanes[l], v.layouts[segment.problem], problem.params,
-                      lane_evaluation(v, l), v.duals + v.dual_offset[l], problem.key_count);
+                      lane_evaluation(v, l, w), v.duals + v.dual_offset[l], problem.key_count, w);
 }
 
 // Records the evaluation of each lane's initial path, for tests.
@@ -238,7 +257,7 @@ __global__ void record_kernel(motion_view_t v, float* costs, float* max_violatio
   if (l >= v.lane_count || !lane_active(v, l))
     return;
   motion_eval_view_t const eval = lane_evaluation(v, l);
-  costs[l] = eval.cost;
+  costs[l] = v.failed[l] ? NAN : eval.cost;
   max_violations[l] = eval.max_violation;
 }
 
@@ -267,7 +286,8 @@ struct MotionLaneRunner::storage_t {
   Buffer<motion_key_t> keys;
   Buffer<cuda_query_t> templates, queries;
   Buffer<cuda_query_result_t> results;
-  Buffer<int> moving_view, lane_job, dual_offset, job_lane, job_slot, slots, fallback, active;
+  Buffer<int> moving_view, lane_job, dual_offset, job_lane, job_slot, slots, fallback, failed,
+      active;
   Buffer<unsigned> queue_indices, queue_counts;
   Buffer<motion_segment_t> segments;
   Buffer<motion_lane_t> lanes;
@@ -325,6 +345,7 @@ struct MotionLaneRunner::storage_t {
     queue_indices.resize(jobs * cap);
     queue_counts.resize(3 * jobs);
     fallback.resize(count);
+    failed.resize(count);
     active.resize(1);
     v.lanes = lanes.get();
     v.duals = duals.get();
@@ -338,6 +359,7 @@ struct MotionLaneRunner::storage_t {
     v.queue = {queue_indices.get(), queue_counts.get(), cap,
                static_cast<std::size_t>(motion_support_slots), cap};
     v.fallback = fallback.get();
+    v.failed = failed.get();
     v.active = active.get();
     int const threads = 128;
     init_kernel<<<(static_cast<int>(count) + threads - 1) / threads, threads, 0, stream>>>(v);
@@ -348,7 +370,7 @@ struct MotionLaneRunner::storage_t {
   void evaluate(cudaStream_t stream) {
     motion_view_t const& v = view;
     int const threads = 128;
-    kinematics_kernel<<<(v.jobs + threads - 1) / threads, threads, 0, stream>>>(v);
+    kinematics_kernel<<<(v.jobs + 3) / 4, threads, 0, stream>>>(v);
     launched("motion kinematics");
     cull_kernel<<<(v.jobs + 3) / 4, threads, 0, stream>>>(v);
     launched("motion culling");
@@ -362,7 +384,7 @@ struct MotionLaneRunner::storage_t {
     motion_view_t const& v = view;
     int const threads = 128;
     evaluate(stream);
-    lane_kernel<<<(v.lane_count + threads - 1) / threads, threads, 0, stream>>>(v);
+    lane_kernel<<<(v.lane_count + 3) / 4, threads, 0, stream>>>(v);
     launched("motion lane step");
     check(cudaMemsetAsync(v.active, 0, sizeof(int), stream), "motion active count");
     count_kernel<<<(v.lane_count + threads - 1) / threads, threads, 0, stream>>>(v);
