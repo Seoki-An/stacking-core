@@ -64,8 +64,9 @@ namespace stacking_core {
       planner_clock_t::time_point const refinement_start =
         planner_clock_t::now();
       // With a seed batch solver, every candidate is simulated and then
-      // refined as batches, and the candidates a serial pass would reach
-      // are kept; a simulation batch solver alone batches the simulations.
+      // refined as batches, and all of them are kept, as the CPU with a
+      // worker per candidate keeps them; a simulation batch solver alone
+      // batches the simulations.
       std::size_t const count = sampled.candidates.size();
       bool const refine_batched = static_cast<bool>(sampling_config.seed_batch_solver);
       std::vector<grasp_simulation_result_t> simulated;
@@ -158,7 +159,7 @@ namespace stacking_core {
           }
         };
       if (refine_batched) {
-        for (std::size_t i = 0; i < count && !enough_candidates(); ++i) {
+        for (std::size_t i = 0; i < count; ++i) {
           evaluate(i);
         }
       } else {

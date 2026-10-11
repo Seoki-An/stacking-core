@@ -679,7 +679,7 @@ namespace stacking_core {
       }
       std::vector<grasp_result_t> results =
         sampling_config.seed_batch_solver(problem, grasps, generation_config);
-      for (std::size_t i = 0; i < seeds.size() && !enough_candidates(); ++i) {
+      for (std::size_t i = 0; i < seeds.size(); ++i) {
         add(i, std::move(results[i]));
       }
       return out;

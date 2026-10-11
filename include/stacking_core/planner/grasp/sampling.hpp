@@ -62,8 +62,9 @@ namespace stacking_core {
     // new seeds after this many distinct feasible candidates are found.
     int max_candidates = 0;
 
-    // Set, every seed is refined as one batch through it, and
-    // max_candidates keeps the seeds a serial refinement would have run.
+    // Set, every seed is refined as one batch through it, and every result
+    // is kept, as the CPU keeps them with a worker per seed: max_candidates
+    // only saves CPU work.
     grasp_seed_batch_solver_t seed_batch_solver;
   };
 
