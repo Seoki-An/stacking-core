@@ -5,6 +5,7 @@
 #include <stacking_core/planner/grasp/simulation.hpp>
 #include <stacking_core/planner/stable_pose.hpp>
 
+#include <nanobind/stl/function.h>
 #include <nanobind/stl/optional.h>
 #include <nanobind/stl/shared_ptr.h>
 #include <nanobind/stl/vector.h>
@@ -238,7 +239,8 @@ void bind_planner_grasp(nb::module_ &module) {
       .def_rw("preferred_parallel_axis",
               &grasp_sampling_config_t::preferred_parallel_axis)
       .def_rw("worker_count", &grasp_sampling_config_t::worker_count)
-      .def_rw("max_candidates", &grasp_sampling_config_t::max_candidates);
+      .def_rw("max_candidates", &grasp_sampling_config_t::max_candidates)
+      .def_rw("seed_batch_solver", &grasp_sampling_config_t::seed_batch_solver);
 
   nb::class_<grasp_simulation_config_t>(module, "GraspSimulationConfig")
       .def(nb::init<>())
@@ -314,6 +316,9 @@ void bind_planner_grasp(nb::module_ &module) {
       .def_ro("right_contact", &grasp_simulation_result_t::right_contact)
       .def_ro("failure", &grasp_simulation_result_t::failure);
 
+  module.def("solve_grasp_pose_batch", &solve_grasp_pose_batch, nb::arg("problem"),
+             nb::arg("seeds"), nb::arg("config"), nb::arg("worker_count") = 0,
+             nb::call_guard<nb::gil_scoped_release>());
   module.def("simulate_grasp", &simulate_grasp, nb::arg("problem"),
              nb::arg("config") = grasp_simulation_config_t{},
              nb::call_guard<nb::gil_scoped_release>());

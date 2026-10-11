@@ -4,6 +4,7 @@
 #include <stacking_core/planner/inverse_kinematics.hpp>
 
 #include <cstddef>
+#include <functional>
 #include <optional>
 #include <span>
 #include <vector>
@@ -19,6 +20,12 @@ namespace stacking_core {
     std::vector<phase_scene_t> phases;
     gripper_model_t gripper;
   };
+
+  // Runs solve_grasp_pose from many seeds of one problem at once, one result
+  // per seed in order, for example as one GPU batch.
+  using grasp_seed_batch_solver_t = std::function<std::vector<grasp_result_t>(
+    grasp_sampling_problem_t const& problem, std::vector<grasp_t> const& seeds,
+    grasp_generation_config_t const& config)>;
 
   struct grasp_sampling_config_t {
     grasp_sampling_strategy_e strategy =
@@ -54,6 +61,10 @@ namespace stacking_core {
     // Zero evaluates every generated seed. A positive value stops dispatching
     // new seeds after this many distinct feasible candidates are found.
     int max_candidates = 0;
+
+    // Set, every seed is refined as one batch through it, and
+    // max_candidates keeps the seeds a serial refinement would have run.
+    grasp_seed_batch_solver_t seed_batch_solver;
   };
 
   struct grasp_seed_t {
@@ -100,6 +111,12 @@ namespace stacking_core {
     grasp_sampling_config_t const& sampling_config = {},
     grasp_generation_config_t const& generation_config = {},
     grasp_profile_t* profile = nullptr);
+
+  // solve_grasp_pose from every seed on planner threads: the CPU
+  // grasp_seed_batch_solver_t.
+  [[nodiscard]] std::vector<grasp_result_t> solve_grasp_pose_batch(
+    grasp_sampling_problem_t const& problem, std::vector<grasp_t> const& seeds,
+    grasp_generation_config_t const& config, int worker_count = 0);
 
   // Generates seeds, refines each one with solve_grasp_pose(), ranks feasible
   // candidates by score, and removes converged duplicates.

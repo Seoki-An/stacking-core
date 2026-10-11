@@ -358,6 +358,14 @@ namespace stacking_core {
       return out;
     }
 
+    // The device evaluates the force term with the cone_admm solver.
+    grasp_generation_config_t device_config(grasp_generation_config_t config) {
+      if (config.force.enabled) {
+        config.force.solver = grasp_force_solver_e::cone_admm;
+      }
+      return config;
+    }
+
     grasp_result_t invalid_result(planner_failure_t failure) {
       return grasp_result_t {
         .status = solve_status_e::invalid_problem,
@@ -484,14 +492,6 @@ namespace stacking_core {
       return in;
     }
 
-    // The device evaluates the force term with the cone_admm solver.
-    grasp_generation_config_t device_config(grasp_generation_config_t config) {
-      if (config.force.enabled) {
-        config.force.solver = grasp_force_solver_e::cone_admm;
-      }
-      return config;
-    }
-
   }  // namespace
 
   std::vector<joint_device_evaluation_t> cuda_grasp_refiner_access_t::evaluate_joint(
@@ -552,7 +552,7 @@ namespace stacking_core {
     if (problems.empty()) {
       return out;
     }
-    batch_scene_t const scene = make_batch(problems, config);
+    batch_scene_t const scene = make_batch(problems, device_config(config));
     impl_->upload(scene, lane_problem);
     double const setup = seconds_since(setup_start);
 
@@ -731,7 +731,7 @@ namespace stacking_core {
     return out;
   }
 
-  grasp_simulation_batch_solver_t make_cuda_grasp_simulation_batch_solver(int device) {
+  cuda_grasp_solvers_t make_cuda_grasp_solvers(int device) {
     struct shared_t {
       explicit shared_t(int device) : refiner(device) {
       }
@@ -739,25 +739,29 @@ namespace stacking_core {
       CudaGraspRefiner refiner;
     };
     auto shared = std::make_shared<shared_t>(device);
-    return [shared](std::vector<grasp_simulation_problem_t> const& problems,
-                    grasp_simulation_config_t const& config) {
-      std::lock_guard lock {shared->mutex};
-      return shared->refiner.simulate(problems, config);
-    };
-  }
-
-  joint_grasp_batch_solver_t make_cuda_joint_grasp_batch_solver(int device) {
-    struct shared_t {
-      explicit shared_t(int device) : refiner(device) {
-      }
-      std::mutex mutex;
-      CudaGraspRefiner refiner;
-    };
-    auto shared = std::make_shared<shared_t>(device);
-    return [shared](std::vector<joint_grasp_problem_t> const& problems,
-                    grasp_generation_config_t const& config) {
-      std::lock_guard lock {shared->mutex};
-      return shared->refiner.solve_joint(problems, config);
+    return cuda_grasp_solvers_t {
+      .seeds =
+        [shared](grasp_sampling_problem_t const& problem, std::vector<grasp_t> const& seeds,
+                 grasp_generation_config_t const& config) {
+          if (seeds.empty()) {
+            return std::vector<grasp_result_t> {};
+          }
+          cuda_grasp_refinement_item_t const item {.problem = problem, .seeds = seeds};
+          std::lock_guard lock {shared->mutex};
+          return shared->refiner.refine(std::span {&item, 1}, config).front();
+        },
+      .simulation =
+        [shared](std::vector<grasp_simulation_problem_t> const& problems,
+                 grasp_simulation_config_t const& config) {
+          std::lock_guard lock {shared->mutex};
+          return shared->refiner.simulate(problems, config);
+        },
+      .joint =
+        [shared](std::vector<joint_grasp_problem_t> const& problems,
+                 grasp_generation_config_t const& config) {
+          std::lock_guard lock {shared->mutex};
+          return shared->refiner.solve_joint(problems, config);
+        },
     };
   }
 

@@ -113,17 +113,18 @@ void bind_cuda_planner(nb::module_ &module) {
       "configure_cuda_pick_place",
       [](pick_place_config_t &config, int device) {
         motion_batch_solver_t const motion = make_cuda_motion_batch_solver(device);
-        joint_grasp_batch_solver_t const joint = make_cuda_joint_grasp_batch_solver(device);
+        cuda_grasp_solvers_t const grasp = make_cuda_grasp_solvers(device);
+        config.direct.grasp_sampling.seed_batch_solver = grasp.seeds;
+        config.direct.grasp_simulation_batch_solver = grasp.simulation;
+        config.direct.joint_grasp_batch_solver = grasp.joint;
         config.direct.motion_batch_solver = motion;
-        config.direct.joint_grasp_batch_solver = joint;
-        config.direct.grasp_simulation_batch_solver = make_cuda_grasp_simulation_batch_solver(device);
+        config.regrasp.joint_grasp_batch_solver = grasp.joint;
         config.regrasp.motion_batch_solver = motion;
-        config.regrasp.joint_grasp_batch_solver = joint;
       },
       nb::arg("config"), nb::arg("device") = 0,
       "Plans on one GPU: direct and regrasp planning run their batched "
-      "algorithms, with motion calls, grasp simulations and grasp-recovery "
-      "joint grasps as GPU batches.");
+      "algorithms, with grasp seed refinement, grasp simulations, "
+      "grasp-recovery joint grasps and motion calls as GPU batches.");
 }
 } // namespace stacking_core::python
 #endif

@@ -44,7 +44,7 @@ __all__ = [
     "Trajectory", "TrajectorySample", "UrdfModel", "load_urdf_model",
     "generate_grasp_seeds", "refine_grasp_seeds",
     "refine_grasp_seeds_profiled", "sample_grasps",
-    "MotionProfile", "MotionPlanner", "MotionCall", "MotionRequest", "solve_motion_batch", "GraspProblem", "GraspSimulationProblem", "GraspSimulationResult", "simulate_grasp", "simulate_grasp_batch", "JointGraspProblem", "JointGraspResult", "solve_joint_grasp", "solve_joint_grasp_batch", "solve_free_motion_profiled",
+    "MotionProfile", "MotionPlanner", "MotionCall", "MotionRequest", "solve_motion_batch", "GraspProblem", "GraspSimulationProblem", "GraspSimulationResult", "simulate_grasp", "simulate_grasp_batch", "solve_grasp_pose_batch", "JointGraspProblem", "JointGraspResult", "solve_joint_grasp", "solve_joint_grasp_batch", "solve_free_motion_profiled",
     "solve_grasped_motion_profiled", "solve_pick_place_traced",
     "solve_direct", "solve_free_motion", "solve_grasped_motion",
     "solve_inhand", "solve_inverse_kinematics", "solve_pick_place",

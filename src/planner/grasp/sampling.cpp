@@ -653,17 +653,7 @@ namespace stacking_core {
         accepted_count.load(std::memory_order_relaxed) >=
         static_cast<std::size_t>(sampling_config.max_candidates);
     };
-    detail::planner_parallel_for(
-      seeds.size(), sampling_config.worker_count, enough_candidates,
-      [&](std::size_t i) {
-        grasp_result_t result = solve_grasp_pose(
-          grasp_problem_t {
-            .phases = problem.phases,
-            .gripper = problem.gripper,
-            .seed = seeds[i].grasp,
-          },
-          generation_config,
-          profile == nullptr ? nullptr : &profile->seeds[i]);
+    auto add = [&](std::size_t i, grasp_result_t result) {
         if (result.candidates.empty()) {
           return;
         }
@@ -680,8 +670,45 @@ namespace stacking_core {
           }
         }
         out[i] = std::move(candidate);
+      };
+    if (sampling_config.seed_batch_solver) {
+      std::vector<grasp_t> grasps;
+      grasps.reserve(seeds.size());
+      for (grasp_seed_t const& seed : seeds) {
+        grasps.push_back(seed.grasp);
+      }
+      std::vector<grasp_result_t> results =
+        sampling_config.seed_batch_solver(problem, grasps, generation_config);
+      for (std::size_t i = 0; i < seeds.size() && !enough_candidates(); ++i) {
+        add(i, std::move(results[i]));
+      }
+      return out;
+    }
+    detail::planner_parallel_for(
+      seeds.size(), sampling_config.worker_count, enough_candidates,
+      [&](std::size_t i) {
+        add(i, solve_grasp_pose(
+          grasp_problem_t {
+            .phases = problem.phases,
+            .gripper = problem.gripper,
+            .seed = seeds[i].grasp,
+          },
+          generation_config,
+          profile == nullptr ? nullptr : &profile->seeds[i]));
       });
     return out;
+  }
+
+  std::vector<grasp_result_t> solve_grasp_pose_batch(
+    grasp_sampling_problem_t const& problem, std::vector<grasp_t> const& seeds,
+    grasp_generation_config_t const& config, int worker_count) {
+    std::vector<grasp_result_t> results(seeds.size());
+    detail::planner_parallel_for(seeds.size(), worker_count, [&](std::size_t i) {
+      results[i] = solve_grasp_pose(
+        grasp_problem_t {.phases = problem.phases, .gripper = problem.gripper, .seed = seeds[i]},
+        config);
+    });
+    return results;
   }
 
   static grasp_result_t sample_grasps_once(

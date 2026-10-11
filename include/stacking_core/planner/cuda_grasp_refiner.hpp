@@ -27,10 +27,11 @@ namespace stacking_core {
 
   // Runs solve_grasp_pose from every seed of every item as GPU lanes in
   // lockstep, in FP32: hand kinematics, culled contact queries, assembly,
-  // the cone_admm force term (the only supported force solver), and the
-  // trust-region BFGS ALM step all stay on the device. Each final grasp is
-  // evaluated on the CPU in FP64, so status, score and contacts mean what
-  // they mean for solve_grasp_pose. Gripper and target geometries must be
+  // the force term, and the trust-region BFGS ALM step all stay on the
+  // device, whose force term is the cone_admm force whatever
+  // config.force.solver says. Each final grasp is evaluated on the CPU in
+  // FP64 with config as given, so status, score and contacts mean what they
+  // mean for solve_grasp_pose. Gripper and target geometries must be
   // DSF vertex sets and obstacles DSF vertex sets or planes.
   class CudaGraspRefiner {
   public:
@@ -76,13 +77,14 @@ namespace stacking_core {
     friend struct cuda_grasp_refiner_access_t;
   };
 
-  // A joint_grasp_batch_solver_t backed by one CudaGraspRefiner's
-  // solve_joint; batches from several threads run one after another.
-  [[nodiscard]] joint_grasp_batch_solver_t make_cuda_joint_grasp_batch_solver(int device = 0);
+  // The seed refinement, grasp simulation and joint grasp batch solvers of
+  // one CudaGraspRefiner; batches from several threads run one after another.
+  struct cuda_grasp_solvers_t {
+    grasp_seed_batch_solver_t seeds;
+    grasp_simulation_batch_solver_t simulation;
+    joint_grasp_batch_solver_t joint;
+  };
 
-  // A grasp_simulation_batch_solver_t backed by one CudaGraspRefiner's
-  // simulate; batches from several threads run one after another.
-  [[nodiscard]] grasp_simulation_batch_solver_t make_cuda_grasp_simulation_batch_solver(
-    int device = 0);
+  [[nodiscard]] cuda_grasp_solvers_t make_cuda_grasp_solvers(int device = 0);
 
 }  // namespace stacking_core
