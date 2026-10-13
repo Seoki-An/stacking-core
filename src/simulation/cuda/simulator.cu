@@ -480,7 +480,19 @@ __global__ void assemble(simulation_view_t v) {
           g1.friction + g2.friction > 0
               ? 2 * g1.friction * g2.friction / (g1.friction + g2.friction)
               : 0;
-      c.torsion = f.torsion;
+      // Matches the CPU simulator: the torsion row is scaled by the length L
+      // with L^2 * sum 1/I = sum 1/m, and its coefficient divided by L.
+      float inv_mass = 0, inv_inertia = 0;
+      for (int side = 0; side < 2; ++side) {
+        auto const &b = side ? b2 : b1;
+        if (b.mobility == 2) {
+          auto const &m = *v.scene.models[b.model].model;
+          inv_mass += 1 / m.mass;
+          inv_inertia += 3 / (m.inertia[0] + m.inertia[4] + m.inertia[8]);
+        }
+      }
+      float length = sqrtf(inv_mass / inv_inertia);
+      c.torsion = f.torsion / length;
       auto normal = unit(load(f.normal));
       store(f.normal, normal);
       auto T = tangent(normal, false);
@@ -507,8 +519,9 @@ __global__ void assemble(simulation_view_t v) {
                                   lever));
             if (r == 3)
               value = a < 3 ? 0
-                            : -dot(normal,
-                                   vec(R(0, a - 3), R(1, a - 3), R(2, a - 3)));
+                            : -length * dot(normal, vec(R(0, a - 3),
+                                                        R(1, a - 3),
+                                                        R(2, a - 3)));
             value *= (side ? cfg.dt : -cfg.dt);
             if (b.mobility == 2)
               c.jac(dynamic_side, 6 * r + a) = value;

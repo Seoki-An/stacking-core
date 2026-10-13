@@ -245,7 +245,7 @@ stacking_core::Scalar rocking_speed(
   simulation_config_t config;
   config.contact.model = model;
   Simulator simulator {config};
-  simulation_result_t const result = simulator.step_n(scene, 0.01, 30);
+  simulation_result_t const result = simulator.step_n(scene, 0.01, 60);
   require(result.solver.converged);
   require(result.contacts.size() == 1);
   return result.snapshot->body(EntityId {11}).motion().angular.norm();

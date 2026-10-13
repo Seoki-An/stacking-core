@@ -233,15 +233,30 @@ constraint_factor_t make_contact_factor(
   axes << contact.feature.normal.transpose(),
     patch.axis_first.transpose(),
     patch.axis_second.transpose();
+  // Moment rows are scaled by the length L that gives them the impulse
+  // response of the force rows, L^2 * sum 1/I = sum 1/m, so the solver
+  // resolves moments and forces to the same accuracy. Their impulses are
+  // moment / L; the projection divides its lengths by L to match.
+  Scalar inv_mass = 0.0;
+  Scalar inv_inertia = 0.0;
+  for (BodyInstance const* body : {&body_1, &body_2}) {
+    if (body->isDynamic()) {
+      inertial_t const& inertial = body->model().inertial();
+      inv_mass += 1.0 / inertial.mass;
+      inv_inertia += 3.0 / inertial.inertia.trace();
+    }
+  }
+  Scalar const length = std::sqrt(inv_mass / inv_inertia);
+
   matrix_x6_t C_1 = matrix_x6_t::Zero(dim, 6);
   matrix_x6_t C_2 = matrix_x6_t::Zero(dim, 6);
   C_1.topRows<3>() = R_cf * J_point_1;
   C_2.topRows<3>() = R_cf * J_point_2;
   if (use_4d) {
     Eigen::Index const rows = dim - 3;
-    C_1.bottomRightCorner(rows, 3) = -axes.topRows(rows) *
+    C_1.bottomRightCorner(rows, 3) = -length * axes.topRows(rows) *
       body_1.frameFromBody().orientation.toRotationMatrix();
-    C_2.bottomRightCorner(rows, 3) = -axes.topRows(rows) *
+    C_2.bottomRightCorner(rows, 3) = -length * axes.topRows(rows) *
       body_2.frameFromBody().orientation.toRotationMatrix();
   }
 
@@ -295,9 +310,11 @@ constraint_factor_t make_contact_factor(
       torsional_friction = std::max(
         torsional_friction, std::numeric_limits<Scalar>::epsilon());
     }
+    patch.semi_axis_first /= length;
+    patch.semi_axis_second /= length;
     factor.projector =
       [friction = contact.friction,
-       torsional_friction,
+       torsional_friction = torsional_friction / length,
        patch,
        use_6d,
        projection = config.contact.projection](vector_x_t const& v) {

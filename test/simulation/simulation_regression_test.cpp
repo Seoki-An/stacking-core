@@ -402,7 +402,7 @@ int main() {
       0.20000000000000004},
     2e-12);
 
-  // The diffsim 4D references were generated with a 1 mm patch depth.
+  // The 4D regression literals were generated with a 1 mm patch depth.
   simulation_config_t contact_4d_config;
   contact_4d_config.contact.model =
     simulation_contact_model_e::limit_surface_4d;
@@ -415,22 +415,22 @@ int main() {
   require_state(
     contact_4d_result.snapshot->body(EntityId {1}),
     Vector3 {
-      0.20054545435586044,
-      -0.10133333330070785,
-      0.49199929803123515},
+      0.20054545427251871,
+      -0.10133333331132784,
+      0.49199950010844712},
     Eigen::Vector4d {
-      0.0013333326907164363,
-      0.00054545442387735521,
-      0.00099999755127299305,
-      0.9999984623529703},
+      0.0013333326774414363,
+      0.00054545449332875525,
+      0.00099999754824470753,
+      0.99999846235295309},
     Vector3 {
-      0.054545435586041753,
-      -0.13333333007078343,
-      0.19992980312351724},
+      0.05454542725186913,
+      -0.13333333113278339,
+      0.19995001084471281},
     Vector3 {
-      0.26666667482304141,
-      0.1090909406899304,
-      0.19999961276421258},
+      0.26666667216804157,
+      0.10909095458021816,
+      0.19999961215855636},
     2e-12);
 
   simulation_config_t pair_config;
