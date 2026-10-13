@@ -77,7 +77,8 @@ void stacking_core::python::bind_simulation(nb::module_ &module) {
 
   nb::enum_<simulation_contact_model_e>(module, "ContactModel")
       .value("SINGLE_POINT", simulation_contact_model_e::single_point)
-      .value("LIMIT_SURFACE_4D", simulation_contact_model_e::limit_surface_4d);
+      .value("LIMIT_SURFACE_4D", simulation_contact_model_e::limit_surface_4d)
+      .value("LIMIT_SURFACE_6D", simulation_contact_model_e::limit_surface_6d);
 
   nb::class_<limit_surface_projection_config_t>(module,
                                                 "LimitSurfaceProjectionConfig")

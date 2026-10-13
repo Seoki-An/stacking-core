@@ -12,6 +12,9 @@ namespace stacking_core {
 enum class simulation_contact_model_e {
   single_point,
   limit_surface_4d,
+  // limit_surface_4d plus tipping moments about the patch axes, bounded so
+  // the center of pressure stays inside the estimated contact patch.
+  limit_surface_6d,
 };
 
 struct simulation_solver_config_t {

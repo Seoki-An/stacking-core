@@ -27,9 +27,13 @@ struct contact_t {
   Scalar friction = 0.0;
 };
 
+// Semi-axes lie along the scene-frame tangent directions axis_first and
+// axis_second, which form a right-handed frame with the contact normal.
 struct elliptical_contact_patch_t {
   Scalar semi_axis_first = 0.0;
   Scalar semi_axis_second = 0.0;
+  Vector3 axis_first = Vector3::UnitX();
+  Vector3 axis_second = Vector3::UnitY();
 };
 
 }  // namespace stacking_core

@@ -17,6 +17,7 @@ using matrix_x6_t = Eigen::Matrix<Scalar, Eigen::Dynamic, 6>;
 enum class factor_kind_e {
   contact_3d,
   contact_4d,
+  contact_6d,
 };
 
 struct factor_id_t {

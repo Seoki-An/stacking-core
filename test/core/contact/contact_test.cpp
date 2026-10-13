@@ -173,4 +173,47 @@ int main() {
     rejected_nonfinite_impulse = true;
   }
   require(rejected_nonfinite_impulse);
+
+  // Moment limits are normal * (semi_axis_second, semi_axis_first) = (1, 4).
+  elliptical_contact_patch_t const patch {
+    .semi_axis_first = 2.0,
+    .semi_axis_second = 0.5,
+  };
+  Vector6 moment_impulse;
+  moment_impulse << 0.0, 0.0, -1.0, 0.0, 3.0, 1.0;
+  require(project_limit_surface_6d_impulse(
+    moment_impulse, 0.5, 0.2, patch).isZero());
+  moment_impulse << 0.1, 0.0, 2.0, 0.0, 0.5, 1.0;
+  require(project_limit_surface_6d_impulse(
+    moment_impulse, 0.5, 0.2, patch).isApprox(moment_impulse));
+  moment_impulse << 0.0, 0.0, 2.0, 0.0, 3.0, 0.0;
+  Vector6 expected;
+  expected << 0.0, 0.0, 2.0, 0.0, 1.0, 0.0;
+  require(project_limit_surface_6d_impulse(
+    moment_impulse, 0.5, 0.2, patch).isApprox(expected));
+  moment_impulse << 0.0, 0.0, 2.0, 0.0, 0.0, -10.0;
+  expected << 0.0, 0.0, 2.0, 0.0, 0.0, -4.0;
+  require(project_limit_surface_6d_impulse(
+    moment_impulse, 0.5, 0.2, patch).isApprox(expected));
+
+  // A general point lands on the ellipse with its residual along the normal.
+  moment_impulse << 0.0, 0.0, 2.0, 0.0, 2.0, 5.0;
+  Vector6 const projected = project_limit_surface_6d_impulse(
+    moment_impulse, 0.5, 0.2, patch);
+  Eigen::Vector2d const limit {1.0, 4.0};
+  Eigen::Vector2d const moment = projected.tail<2>();
+  Eigen::Vector2d const grad = moment.cwiseQuotient(limit.cwiseAbs2());
+  Eigen::Vector2d const residual = moment_impulse.tail<2>() - moment;
+  require(std::abs(moment.cwiseQuotient(limit).squaredNorm() - 1.0) < 1e-6);
+  require(std::abs(residual.x() * grad.y() - residual.y() * grad.x()) <
+    1e-6 * residual.norm() * grad.norm());
+  require(residual.dot(grad) > 0.0);
+
+  // A line patch admits no moment across it.
+  moment_impulse << 0.0, 0.0, 2.0, 0.0, 3.0, 1.0;
+  expected << 0.0, 0.0, 2.0, 0.0, 1.0, 0.0;
+  require(project_limit_surface_6d_impulse(
+    moment_impulse, 0.5, 0.2,
+    elliptical_contact_patch_t {.semi_axis_first = 0.0, .semi_axis_second = 0.5})
+      .isApprox(expected));
 }

@@ -157,6 +157,7 @@ elliptical_contact_patch_t estimate_patch(
 
   Scalar a = 0.0;
   Scalar b = 0.0;
+  Vector3 axis_a = T.col(0);
   Scalar const depth = config.patch_eps - contact.feature.gap;
   if (dsf_1 && dsf_2) {
     Eigen::Matrix2d const H_1 = projected_curvature(
@@ -170,8 +171,9 @@ elliptical_contact_patch_t estimate_patch(
     Eigen::SelfAdjointEigenSolver<Eigen::Matrix2d> const eig {
       (H_1.inverse() + H_2.inverse()) / depth};
     if (eig.info() == Eigen::Success && eig.eigenvalues().minCoeff() > 0.0) {
-      a = std::sqrt(2.0 / eig.eigenvalues().minCoeff());
-      b = std::sqrt(2.0 / eig.eigenvalues().maxCoeff());
+      a = std::sqrt(2.0 / eig.eigenvalues()[0]);
+      b = std::sqrt(2.0 / eig.eigenvalues()[1]);
+      axis_a = T * eig.eigenvectors().col(0);
     }
   } else {
     Geometry const& geom = dsf_1 ? geom_1 : geom_2;
@@ -185,14 +187,17 @@ elliptical_contact_patch_t estimate_patch(
     Eigen::SelfAdjointEigenSolver<Eigen::Matrix2d> const eig {
       projected_curvature(geom, body, dir) * depth};
     if (eig.info() == Eigen::Success && eig.eigenvalues().minCoeff() > 0.0) {
-      a = std::sqrt(2.0 * eig.eigenvalues().maxCoeff());
-      b = std::sqrt(2.0 * eig.eigenvalues().minCoeff());
+      a = std::sqrt(2.0 * eig.eigenvalues()[1]);
+      b = std::sqrt(2.0 * eig.eigenvalues()[0]);
+      axis_a = T * eig.eigenvectors().col(1);
     }
   }
   if (std::isfinite(a) && std::isfinite(b) && a >= b && b >= 0.0) {
     patch.semi_axis_first = a;
     patch.semi_axis_second = b;
   }
+  patch.axis_first = axis_a.normalized();
+  patch.axis_second = contact.frame.normal.cross(patch.axis_first);
   return patch;
 }
 
@@ -211,21 +216,31 @@ constraint_factor_t make_contact_factor(
   Matrix36 const J_point_2 =
     point_velocity_jac(body_2, contact.feature.point_second);
 
-  bool const use_4d = config.contact.model ==
+  bool const use_6d = config.contact.model ==
+    simulation_contact_model_e::limit_surface_6d;
+  bool const use_4d = use_6d || config.contact.model ==
     simulation_contact_model_e::limit_surface_4d;
-  Eigen::Index const dim = use_4d ? 4 : 3;
-  matrix_x6_t C_1(dim, 6);
-  matrix_x6_t C_2(dim, 6);
+  Eigen::Index const dim = use_6d ? 6 : use_4d ? 4 : 3;
+  elliptical_contact_patch_t patch;
+  if (use_4d) {
+    patch = estimate_patch(scene, contact, config.contact);
+  }
+
+  // Rows 3-5 are relative angular velocities about the normal and the patch
+  // axes: torsion and the two tipping moments.
+  Eigen::Matrix3d axes;
+  axes << contact.feature.normal.transpose(),
+    patch.axis_first.transpose(),
+    patch.axis_second.transpose();
+  matrix_x6_t C_1 = matrix_x6_t::Zero(dim, 6);
+  matrix_x6_t C_2 = matrix_x6_t::Zero(dim, 6);
   C_1.topRows<3>() = R_cf * J_point_1;
   C_2.topRows<3>() = R_cf * J_point_2;
   if (use_4d) {
-    C_1.bottomRows<1>().setZero();
-    C_2.bottomRows<1>().setZero();
-    C_1.block<1, 3>(3, 3) =
-      -contact.feature.normal.transpose() *
+    Eigen::Index const rows = dim - 3;
+    C_1.bottomRightCorner(rows, 3) = -axes.topRows(rows) *
       body_1.frameFromBody().orientation.toRotationMatrix();
-    C_2.block<1, 3>(3, 3) =
-      -contact.feature.normal.transpose() *
+    C_2.bottomRightCorner(rows, 3) = -axes.topRows(rows) *
       body_2.frameFromBody().orientation.toRotationMatrix();
   }
 
@@ -234,9 +249,9 @@ constraint_factor_t make_contact_factor(
     config.contact, body_1.id(), body_2.id()) * contact.feature.gap;
   constraint_factor_t factor {
     .id = factor_id_t {
-      .kind = use_4d
-        ? factor_kind_e::contact_4d
-        : factor_kind_e::contact_3d,
+      .kind = use_6d ? factor_kind_e::contact_6d
+        : use_4d ? factor_kind_e::contact_4d
+                 : factor_kind_e::contact_3d,
       .first = body_1.id(),
       .second = body_2.id(),
       .first_geometry = contact.feature.pair.first.geometry,
@@ -265,8 +280,6 @@ constraint_factor_t make_contact_factor(
   }
 
   if (use_4d) {
-    elliptical_contact_patch_t const patch =
-      estimate_patch(scene, contact, config.contact);
     Scalar torsional_friction =
       torsional_friction_coefficient(contact.friction, patch);
     if (contact.friction > 0.0) {
@@ -276,7 +289,14 @@ constraint_factor_t make_contact_factor(
     factor.projector =
       [friction = contact.friction,
        torsional_friction,
+       patch,
+       use_6d,
        projection = config.contact.projection](vector_x_t const& v) {
+        if (use_6d) {
+          Vector6 const projected = project_limit_surface_6d_impulse(
+            v.head<6>(), friction, torsional_friction, patch, projection);
+          return vector_x_t {projected};
+        }
         Vector4 const projected = project_limit_surface_impulse(
           v.head<4>(), friction, torsional_friction, projection);
         return vector_x_t {projected};

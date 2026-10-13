@@ -189,11 +189,80 @@ void test_damping() {
   }
 }
 
+// A smoothed 10 cm cube dropped onto the ground with one edge low. The point
+// model rocks on the curved DSF face; the 6D patch model damps it.
+stacking_core::Scalar rocking_speed(
+  stacking_core::simulation_contact_model_e model) {
+  using namespace stacking_core;
+  Matrix3X nodes(3, 8);
+  nodes <<
+    -0.05, -0.05, -0.05, -0.05, 0.05, 0.05, 0.05, 0.05,
+    -0.05, -0.05, 0.05, 0.05, -0.05, -0.05, 0.05, 0.05,
+    -0.05, 0.05, -0.05, 0.05, -0.05, 0.05, -0.05, 0.05;
+  std::vector<geometry_config_t> geometries;
+  geometries.push_back(dsf_vert_geometry_config_t {
+    .properties = geometry_properties_t {
+      .id = GeometryId {4},
+      .body_from_geometry = pose_t {},
+      .material = material_t {.friction = 0.6},
+    },
+    .nodes = nodes,
+    .sharpness = 100,
+  });
+  auto const cube = std::make_shared<BodyModel>(body_model_config_t {
+    .id = BodyModelId {4},
+    .inertial = inertial_t {
+      .body_from_inertial = pose_t {},
+      .mass = 1.0,
+      .inertia = (0.01 / 6.0) * Matrix3::Identity(),
+    },
+    .geometries = std::move(geometries),
+  });
+
+  Scalar const tilt = 0.05;
+  std::vector<BodyInstance> bodies;
+  bodies.emplace_back(body_instance_config_t {
+    .id = EntityId {10},
+    .model = ground_model(),
+    .frame_from_body = pose_t {},
+    .motion = motion_t {},
+    .mobility = mobility_e::static_body,
+  });
+  bodies.emplace_back(body_instance_config_t {
+    .id = EntityId {11},
+    .model = cube,
+    .frame_from_body = pose_t {
+      Vector3 {0.0, 0.0, 0.05 * (std::cos(tilt) + std::sin(tilt))},
+      Quaternion {Eigen::AngleAxisd(tilt, Vector3::UnitX())}},
+    .motion = motion_t {},
+    .mobility = mobility_e::dynamic,
+  });
+  SceneSnapshot const scene {scene_snapshot_config_t {
+    .frame = FrameId {1},
+    .bodies = std::move(bodies),
+  }};
+
+  simulation_config_t config;
+  config.contact.model = model;
+  Simulator simulator {config};
+  simulation_result_t const result = simulator.step_n(scene, 0.01, 30);
+  require(result.solver.converged);
+  require(result.contacts.size() == 1);
+  return result.snapshot->body(EntityId {11}).motion().angular.norm();
+}
+
+void test_patch_contact() {
+  using namespace stacking_core;
+  require(rocking_speed(simulation_contact_model_e::single_point) > 0.1);
+  require(rocking_speed(simulation_contact_model_e::limit_surface_6d) < 1e-3);
+}
+
 }  // namespace
 
 int main() {
   using namespace stacking_core;
   test_damping();
+  test_patch_contact();
 
   pose_t const integrated = integrate_pose(
     pose_t {Vector3 {1.0, 2.0, 3.0}, Quaternion::Identity()},
