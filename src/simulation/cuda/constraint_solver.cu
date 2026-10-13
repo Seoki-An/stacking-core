@@ -7,7 +7,7 @@
 
 namespace stacking_core::cuda_detail {
 namespace {
-constexpr int threads = 256;
+constexpr int threads = 128;
 constexpr int warps = threads / 32;
 struct metrics_t {
   float primal = 0, primal_scale = 0, dual = 0, dual_scale = 0;
@@ -141,7 +141,8 @@ __device__ void velocity(constraint_body_t &b,
   }
   __syncwarp();
 }
-template <int Dim> __global__ void solve(constraint_view_t v) {
+template <int Dim>
+__global__ void __launch_bounds__(threads, 8) solve(constraint_view_t v) {
   auto &job = v.jobs[blockIdx.x];
   if (job.status || job.dim != Dim)
     return;
@@ -205,18 +206,27 @@ template <int Dim> __global__ void solve(constraint_view_t v) {
   int last_improve = 0;
   for (int iter = 0; iter < job.config.max_iters; ++iter) {
     metrics_t metric;
+    // Job and contact fields are read into registers once. Tile stores could
+    // otherwise alias them and force a reload of every field after each row.
+    // Failures are flagged once per contact: a conditional atomic inside a
+    // row loop keeps the next row's loads from being issued early.
+    float const beta = job.beta;
+    int const contact_count = job.contacts;
     // Projection precedes the velocity update, matching CPU SubADMM.
-    for (int k = threadIdx.x; k < job.contacts; k += blockDim.x) {
+    for (int k = threadIdx.x; k < contact_count; k += blockDim.x) {
       auto c = contact_at(contacts, k);
-      float next[Dim];
+      float next[Dim], error[Dim], impulse[Dim];
       int sides = c.second < 0 ? 1 : 2;
+      float const scale = c.scale;
+      bool bad = false;
       for (int r = 0; r < Dim; ++r) {
-        float value = -job.beta * (c.scale * c.error(r));
+        error[r] = c.error(r);
+        impulse[r] = c.impulse(r);
+        float value = -beta * (scale * error[r]);
         for (int side = 0; side < sides; ++side)
           value -= c.auxiliary(side, r);
         next[r] = value / sides;
-        if (!isfinite(next[r]))
-          atomicExch(&failed, 1);
+        bad |= !isfinite(next[r]);
       }
       if constexpr (Dim == 6) {
         project_limit_6d(next, c.friction, c.torsion, c.semi_axis(0),
@@ -231,8 +241,7 @@ template <int Dim> __global__ void solve(constraint_view_t v) {
           next[0] = next[1] = next[2] = 0;
         else {
           float tangent = hypotf(next[0], next[1]);
-          if (!isfinite(tangent))
-            atomicExch(&failed, 1);
+          bad |= !isfinite(tangent);
           float limit = c.friction * next[2];
           if (tangent > limit) {
             next[0] = limit * next[0] / tangent;
@@ -241,14 +250,16 @@ template <int Dim> __global__ void solve(constraint_view_t v) {
         }
       }
       for (int r = 0; r < Dim; ++r) {
-        float residual = ((c.impulse(r) - next[r]) / job.beta) / c.scale;
-        if (!isfinite(next[r]) || !isfinite(c.scale * next[r]) ||
-            !isfinite(residual))
-          atomicExch(&failed, 1);
+        float residual = ((impulse[r] - next[r]) / beta) / scale;
+        bad |= !isfinite(next[r]) || !isfinite(scale * next[r]) ||
+               !isfinite(residual);
         metric.primal = fmaxf(metric.primal, fabsf(residual));
-        metric.primal_scale = fmaxf(metric.primal_scale, fabsf(c.error(r)));
-        c.impulse(r) = next[r];
+        metric.primal_scale = fmaxf(metric.primal_scale, fabsf(error[r]));
       }
+      for (int r = 0; r < Dim; ++r)
+        c.impulse(r) = next[r];
+      if (bad)
+        atomicExch(&failed, 1);
     }
     __syncthreads();
     for (int n = warp; n < job.bodies; n += warps)
@@ -256,21 +267,31 @@ template <int Dim> __global__ void solve(constraint_view_t v) {
         velocity<Dim>(bodies[n], contacts, adjacency, rhs[warp],
                       &failed);
     __syncthreads();
-    for (int k = threadIdx.x; k < job.contacts; k += blockDim.x) {
+    for (int k = threadIdx.x; k < contact_count; k += blockDim.x) {
       auto c = contact_at(contacts, k);
+      float const scale = c.scale;
+      float impulse[Dim];
+      bool bad = false;
+      for (int r = 0; r < Dim; ++r)
+        impulse[r] = c.impulse(r);
       for (int side = 0; side < (c.second < 0 ? 1 : 2); ++side) {
-        auto const &b = bodies[side ? c.second : c.first];
+        float velocity[6], auxiliary[Dim];
+        for (int a = 0; a < 6; ++a)
+          velocity[a] = bodies[side ? c.second : c.first].velocity[a];
         for (int r = 0; r < Dim; ++r) {
           float jv = 0;
           for (int a = 0; a < 6; ++a)
-            jv += c.jac(side, 6 * r + a) * b.velocity[a];
-          c.auxiliary(side, r) = job.beta * jv - c.impulse(r);
-          float physical = jv / c.scale;
-          if (!isfinite(physical) || !isfinite(c.auxiliary(side, r)))
-            atomicExch(&failed, 1);
+            jv += c.jac(side, 6 * r + a) * velocity[a];
+          auxiliary[r] = beta * jv - impulse[r];
+          float physical = jv / scale;
+          bad |= !isfinite(physical) || !isfinite(auxiliary[r]);
           metric.primal_scale = fmaxf(metric.primal_scale, fabsf(physical));
         }
+        for (int r = 0; r < Dim; ++r)
+          c.auxiliary(side, r) = auxiliary[r];
       }
+      if (bad)
+        atomicExch(&failed, 1);
     }
     // Per-body gathers avoid floating-point atomic scatters and preserve the
     // ordered momentum sum. Auxiliaries above are not read by this phase.

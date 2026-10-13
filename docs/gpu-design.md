@@ -934,19 +934,44 @@ separate qualification tasks.
 
 The shared contact tile grows from four to six rows (276 to 412 bytes per
 contact), and warm slots from 52 to 76 bytes per potential pair. Rows are
-separate arrays, so 3D and 4D solves read no additional memory. `solve<6>`
-uses 72 registers and a 32-byte stack frame, the same as the 3D and 4D
-specializations, with no spills. Constant tangent-column indices also removed
-the assembly kernel's 24-byte local frame. All four Compute Sanitizer modes
-pass on the scene simulation tests.
+separate arrays, so 3D and 4D solves read no additional memory. Constant
+tangent-column indices removed the assembly kernel's 24-byte local frame. All
+four Compute Sanitizer modes pass on the scene simulation tests.
 
-On recorded22 (100 steps of 0.01 s, warm medians of three calls), batch 512
-takes 4.39 s (3D), 4.65 s (4D) and 4.59 s (6D); 6D has no unconverged steps
-and its final solve needs 64 iterations against 302 for 4D. Against the
-previous revision on the same machine, 3D and 4D take 2–3% longer, and their
-final states move by at most 0.13 mm. In the two-stone rollout, 6D takes
-21–38% longer than 4D on the GPU, which remains slower than twelve CPU
-workers there.
+Per-phase `clock64()` timing of the solve (Nsight Compute counters were not
+available) showed the contact projection phase dominating the 6D iteration,
+mostly through serialized loads rather than arithmetic. Four changes, applied
+to every contact dimension, followed:
+
+1. The moment-ellipse projection solves `F(kappa)^(-1/2) = 1` by Newton from a
+   lower bound that is within about sqrt(2) of the root, and stops on a step
+   relative to `kappa + min(limit^2)`. Against an exact reference over 200,000
+   random ellipses (axis ratio to 1e-3), the worst error falls from 4.1e-4 to
+   1.0e-5 of the semi-axis, and iterations from 6.2 to 1.7 on average. The CPU
+   projection uses the same algorithm.
+2. Job and contact fields are read into registers once per iteration and
+   contact; float tile stores could otherwise alias them and force reloads.
+3. Failure flags are combined per contact, so a conditional atomic inside a
+   row loop no longer prevents the next row's loads from being issued early.
+4. The solve uses 128-thread blocks bounded to eight per SM (64 registers).
+   `solve<4>` and `solve<6>` have no spills; `solve<3>` spills 24 bytes.
+
+Changes 2–4 keep every GPU fingerprint. 6D fingerprints are compared with
+`--fmad=false`, because nvcc may choose a different valid FMA contraction in
+the inlined 6D projection when unrelated code changes.
+
+Batch 512, 100 steps, warm medians of three calls:
+
+| Scene | Model | Before | After |
+| --- | --- | ---: | ---: |
+| recorded22 | 4D | 4.67 s | 4.27 s |
+| recorded22 | 6D | 4.62 s | 3.89 s |
+| two-stone rollout | 4D | 56 ms | 33 ms |
+| two-stone rollout | 6D | 70 ms | 44 ms |
+
+On recorded22, `solve<6>` falls from 2.38 to 1.61 s and is now level with the
+DSF contact queries. Against the revision before 6D, 3D and 4D final states
+moved by at most 0.13 mm after 100 steps.
 
 ## Implemented CUDA infrastructure (Step 2)
 

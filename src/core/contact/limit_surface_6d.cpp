@@ -10,7 +10,12 @@ namespace {
 // Euclidean projection of moment onto the ellipse
 //   (moment[0] / limit[0])^2 + (moment[1] / limit[1])^2 <= 1.
 // The projection is limit^2 * moment / (limit^2 + kappa), where kappa >= 0
-// is the root of the decreasing function res below.
+// solves h(kappa) = 1 for h = F^(-1/2), F = sum w / (limit^2 + kappa)^2 and
+// w = (limit * moment)^2. h is linear in kappa for a circle and nearly so for
+// an ellipse. No single term may exceed one at the root, which bounds kappa
+// within a factor of about sqrt(2); safeguarded Newton from that lower bound
+// takes a few iterations. Stopping on kappa relative to kappa + min(limit^2)
+// bounds the relative error of the projected moment.
 Eigen::Vector2d project_moment(
   Eigen::Vector2d const& moment,
   Eigen::Vector2d const& limit,
@@ -23,41 +28,43 @@ Eigen::Vector2d project_moment(
   }
 
   Eigen::Vector2d const limit_sq = limit.cwiseAbs2();
-  auto proj = [&](Scalar kappa) {
-    return Eigen::Vector2d {
-      limit_sq[0] * moment[0] / (limit_sq[0] + kappa),
-      limit_sq[1] * moment[1] / (limit_sq[1] + kappa)};
-  };
-  Scalar lower = 0.0;
-  Scalar upper = limit.maxCoeff() * moment.norm();
-  Scalar kappa = 0.5 * upper;
+  Eigen::Vector2d const weight = limit_sq.cwiseProduct(moment.cwiseAbs2());
+  Scalar lower = std::max({
+    Scalar {0.0},
+    limit[0] * std::abs(moment[0]) - limit_sq[0],
+    limit[1] * std::abs(moment[1]) - limit_sq[1]});
+  Scalar upper =
+    std::max(lower, std::sqrt(weight.sum()) - limit_sq.minCoeff());
+  Scalar kappa = lower;
   for (int iter = 0; iter < config.max_iters; ++iter) {
-    Eigen::Vector2d const x = proj(kappa);
-    Scalar const res = x.cwiseQuotient(limit).squaredNorm() - 1.0;
-    if (res > 0.0) {
+    Scalar const inv_0 = 1.0 / (limit_sq[0] + kappa);
+    Scalar const inv_1 = 1.0 / (limit_sq[1] + kappa);
+    Scalar const sum_2 =
+      weight[0] * inv_0 * inv_0 + weight[1] * inv_1 * inv_1;
+    Scalar const sum_3 =
+      weight[0] * inv_0 * inv_0 * inv_0 + weight[1] * inv_1 * inv_1 * inv_1;
+    Scalar const h = 1.0 / std::sqrt(sum_2);
+    if (h < 1.0) {
       lower = kappa;
     } else {
       upper = kappa;
     }
 
-    Scalar deriv = 0.0;
-    for (int i = 0; i < 2; ++i) {
-      deriv -= 2.0 * x[i] * x[i] / (limit_sq[i] * (limit_sq[i] + kappa));
-    }
     Scalar next = 0.5 * (lower + upper);
-    if (deriv < 0.0) {
-      Scalar const newton = kappa - res / deriv;
-      if (std::isfinite(newton) && newton > lower && newton < upper) {
-        next = newton;
-      }
+    Scalar const newton = kappa - (h - 1.0) / (h * h * h * sum_3);
+    if (std::isfinite(newton) && newton > lower && newton < upper) {
+      next = newton;
     }
-    bool const converged = std::abs(next - kappa) <= config.tol * upper;
+    bool const converged =
+      std::abs(next - kappa) <= config.tol * (kappa + limit_sq.minCoeff());
     kappa = next;
     if (converged) {
       break;
     }
   }
-  return proj(kappa);
+  return Eigen::Vector2d {
+    limit_sq[0] * moment[0] / (limit_sq[0] + kappa),
+    limit_sq[1] * moment[1] / (limit_sq[1] + kappa)};
 }
 
 }  // namespace

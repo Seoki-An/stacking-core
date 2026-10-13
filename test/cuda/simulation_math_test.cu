@@ -130,10 +130,10 @@ void check_simulation_math() {
   for (float mu : {0.f, .6f})
     for (float torsion : {0.f, .1f})
       for (auto semi : {std::array<float, 2>{0, 0}, {0, .5f}, {.5f, .5f},
-                        {2, .5f}, {1e-3f, 1e-3f}})
+                        {2, .5f}, {1e-3f, 1e-3f}, {1, 1e-3f}})
         for (float normal : {-1.f, .3f, 2.f})
           for (auto moment : {std::array<float, 2>{0, 0}, {.1f, -.05f},
-                              {3, 1}, {-2, 5}})
+                              {3, 1}, {-2, 5}, {-.43f, -902}})
             for (float tangent : {0.f, 2.f})
               data6.push_back({{tangent, -tangent * .7f, normal, .13f,
                                 moment[0], moment[1]},

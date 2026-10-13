@@ -209,6 +209,27 @@ int main() {
     1e-6 * residual.norm() * grad.norm());
   require(residual.dot(grad) > 0.0);
 
+  // A very elongated patch with the moment far outside: the narrow axis must
+  // not stall the root search before the wide axis sets the projection.
+  elliptical_contact_patch_t const narrow {
+    .semi_axis_first = 1.0,
+    .semi_axis_second = 1e-3,
+  };
+  moment_impulse << 0.0, 0.0, 1.0, 0.0, -0.43, -902.0;
+  Vector6 const narrow_projected = project_limit_surface_6d_impulse(
+    moment_impulse, 0.5, 0.2, narrow);
+  Eigen::Vector2d const narrow_limit {1e-3, 1.0};
+  Eigen::Vector2d const narrow_moment = narrow_projected.tail<2>();
+  Eigen::Vector2d const narrow_grad =
+    narrow_moment.cwiseQuotient(narrow_limit.cwiseAbs2());
+  Eigen::Vector2d const narrow_residual =
+    moment_impulse.tail<2>() - narrow_moment;
+  require(std::abs(
+    narrow_moment.cwiseQuotient(narrow_limit).squaredNorm() - 1.0) < 1e-4);
+  require(std::abs(narrow_residual.x() * narrow_grad.y() -
+                   narrow_residual.y() * narrow_grad.x()) <
+    1e-4 * narrow_residual.norm() * narrow_grad.norm());
+
   // A line patch admits no moment across it.
   moment_impulse << 0.0, 0.0, 2.0, 0.0, 3.0, 1.0;
   expected << 0.0, 0.0, 2.0, 0.0, 1.0, 0.0;

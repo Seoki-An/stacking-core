@@ -94,8 +94,8 @@ __device__ inline void project_limit(float *v, float friction, float torsion,
   v[3] = copysignf(torsion * normal * sinf(angle), v[3]);
 }
 // Euclidean projection of m onto (m0 / l0)^2 + (m1 / l1)^2 <= 1, as in the
-// CPU limit_surface_6d: l^2 * m / (l^2 + kappa) with kappa the root of a
-// decreasing residual, found by the same safeguarded Newton bisection.
+// CPU limit_surface_6d: l^2 * m / (l^2 + kappa), with kappa the root of
+// h = F^(-1/2) = 1 found by the same bounded, safeguarded Newton iteration.
 __device__ inline void project_moment(float *m, float l0, float l1,
                                       int max_iters, float tol) {
   if (l0 == 0 || l1 == 0) {
@@ -107,24 +107,24 @@ __device__ inline void project_moment(float *m, float l0, float l1,
   if (s0 * s0 + s1 * s1 <= 1)
     return;
   float q0 = l0 * l0, q1 = l1 * l1;
-  float lower = 0, upper = fmaxf(l0, l1) * hypotf(m[0], m[1]);
-  float kappa = .5f * upper;
+  float w0 = q0 * m[0] * m[0], w1 = q1 * m[1] * m[1];
+  float lower = fmaxf(0, fmaxf(l0 * fabsf(m[0]) - q0, l1 * fabsf(m[1]) - q1));
+  float upper = fmaxf(lower, sqrtf(w0 + w1) - fminf(q0, q1));
+  float kappa = lower;
   for (int i = 0; i < max_iters; ++i) {
-    float x0 = q0 * m[0] / (q0 + kappa), x1 = q1 * m[1] / (q1 + kappa);
-    float residual = x0 * x0 / q0 + x1 * x1 / q1 - 1;
-    if (residual > 0)
+    float inv0 = 1 / (q0 + kappa), inv1 = 1 / (q1 + kappa);
+    float sum2 = w0 * inv0 * inv0 + w1 * inv1 * inv1;
+    float sum3 = w0 * inv0 * inv0 * inv0 + w1 * inv1 * inv1 * inv1;
+    float h = rsqrtf(sum2);
+    if (h < 1)
       lower = kappa;
     else
       upper = kappa;
-    float derivative =
-        -2 * x0 * x0 / (q0 * (q0 + kappa)) - 2 * x1 * x1 / (q1 * (q1 + kappa));
     float next = .5f * (lower + upper);
-    if (derivative < 0) {
-      float newton = kappa - residual / derivative;
-      if (isfinite(newton) && newton > lower && newton < upper)
-        next = newton;
-    }
-    bool done = fabsf(next - kappa) <= tol * upper;
+    float newton = kappa - (h - 1) / (h * h * h * sum3);
+    if (isfinite(newton) && newton > lower && newton < upper)
+      next = newton;
+    bool done = fabsf(next - kappa) <= tol * (kappa + fminf(q0, q1));
     kappa = next;
     if (done)
       break;
