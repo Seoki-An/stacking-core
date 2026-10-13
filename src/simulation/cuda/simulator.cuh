@@ -35,15 +35,20 @@ struct simulation_progress_t {
   double robustness_energy = 0, robustness_integral = 0;
   unsigned settled_steps = 0;
 };
+// Warm impulse and auxiliaries as scene-frame wrenches (force, moment), so
+// they keep their physical meaning when contact rows turn between steps. Rows
+// are re-expressed as basis' * wrench, as the CPU solver does.
 struct simulation_warm_t {
   int valid = 0;
-  float impulse[4] = {}, auxiliary[2][4] = {};
+  float impulse[6] = {}, auxiliary[2][6] = {};
 };
 struct simulation_feature_t {
   // Stable potential-pair slot maps geometry identities across timesteps.
   int active = 0, contact = -1;
   float torsion = 0, gap = 0, normal[3] = {}, first[3] = {}, second[3] = {},
         friction = 0;
+  // Patch semi-axes and first principal axis (scene frame) for 6D contacts.
+  float semi_axis[2] = {}, axis[3] = {};
 };
 struct simulation_view_t {
   scene_data_t scene;

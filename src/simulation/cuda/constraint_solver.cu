@@ -218,7 +218,11 @@ template <int Dim> __global__ void solve(constraint_view_t v) {
         if (!isfinite(next[r]))
           atomicExch(&failed, 1);
       }
-      if constexpr (Dim == 4) {
+      if constexpr (Dim == 6) {
+        project_limit_6d(next, c.friction, c.torsion, c.semi_axis(0),
+                         c.semi_axis(1), job.projection_iters,
+                         job.projection_tol, job.friction_ratio);
+      } else if constexpr (Dim == 4) {
         project_limit(next, c.friction, c.torsion, job.projection_iters,
                       job.projection_tol, job.friction_ratio);
       } else {
@@ -382,6 +386,8 @@ void solve_constraints(constraint_view_t view, cudaStream_t stream, int dim) {
       solve<3><<<view.batch, threads, 0, stream>>>(view);
     if (dim == 0 || dim == 4)
       solve<4><<<view.batch, threads, 0, stream>>>(view);
+    if (dim == 0 || dim == 6)
+      solve<6><<<view.batch, threads, 0, stream>>>(view);
   }
 }
 } // namespace stacking_core::cuda_detail

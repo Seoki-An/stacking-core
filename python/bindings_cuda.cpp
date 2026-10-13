@@ -22,6 +22,7 @@ void bind_cuda(nb::module_& module) {
     result["simulation_constraints_3d"] = false;
     result["simulation_experimental"] = false;
     result["simulation_contacts_4d"] = false;
+    result["simulation_contacts_6d"] = false;
     nb::list devices;
     result["error"] = nb::none();
 #ifdef STACKING_CORE_ENABLE_CUDA
@@ -31,6 +32,7 @@ void bind_cuda(nb::module_& module) {
     result["simulation_solve"] = true;
     result["simulation_experimental"] = true;
     result["simulation_contacts_4d"] = true;
+    result["simulation_contacts_6d"] = true;
     result["posegen_experimental"] = true;
     result["sceneid_scan"] = true;
     result["batch_preparation"] = true;

@@ -17,7 +17,8 @@ def main():
     model = core.BodyModel.dsf(1, nodes, mass=2., inertia=np.diag([.3, .4, .5]), sharpness=2)
     ground = core.BodyModel.plane(2, friction=.6)
     records = []
-    for dim, contact_model in [(3, core.ContactModel.SINGLE_POINT), (4, core.ContactModel.LIMIT_SURFACE_4D)]:
+    for dim, contact_model in [(3, core.ContactModel.SINGLE_POINT), (4, core.ContactModel.LIMIT_SURFACE_4D),
+                               (6, core.ContactModel.LIMIT_SURFACE_6D)]:
         for batch in [32, 128, 512]:
             config = core.SimulationConfig()
             contact = config.contact
@@ -31,7 +32,7 @@ def main():
                 for n in range(2):
                     bodies.append(core.BodyInstance(n+2, model,
                         np.array([0., 0., .49+n*.99+i*1e-5, 0., 0., 0., 1.]),
-                        angular=np.array([0., 0., .1]) if dim == 4 else np.zeros(3)))
+                        angular=np.array([0., 0., .1]) if dim >= 4 else np.zeros(3)))
                 p = core.CudaSimulationProblem()
                 p.request_id, p.scene, p.config, p.phases = i, core.SceneSnapshot(1, bodies), config, [phase]
                 problems.append(p)

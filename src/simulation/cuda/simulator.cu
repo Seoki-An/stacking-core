@@ -270,6 +270,24 @@ __device__ bool inverse2(mat_t<2, 2> H, mat_t<2, 2> &out) {
           H(0, 0) / determinant}};
   return finite(out);
 }
+// Unit eigenvector of the symmetric 2x2 H for its eigenvalue lambda, from the
+// better conditioned of the two rows of (H - lambda I). A multiple of the
+// identity has no preferred axis and returns the first one.
+__device__ void eigenvector2(mat_t<2, 2> H, float lambda, float &x, float &y) {
+  float x0 = H(0, 1), y0 = lambda - H(0, 0);
+  float x1 = lambda - H(1, 1), y1 = H(1, 0);
+  float n0 = hypotf(x0, y0), n1 = hypotf(x1, y1);
+  if (n0 >= n1 && n0 > 0) {
+    x = x0 / n0;
+    y = y0 / n0;
+  } else if (n1 > 0) {
+    x = x1 / n1;
+    y = y1 / n1;
+  } else {
+    x = 1;
+    y = 0;
+  }
+}
 __global__ void patches(simulation_view_t v) {
   auto index = (std::size_t(blockIdx.x) * blockDim.x + threadIdx.x) / 32;
   auto j = index / v.pair_capacity, k = index % v.pair_capacity;
@@ -295,7 +313,7 @@ __global__ void patches(simulation_view_t v) {
   }
   __syncwarp();
   auto cfg = v.phases[j].config;
-  if (cfg.dim != 4)
+  if (cfg.dim < 4)
     return;
   auto q = v.queries[index];
   auto const &b1 = v.bodies[j * v.scene.body_capacity + q.first],
@@ -307,9 +325,10 @@ __global__ void patches(simulation_view_t v) {
                  ? 2 * g1.friction * g2.friction / (g1.friction + g2.friction)
                  : 0;
   float a = 0, b = 0;
+  auto n = unit(load(f.normal));
+  auto T = tangent(n, false);
+  float axis_x = 1, axis_y = 0;
   if (f.gap < cfg.patch_eps) {
-    auto n = unit(load(f.normal));
-    auto T = tangent(n, false);
     float depth = cfg.patch_eps - f.gap;
     bool dsf1 = g1.kind == cuda_geometry_e::dsf_vert,
          dsf2 = g2.kind == cuda_geometry_e::dsf_vert;
@@ -336,12 +355,31 @@ __global__ void patches(simulation_view_t v) {
         a = sqrtf(2 * high);
         b = sqrtf(2 * low);
       }
+      // The major semi-axis a lies along the eigenvector it came from.
+      eigenvector2(H, dsf1 && dsf2 ? low : high, axis_x, axis_y);
     }
   }
-  if (lane == 0)
+  if (lane == 0) {
     f.torsion =
         mu > 0 ? fmaxf(torsion_coefficient(mu, a, b), 2.220446049250313e-16f)
                : 0;
+    f.semi_axis[0] = a;
+    f.semi_axis[1] = b;
+    store(f.axis, unit(vec(T(0, 0), T(1, 0), T(2, 0)) * axis_x +
+                       vec(T(0, 1), T(1, 1), T(2, 1)) * axis_y));
+  }
+}
+// Scene-frame direction of contact row r: force along (t1, t2, n) for rows
+// 0-2, moment about (n, q_a, q_b) for rows 3-5, with q_b = n x q_a.
+// Constant column indices keep T in registers rather than local memory.
+__device__ vec_t row_axis(int r, vec_t n, mat_t<3, 2> const &T, vec_t q_a) {
+  if (r == 0)
+    return vec(T(0, 0), T(1, 0), T(2, 0));
+  if (r == 1)
+    return vec(T(0, 1), T(1, 1), T(2, 1));
+  if (r < 4)
+    return n;
+  return r == 4 ? q_a : cross(n, q_a);
 }
 __device__ void fail_capacity(simulation_view_t v, unsigned j,
                               cuda_resource_e resource, std::size_t required,
@@ -480,8 +518,8 @@ __global__ void assemble(simulation_view_t v) {
           g1.friction + g2.friction > 0
               ? 2 * g1.friction * g2.friction / (g1.friction + g2.friction)
               : 0;
-      // Matches the CPU simulator: the torsion row is scaled by the length L
-      // with L^2 * sum 1/I = sum 1/m, and its coefficient divided by L.
+      // Matches the CPU simulator: moment rows are scaled by the length L
+      // with L^2 * sum 1/I = sum 1/m, and the projection lengths divided by L.
       float inv_mass = 0, inv_inertia = 0;
       for (int side = 0; side < 2; ++side) {
         auto const &b = side ? b2 : b1;
@@ -493,9 +531,12 @@ __global__ void assemble(simulation_view_t v) {
       }
       float length = sqrtf(inv_mass / inv_inertia);
       c.torsion = f.torsion / length;
+      c.semi_axis(0) = f.semi_axis[0] / length;
+      c.semi_axis(1) = f.semi_axis[1] / length;
       auto normal = unit(load(f.normal));
       store(f.normal, normal);
       auto T = tangent(normal, false);
+      auto q_a = load(f.axis);
       for (int r = 0; r < cfg.dim; ++r) {
         c.error(r) =
             r == 2 ? fmaxf(v.body_state[j * v.scene.body_capacity + q.first]
@@ -504,7 +545,7 @@ __global__ void assemble(simulation_view_t v) {
                                .error_reduction) *
                          f.gap
                    : 0;
-        auto axis = r >= 2 ? normal : vec(T(0, r), T(1, r), T(2, r));
+        auto axis = row_axis(r, normal, T, q_a);
         for (int side = 0; side < 2; ++side) {
           auto const &b = side ? b2 : b1;
           auto lever =
@@ -517,11 +558,11 @@ __global__ void assemble(simulation_view_t v) {
                       : dot(axis,
                             cross(vec(R(0, a - 3), R(1, a - 3), R(2, a - 3)),
                                   lever));
-            if (r == 3)
+            if (r >= 3)
               value = a < 3 ? 0
-                            : -length * dot(normal, vec(R(0, a - 3),
-                                                        R(1, a - 3),
-                                                        R(2, a - 3)));
+                            : -length * dot(axis, vec(R(0, a - 3),
+                                                      R(1, a - 3),
+                                                      R(2, a - 3)));
             value *= (side ? cfg.dt : -cfg.dt);
             if (b.mobility == 2)
               c.jac(dynamic_side, 6 * r + a) = value;
@@ -529,9 +570,18 @@ __global__ void assemble(simulation_view_t v) {
               c.error(r) += value * (a < 3 ? b.linear[a] : b.angular[a - 3]);
           }
         }
-        c.impulse(r) = warm.valid ? warm.impulse[r] : 0;
+        // Re-express the scene-frame warm wrench in this step's rows.
+        int o = r < 3 ? 0 : 3;
+        float impulse = 0, auxiliary[2] = {};
+        if (warm.valid)
+          for (int a = 0; a < 3; ++a) {
+            impulse += axis(a) * warm.impulse[o + a];
+            for (int side = 0; side < 2; ++side)
+              auxiliary[side] += axis(a) * warm.auxiliary[side][o + a];
+          }
+        c.impulse(r) = impulse;
         for (int side = 0; side < 2; ++side)
-          c.auxiliary(side, r) = warm.valid ? warm.auxiliary[side][r] : 0;
+          c.auxiliary(side, r) = auxiliary[side];
       }
     }
     __syncthreads();
@@ -638,10 +688,18 @@ __global__ void integrate(simulation_view_t v) {
     if (warm.valid) {
       auto c = contact_at(
           v.constraints.contacts + j * v.constraints.contact_tiles, f.contact);
+      auto normal = load(f.normal);
+      auto T = tangent(normal, false);
+      auto q_a = load(f.axis);
+      warm = {1};
       for (int r = 0; r < job.dim; ++r) {
-        warm.impulse[r] = c.impulse(r);
-        for (int side = 0; side < 2; ++side)
-          warm.auxiliary[side][r] = c.auxiliary(side, r);
+        auto axis = row_axis(r, normal, T, q_a);
+        int o = r < 3 ? 0 : 3;
+        for (int a = 0; a < 3; ++a) {
+          warm.impulse[o + a] += axis(a) * c.impulse(r);
+          for (int side = 0; side < 2; ++side)
+            warm.auxiliary[side][o + a] += axis(a) * c.auxiliary(side, r);
+        }
       }
     }
   }

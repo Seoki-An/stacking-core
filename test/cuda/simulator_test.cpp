@@ -210,11 +210,48 @@ void large_mixed_batch() {
           rejected[0].job.required == 2 && !rejected[0].snapshot);
   require(rejected[1].status == cuda_simulation_status_e::complete);
 }
+// A near-spherical DSF rolling along x. Its circular patch has arbitrary,
+// flipping axes; the scene-frame warm start must keep it rolling straight.
+void rolling_ball_6d() {
+  double const p = (1 + std::sqrt(5.0)) / 2;
+  Matrix3X nodes(3, 12);
+  nodes << 0, 0, 0, 0, 1, -1, 1, -1, p, p, -p, -p, 1, -1, 1, -1, p, p, -p, -p,
+      0, 0, 0, 0, p, p, -p, -p, 0, 0, 0, 0, 1, -1, 1, -1;
+  nodes *= .05 / std::sqrt(1 + p * p);
+  auto ball = std::make_shared<BodyModel>(body_model_config_t{
+      BodyModelId{3},
+      inertial_t{.mass = 1, .inertia = .001 * Matrix3::Identity()},
+      {dsf_vert_geometry_config_t{
+          .properties = {.id = GeometryId{1}, .material = {.friction = .6}},
+          .nodes = nodes,
+          .sharpness = 4}}});
+  double const radius = .0523;
+  cuda_simulation_problem_t problem;
+  problem.scene = std::make_shared<SceneSnapshot>(scene_snapshot_config_t{
+      FrameId{1},
+      {scene()->body(0),
+       BodyInstance(body_instance_config_t{
+           EntityId{2},
+           ball,
+           {Vector3(0, 0, radius), Quaternion::Identity()},
+           {Vector3(.5, 0, 0), Vector3(0, .5 / radius, 0)},
+           mobility_e::dynamic})}});
+  problem.config.contact.model = simulation_contact_model_e::limit_surface_6d;
+  problem.phases = {{.dt = .01, .steps = 50}};
+  CudaSimulator gpu(cuda_capacity_t::small(1));
+  auto result = gpu.run(std::span(&problem, 1))[0];
+  require(result.snapshot != nullptr);
+  auto const &rolled = result.snapshot->body(EntityId{2});
+  require(rolled.frameFromBody().position.x() > .1);
+  require(std::abs(rolled.frameFromBody().position.y()) < 1e-5);
+  parity(gpu, problem, 1e-3);
+}
 void run() {
   check_simulation_math();
+  rolling_ball_6d();
   separated_pair_and_failure_diagnostic();
   large_mixed_batch();
-  auto cap = cuda_capacity_t::small(4);
+  auto cap = cuda_capacity_t::small(5);
   cap.pairs = 64;
   CudaSimulator gpu(cap);
   cuda_simulation_problem_t p;
@@ -312,6 +349,14 @@ void run() {
   require(rejected);
   p.phases = {{.dt = .002, .steps = 400}};
   parity(gpu, p, 3e-3);
+  // 6D adds tipping moments bounded by the same plane/DSF and DSF/DSF patches.
+  p.config.contact.model = simulation_contact_model_e::limit_surface_6d;
+  p.phases = {{.dt = .002, .steps = 1}};
+  parity(gpu, p, 4e-4);
+  p.phases[0].steps = 30;
+  parity(gpu, p, 3e-3);
+  p.phases[0].steps = 400;
+  parity(gpu, p, 3e-3);
   p.config = {};
   p.scene = scene(1, .5);
   // Independent scenes may have different phase lengths; early completion
@@ -327,7 +372,10 @@ void run() {
   auto four = p;
   four.request_id = 3;
   four.config.contact.model = simulation_contact_model_e::limit_surface_4d;
-  std::vector<cuda_simulation_problem_t> mixed{p, short_job, quiet, four};
+  auto six = p;
+  six.request_id = 4;
+  six.config.contact.model = simulation_contact_model_e::limit_surface_6d;
+  std::vector<cuda_simulation_problem_t> mixed{p, short_job, quiet, four, six};
   auto out = gpu.run(mixed);
   require(out[0].phases[0].steps == 30 && out[0].samples.size() == 5);
   require(out[1].phases[0].steps == 1 && out[1].samples.size() == 1 &&

@@ -63,11 +63,19 @@ simulation_config_device_t pack(simulation_config_t const &c, double dt) {
   out.patch_eps = positive(c.contact.patch_eps);
   out.patch_damping = scalar(c.contact.patch_damping);
   out.solver = pack_constraint_config(c.solver);
-  if (c.contact.model != simulation_contact_model_e::single_point &&
-      c.contact.model != simulation_contact_model_e::limit_surface_4d)
+  switch (c.contact.model) {
+  case simulation_contact_model_e::single_point:
+    out.dim = 3;
+    break;
+  case simulation_contact_model_e::limit_surface_4d:
+    out.dim = 4;
+    break;
+  case simulation_contact_model_e::limit_surface_6d:
+    out.dim = 6;
+    break;
+  default:
     throw std::invalid_argument("invalid CUDA simulation contact model");
-  out.dim =
-      c.contact.model == simulation_contact_model_e::limit_surface_4d ? 4 : 3;
+  }
   out.projection_iters = c.contact.projection.max_iters;
   out.projection_tol = positive(c.contact.projection.tol);
   out.friction_ratio = scalar(c.contact.projection.friction_ratio_thresh);

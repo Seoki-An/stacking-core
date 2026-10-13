@@ -1,7 +1,9 @@
 #include "../../src/simulation/cuda/contact.cuh"
 #include "../../src/simulation/cuda/separation.cuh"
 #include <cmath>
+#include <array>
 #include <stacking_core/contact/limit_surface_4d.hpp>
+#include <stacking_core/contact/limit_surface_6d.hpp>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -54,6 +56,20 @@ __global__ void evaluate(case_t *data, int count) {
                                             1e-5f, .01f);
   c.coefficient =
       stacking_core::cuda_detail::torsion_coefficient(c.mu, 1, c.ratio);
+}
+struct case6_t {
+  float impulse[6], mu, torsion, semi[2], result[6];
+};
+__global__ void evaluate6(case6_t *data, int count) {
+  int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i >= count)
+    return;
+  auto &c = data[i];
+  for (int r = 0; r < 6; ++r)
+    c.result[r] = c.impulse[r];
+  stacking_core::cuda_detail::project_limit_6d(c.result, c.mu, c.torsion,
+                                               c.semi[0], c.semi[1], 20, 1e-5f,
+                                               .01f);
 }
 void check(cudaError_t error) {
   if (error != cudaSuccess)
@@ -109,4 +125,45 @@ void check_simulation_math() {
     throw;
   }
   check(cudaFree(device));
+
+  std::vector<case6_t> data6;
+  for (float mu : {0.f, .6f})
+    for (float torsion : {0.f, .1f})
+      for (auto semi : {std::array<float, 2>{0, 0}, {0, .5f}, {.5f, .5f},
+                        {2, .5f}, {1e-3f, 1e-3f}})
+        for (float normal : {-1.f, .3f, 2.f})
+          for (auto moment : {std::array<float, 2>{0, 0}, {.1f, -.05f},
+                              {3, 1}, {-2, 5}})
+            for (float tangent : {0.f, 2.f})
+              data6.push_back({{tangent, -tangent * .7f, normal, .13f,
+                                moment[0], moment[1]},
+                               mu,
+                               torsion,
+                               {semi[0], semi[1]},
+                               {}});
+  case6_t *device6 = nullptr;
+  check(cudaMalloc(&device6, data6.size() * sizeof(case6_t)));
+  try {
+    check(cudaMemcpy(device6, data6.data(), data6.size() * sizeof(case6_t),
+                     cudaMemcpyHostToDevice));
+    evaluate6<<<(data6.size() + 127) / 128, 128>>>(device6, data6.size());
+    check(cudaGetLastError());
+    check(cudaMemcpy(data6.data(), device6, data6.size() * sizeof(case6_t),
+                     cudaMemcpyDeviceToHost));
+    for (auto const &c : data6) {
+      stacking_core::Vector6 v;
+      for (int r = 0; r < 6; ++r)
+        v[r] = c.impulse[r];
+      auto ref = stacking_core::project_limit_surface_6d_impulse(
+          v, c.mu, c.torsion, {c.semi[0], c.semi[1]});
+      for (int r = 0; r < 6; ++r)
+        if (!std::isfinite(c.result[r]) ||
+            std::abs(c.result[r] - ref[r]) > 3e-5 * (1 + std::abs(ref[r])))
+          throw std::runtime_error("6D projection mismatch");
+    }
+  } catch (...) {
+    cudaFree(device6);
+    throw;
+  }
+  check(cudaFree(device6));
 }

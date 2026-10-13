@@ -52,10 +52,12 @@ def main():
                                  for folder in ["src/cuda", "src/simulation/cuda"]
                                  for p in (ROOT / folder).glob("*") if p.is_file()},
                   scope=__doc__, results=[])
-    for dim in [3, 4]:
+    models = {3: core.ContactModel.SINGLE_POINT,
+              4: core.ContactModel.LIMIT_SURFACE_4D,
+              6: core.ContactModel.LIMIT_SURFACE_6D}
+    for dim, model in models.items():
         contact = config.contact
-        contact.model = (core.ContactModel.SINGLE_POINT if dim == 3
-                         else core.ContactModel.LIMIT_SURFACE_4D)
+        contact.model = model
         config.contact = contact
         for batch in args.batches:
             phase = core.CudaSimulationPhase()

@@ -21,12 +21,17 @@ struct constraint_body_t {
   int offset = 0, count = 0;
 };
 // Adjacent contact threads read adjacent words. Tile boundaries also keep
-// the transposed layout bounded for body-incidence gathers.
+// the transposed layout bounded for body-incidence gathers. Rows are separate
+// arrays, so a Dim-row solve never touches the rows above Dim.
+constexpr int max_contact_rows = 6;
 struct constraint_contact_tile_t {
   int first[32] = {}, second[32] = {};
-  float jac[2][24][32] = {}, error[4][32] = {};
+  float jac[2][6 * max_contact_rows][32] = {}, error[max_contact_rows][32] = {};
   float scale[32] = {}, friction[32] = {}, torsion[32] = {};
-  float impulse[4][32] = {}, auxiliary[2][4][32] = {};
+  // Patch semi-axes bounding the 6D tipping moments, in moment-row units.
+  float semi_axis[2][32] = {};
+  float impulse[max_contact_rows][32] = {};
+  float auxiliary[2][max_contact_rows][32] = {};
 };
 struct constraint_contact_ref_t {
   constraint_contact_tile_t &tile;
@@ -42,6 +47,9 @@ struct constraint_contact_ref_t {
   }
   __host__ __device__ float &auxiliary(int side, int r) const {
     return tile.auxiliary[side][r][lane];
+  }
+  __host__ __device__ float &semi_axis(int i) const {
+    return tile.semi_axis[i][lane];
   }
 };
 __host__ __device__ inline constraint_contact_ref_t

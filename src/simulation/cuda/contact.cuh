@@ -93,4 +93,60 @@ __device__ inline void project_limit(float *v, float friction, float torsion,
   v[1] *= scale;
   v[3] = copysignf(torsion * normal * sinf(angle), v[3]);
 }
+// Euclidean projection of m onto (m0 / l0)^2 + (m1 / l1)^2 <= 1, as in the
+// CPU limit_surface_6d: l^2 * m / (l^2 + kappa) with kappa the root of a
+// decreasing residual, found by the same safeguarded Newton bisection.
+__device__ inline void project_moment(float *m, float l0, float l1,
+                                      int max_iters, float tol) {
+  if (l0 == 0 || l1 == 0) {
+    m[0] = fminf(l0, fmaxf(-l0, m[0]));
+    m[1] = fminf(l1, fmaxf(-l1, m[1]));
+    return;
+  }
+  float s0 = m[0] / l0, s1 = m[1] / l1;
+  if (s0 * s0 + s1 * s1 <= 1)
+    return;
+  float q0 = l0 * l0, q1 = l1 * l1;
+  float lower = 0, upper = fmaxf(l0, l1) * hypotf(m[0], m[1]);
+  float kappa = .5f * upper;
+  for (int i = 0; i < max_iters; ++i) {
+    float x0 = q0 * m[0] / (q0 + kappa), x1 = q1 * m[1] / (q1 + kappa);
+    float residual = x0 * x0 / q0 + x1 * x1 / q1 - 1;
+    if (residual > 0)
+      lower = kappa;
+    else
+      upper = kappa;
+    float derivative =
+        -2 * x0 * x0 / (q0 * (q0 + kappa)) - 2 * x1 * x1 / (q1 * (q1 + kappa));
+    float next = .5f * (lower + upper);
+    if (derivative < 0) {
+      float newton = kappa - residual / derivative;
+      if (isfinite(newton) && newton > lower && newton < upper)
+        next = newton;
+    }
+    bool done = fabsf(next - kappa) <= tol * upper;
+    kappa = next;
+    if (done)
+      break;
+  }
+  m[0] = q0 * m[0] / (q0 + kappa);
+  m[1] = q1 * m[1] / (q1 + kappa);
+}
+// (tangent, tangent, normal, torsion, moment_first, moment_second): the 4D
+// limit surface, then the tipping moments with the center of pressure kept
+// inside the patch. A moment about the first axis is bounded by the second
+// semi-axis, and vice versa.
+__device__ inline void project_limit_6d(float *v, float friction,
+                                        float torsion, float semi_first,
+                                        float semi_second, int max_iters,
+                                        float tol, float ratio_thresh) {
+  float normal = v[2];
+  project_limit(v, friction, torsion, max_iters, tol, ratio_thresh);
+  if (normal <= 0) {
+    v[4] = v[5] = 0;
+    return;
+  }
+  project_moment(v + 4, normal * semi_second, normal * semi_first, max_iters,
+                 tol);
+}
 } // namespace stacking_core::cuda_detail

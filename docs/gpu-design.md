@@ -15,7 +15,7 @@ evaluation pipeline with bounded storage. Hundreds of jobs are a throughput
 target, not an established speedup or a requirement to wait for a full batch.
 
 The implementation now includes experimental batched GPU posegen and simulation
-rollouts with 3D/4D SubADMM contacts. Application simulation qualification remains
+rollouts with 3D/4D/6D SubADMM contacts. Application simulation qualification remains
 pending. Later sections record implemented stages and measured
 limitations separately from the original proposal. The original design is based on the local
 stacking-core checkout at `65b81bd`, stacking-apps, and
@@ -33,7 +33,7 @@ require measurement.
 | Objective | Contact derivatives, force-envelope gradient, approximate Hessian, target Hausdorff solve | A distance-only collision kernel is insufficient |
 | Scene caching | Static contacts/components reused; candidate contacts rebuilt | Share immutable background work across proposals from the same scene |
 | Consumer | Batched proposal generation and PMBS evaluation, currently backed by CPU workers | Replace the evaluator boundary while preserving scheduler behavior |
-| Simulation | SubADMM with independent body systems and local 3D/4D contact updates | Reuse storage and collision infrastructure with a separate solver |
+| Simulation | SubADMM with independent body systems and local 3D/4D/6D contact updates | Reuse storage and collision infrastructure with a separate solver |
 
 The source anchors are [posegen types](../include/stacking_core/posegen/types.hpp),
 [pose iteration](../src/posegen/pose_generator.cpp),
@@ -535,7 +535,7 @@ RTX 5060 Ti workload.
 For each independent simulation environment, keep body state and warm contact
 state on device over all timesteps. A timestep performs:
 
-1. Body dynamics and collision detection; build 3D/4D contact data and adjacency.
+1. Body dynamics and collision detection; build 3D/4D/6D contact data and adjacency.
 2. Assemble and factor each dynamic body's
    `A_i + beta * sum(Jbar_eiᵀ Jbar_ei)` 6×6 system, where
    `A_i = (1 + dt * damping) * M_physical_i` is the effective dynamics matrix
@@ -717,8 +717,8 @@ The optimization report records the final sanitizer results. Production solver
 tolerances and per-environment beta semantics are unchanged.
 
 These resource and memory figures describe the measured 3D-only revision. The
-shared private contact tile now reserves four rows for resident 4D simulation,
-so they are not current allocation estimates.
+shared private contact tile now reserves six rows for resident 4D/6D
+simulation, so they are not current allocation estimates.
 
 ### Experimental resident simulation rollouts
 
@@ -730,13 +730,20 @@ the four subsequent stages through the same optional `simulation-cuda` target:
    static and kinematic bodies, DSF–DSF and plane–DSF features.
 2. Integrate frame-linear/body-angular velocity and normalized orientations.
    Stable geometry-pair slots match warm impulses, auxiliaries and beta across
-   consecutive timesteps; disappearing contacts lose their warm state.
+   consecutive timesteps; disappearing contacts lose their warm state. Warm
+   impulses and auxiliaries are stored as scene-frame wrenches and re-expressed
+   in each step's contact rows, as the CPU solver's row basis does, so turning
+   tangents or patch axes do not misplace them.
 3. Run multiple phases while keeping evolving body/contact state on device.
    Each scene has independent step limits, monitored bodies, energy/quiet
    stopping, accumulated motion limits and optional trajectory samples.
 4. Assemble curvature-based elliptical patches and solve 4D limit-surface
    contacts, including torsional friction and the CPU projection's degenerate
    and anisotropic branches. The elliptic integral uses an AGM evaluation.
+5. Solve 6D limit-surface contacts: the 4D rows plus tipping moments about the
+   patch principal axes, bounded so the center of pressure stays inside the
+   patch. Axes come from a closed-form 2×2 eigenvector, and moment rows use the
+   CPU's mass-to-inertia length scaling.
 
 `run()` accepts independent problems with unique request IDs. Models are cached,
 but every call starts cold branches from its explicit input snapshots. Ordinary
@@ -803,7 +810,8 @@ independent; no contacts are silently dropped.
 
 Python exposes `CudaSimulator`, `CudaSimulationProblem`, `CudaSimulationPhase`
 and typed results. CUDA builds report `simulation_solve`,
-`simulation_experimental`, and `simulation_contacts_4d` as true. For example,
+`simulation_experimental`, `simulation_contacts_4d`, and
+`simulation_contacts_6d` as true. For example,
 with an existing `scene`:
 
 ```python
@@ -921,6 +929,24 @@ calls' median. Captured GPU states and solver statistics remain identical
 through the sequential experiments. These measurements repeat one scene per
 batch; heterogeneous MCTS throughput and CPU/GPU long-horizon agreement remain
 separate qualification tasks.
+
+#### 6D patch contacts
+
+The shared contact tile grows from four to six rows (276 to 412 bytes per
+contact), and warm slots from 52 to 76 bytes per potential pair. Rows are
+separate arrays, so 3D and 4D solves read no additional memory. `solve<6>`
+uses 72 registers and a 32-byte stack frame, the same as the 3D and 4D
+specializations, with no spills. Constant tangent-column indices also removed
+the assembly kernel's 24-byte local frame. All four Compute Sanitizer modes
+pass on the scene simulation tests.
+
+On recorded22 (100 steps of 0.01 s, warm medians of three calls), batch 512
+takes 4.39 s (3D), 4.65 s (4D) and 4.59 s (6D); 6D has no unconverged steps
+and its final solve needs 64 iterations against 302 for 4D. Against the
+previous revision on the same machine, 3D and 4D take 2–3% longer, and their
+final states move by at most 0.13 mm. In the two-stone rollout, 6D takes
+21–38% longer than 4D on the GPU, which remains slower than twelve CPU
+workers there.
 
 ## Implemented CUDA infrastructure (Step 2)
 
