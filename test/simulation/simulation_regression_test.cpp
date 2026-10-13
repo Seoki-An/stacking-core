@@ -402,9 +402,11 @@ int main() {
       0.20000000000000004},
     2e-12);
 
+  // The diffsim 4D references were generated with a 1 mm patch depth.
   simulation_config_t contact_4d_config;
   contact_4d_config.contact.model =
     simulation_contact_model_e::limit_surface_4d;
+  contact_4d_config.contact.patch_eps = 1e-3;
   Simulator contact_4d_sim {contact_4d_config};
   simulation_result_t const contact_4d_result =
     contact_4d_sim.step(*contact_scene(), 0.01);
@@ -532,6 +534,7 @@ int main() {
 
   moving_config.contact.model =
     simulation_contact_model_e::limit_surface_4d;
+  moving_config.contact.patch_eps = 1e-3;
   Simulator moving_4d_sim {moving_config};
   simulation_result_t const moving_4d_result =
     moving_4d_sim.step(*moving_contact_scene(), 0.01);

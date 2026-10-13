@@ -46,7 +46,7 @@ struct simulation_contact_config_t {
   // default. Bodies absent from the map use error_reduction_ratio.
   std::map<EntityId, Scalar> body_error_reduction_ratio;
   Scalar detection_margin = 0.1;
-  Scalar patch_eps = 1e-3;
+  Scalar patch_eps = 1e-4;
   Scalar patch_damping = 1e-10;
   limit_surface_projection_config_t projection;
 };
