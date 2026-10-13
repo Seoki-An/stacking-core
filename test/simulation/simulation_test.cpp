@@ -257,12 +257,79 @@ void test_patch_contact() {
   require(rocking_speed(simulation_contact_model_e::limit_surface_6d) < 1e-3);
 }
 
+// A near-spherical DSF rolling along x. Its patch is a circle, so the patch
+// axes are arbitrary and flip between steps; the warm start must follow them
+// instead of steering the ball sideways.
+void test_straight_rolling() {
+  using namespace stacking_core;
+  Scalar const p = (1.0 + std::sqrt(5.0)) / 2.0;
+  Matrix3X nodes(3, 12);
+  nodes <<
+    0, 0, 0, 0, 1, -1, 1, -1, p, p, -p, -p,
+    1, -1, 1, -1, p, p, -p, -p, 0, 0, 0, 0,
+    p, p, -p, -p, 0, 0, 0, 0, 1, -1, 1, -1;
+  nodes *= 0.05 / std::sqrt(1.0 + p * p);
+  std::vector<geometry_config_t> geometries;
+  geometries.push_back(dsf_vert_geometry_config_t {
+    .properties = geometry_properties_t {
+      .id = GeometryId {4},
+      .body_from_geometry = pose_t {},
+      .material = material_t {.friction = 0.6},
+    },
+    .nodes = nodes,
+    .sharpness = 4,
+  });
+  auto const ball = std::make_shared<BodyModel>(body_model_config_t {
+    .id = BodyModelId {4},
+    .inertial = inertial_t {
+      .body_from_inertial = pose_t {},
+      .mass = 1.0,
+      .inertia = 0.001 * Matrix3::Identity(),
+    },
+    .geometries = std::move(geometries),
+  });
+
+  Scalar const radius = 0.0523;
+  std::vector<BodyInstance> bodies;
+  bodies.emplace_back(body_instance_config_t {
+    .id = EntityId {10},
+    .model = ground_model(),
+    .frame_from_body = pose_t {},
+    .motion = motion_t {},
+    .mobility = mobility_e::static_body,
+  });
+  bodies.emplace_back(body_instance_config_t {
+    .id = EntityId {11},
+    .model = ball,
+    .frame_from_body = pose_t {
+      Vector3 {0.0, 0.0, radius}, Quaternion::Identity()},
+    .motion = motion_t {
+      .linear = Vector3 {0.5, 0.0, 0.0},
+      .angular = Vector3 {0.0, 0.5 / radius, 0.0},
+    },
+    .mobility = mobility_e::dynamic,
+  });
+  SceneSnapshot const scene {scene_snapshot_config_t {
+    .frame = FrameId {1},
+    .bodies = std::move(bodies),
+  }};
+
+  simulation_config_t config;
+  config.contact.model = simulation_contact_model_e::limit_surface_6d;
+  Simulator simulator {config};
+  simulation_result_t const result = simulator.step_n(scene, 0.01, 50);
+  BodyInstance const& rolled = result.snapshot->body(EntityId {11});
+  require(rolled.frameFromBody().position.x() > 0.1);
+  require(std::abs(rolled.frameFromBody().position.y()) < 1e-9);
+}
+
 }  // namespace
 
 int main() {
   using namespace stacking_core;
   test_damping();
   test_patch_contact();
+  test_straight_rolling();
 
   pose_t const integrated = integrate_pose(
     pose_t {Vector3 {1.0, 2.0, 3.0}, Quaternion::Identity()},

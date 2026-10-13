@@ -26,6 +26,7 @@ using simulation_detail::constraint_factor_t;
 using simulation_detail::constraint_node_t;
 using simulation_detail::factor_id_t;
 using simulation_detail::factor_kind_e;
+using simulation_detail::matrix_6x_t;
 using simulation_detail::matrix_x6_t;
 using simulation_detail::vector_x_t;
 
@@ -262,7 +263,15 @@ constraint_factor_t make_contact_factor(
     .jacobians = {},
     .error = std::move(error),
     .projector = {},
+    .basis = matrix_6x_t::Zero(6, dim),
   };
+  // Rows 0-2 are forces along the contact frame; any further rows are moments
+  // about the normal and then the patch axes.
+  factor.basis.topLeftCorner<3, 3>() = contact.frame.frameFromContact();
+  if (use_4d) {
+    factor.basis.bottomRightCorner(3, dim - 3) =
+      axes.topRows(dim - 3).transpose();
+  }
 
   matrix_x6_t const J_1 = -dt * C_1;
   matrix_x6_t const J_2 = dt * C_2;

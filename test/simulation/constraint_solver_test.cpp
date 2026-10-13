@@ -216,6 +216,66 @@ void adaptive_transition() {
     "adaptive residual must match the returned state");
 }
 
+// A sliding contact whose rows are frameᵀ applied to the linear velocity.
+constraint_factor_t frame_contact(Matrix3 const& frame, bool with_basis) {
+  constraint_factor_t factor;
+  factor.id.first = EntityId {1};
+  factor.entities = {EntityId {1}};
+  factor.hard_inequality = true;
+  factor.error = Vector3::Zero();
+  matrix_x6_t J = matrix_x6_t::Zero(3, 6);
+  J.leftCols<3>() = frame.transpose();
+  factor.jacobians.push_back(J);
+  factor.projector = [](vector_x_t const& arg) -> vector_x_t {
+    return project_coulomb_impulse(arg.head<3>(), 0.6);
+  };
+  if (with_basis) {
+    factor.basis = matrix_6x_t::Zero(6, 3);
+    factor.basis.topRows<3>() = frame;
+  }
+  return factor;
+}
+
+// Solves the same sliding contact twice, the second time in `second` rows,
+// and returns the second solve.
+std::pair<simulation_solver_stats_t, Vector6> warm_resolve(
+  Matrix3 const& second, bool with_basis) {
+  constraint_node_t node;
+  node.velocity.head<3>() = Vector3 {0.1, 0.05, -0.04905};
+  node.momentum = node.velocity;
+  simulation_solver_config_t config = fixed_config(1.0);
+  config.tol_abs = 1e-6;
+  ConstraintSolver solver;
+  auto solve = [&](Matrix3 const& frame) {
+    solver.clear_factors();
+    solver.add_factor(frame_contact(frame, with_basis));
+    std::map<EntityId, constraint_node_t> nodes {{EntityId {1}, node}};
+    simulation_solver_stats_t const stats = solver.solve(nodes, config, 1.0);
+    return std::pair {stats, nodes.begin()->second.velocity};
+  };
+  (void)solve(Matrix3::Identity());
+  return solve(second);
+}
+
+void rotated_frame_warm_start() {
+  // The tangents turn by 90 degrees and one flips sign; the normal is kept.
+  Matrix3 turned;
+  turned << 0.0, -1.0, 0.0,
+            1.0, 0.0, 0.0,
+            0.0, 0.0, 1.0;
+  auto const [same_stats, same_vel] =
+    warm_resolve(Matrix3::Identity(), true);
+  auto const [turned_stats, turned_vel] = warm_resolve(turned, true);
+  require(turned_stats.iters == same_stats.iters,
+    "a re-expressed warm start must not depend on the row frame");
+  require((turned_vel - same_vel).norm() < 1e-12,
+    "a re-expressed warm start must reach the same velocity");
+  auto const [raw_stats, raw_vel] = warm_resolve(turned, false);
+  (void)raw_vel;
+  require(raw_stats.iters > same_stats.iters,
+    "a raw warm start in turned rows starts from the wrong impulse");
+}
+
 }  // namespace
 
 int main() {
@@ -234,5 +294,6 @@ int main() {
   run("cold_start_guard", cold_start_guard);
   run("moving_pair", moving_pair);
   run("adaptive_transition", adaptive_transition);
+  run("rotated_frame_warm_start", rotated_frame_warm_start);
   return failures == 0 ? 0 : 1;
 }

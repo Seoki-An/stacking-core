@@ -13,6 +13,7 @@ namespace stacking_core::simulation_detail {
 
 using vector_x_t = Eigen::VectorXd;
 using matrix_x6_t = Eigen::Matrix<Scalar, Eigen::Dynamic, 6>;
+using matrix_6x_t = Eigen::Matrix<Scalar, 6, Eigen::Dynamic>;
 
 enum class factor_kind_e {
   contact_3d,
@@ -37,6 +38,12 @@ struct constraint_factor_t {
   std::vector<matrix_x6_t> jacobians;
   vector_x_t error;
   std::function<vector_x_t(vector_x_t const&)> projector;
+  // Optional scene-frame direction of each impulse row, one orthonormal
+  // column per row: force in rows 0-2, moment in rows 3-5. A warm start is
+  // re-expressed in the current rows as basis' * old_basis * old_impulse, so
+  // it keeps its physical meaning when the row frame turns between steps.
+  // Requires the uniform row scale of a hard inequality.
+  matrix_6x_t basis;
 };
 
 // Per-body dynamics. The equations of motion are the objective of this solve,
@@ -68,6 +75,7 @@ private:
   struct warm_factor_t {
     vector_x_t impulse;
     std::vector<vector_x_t> auxiliary;
+    matrix_6x_t basis;
   };
 
   std::vector<constraint_factor_t> factors_;

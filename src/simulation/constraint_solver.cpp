@@ -62,6 +62,11 @@ void ConstraintSolver::add_factor(constraint_factor_t factor) {
   if (factor.hard_inequality && !factor.projector) {
     throw std::invalid_argument("hard constraint requires an impulse projector");
   }
+  if (factor.basis.cols() != 0 &&
+      (!factor.hard_inequality || factor.basis.cols() != dim ||
+       !factor.basis.allFinite())) {
+    throw std::invalid_argument("invalid simulation constraint basis");
+  }
   factors_.push_back(std::move(factor));
 }
 
@@ -137,6 +142,14 @@ simulation_solver_stats_t ConstraintSolver::solve(
       }
       if (valid) {
         item.auxiliary = warm->second.auxiliary;
+        matrix_6x_t const& old_basis = warm->second.basis;
+        if (factor.basis.cols() == dim && old_basis.cols() == dim) {
+          Eigen::MatrixXd const change = factor.basis.transpose() * old_basis;
+          item.impulse = change * item.impulse;
+          for (vector_x_t& y : item.auxiliary) {
+            y = change * y;
+          }
+        }
         if (warm_beta_ > 0.0 && beta != warm_beta_) {
           for (vector_x_t& y : item.auxiliary) {
             y = (beta / warm_beta_) * (y + item.impulse) - item.impulse;
@@ -236,7 +249,11 @@ simulation_solver_stats_t ConstraintSolver::solve(
     warm_start_.clear();
     for (factor_data_t const& item : data) {
       warm_start_[item.factor->id] =
-        warm_factor_t {.impulse = item.impulse, .auxiliary = item.auxiliary};
+        warm_factor_t {
+          .impulse = item.impulse,
+          .auxiliary = item.auxiliary,
+          .basis = item.factor->basis,
+        };
     }
     return stats;
   }
@@ -398,7 +415,11 @@ simulation_solver_stats_t ConstraintSolver::solve(
   warm_start_.clear();
   for (factor_data_t const& item : data) {
     warm_start_[item.factor->id] =
-      warm_factor_t {.impulse = item.impulse, .auxiliary = item.auxiliary};
+      warm_factor_t {
+        .impulse = item.impulse,
+        .auxiliary = item.auxiliary,
+        .basis = item.factor->basis,
+      };
   }
   return stats;
 }
