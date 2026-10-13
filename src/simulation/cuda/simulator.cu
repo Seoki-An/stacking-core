@@ -93,6 +93,7 @@ __global__ void begin(simulation_view_t v) {
     if (!phase.continue_previous) {
       v.warm[j * v.pair_capacity + k] = {};
       v.features[j * v.pair_capacity + k] = {};
+      v.query_results[j * v.pair_capacity + k] = {};
     }
   }
 }
@@ -182,6 +183,35 @@ __global__ void dynamics(simulation_view_t v) {
     __syncwarp();
   }
 }
+// Separation of convex supports along any unit direction bounds their distance
+// from below. A pair it proves beyond the margin would be discarded after a
+// full query, so the query can be skipped without changing any contact. The
+// guard is the FP32 allowance of support_separated.
+__device__ bool beyond_margin(model_view_t m1, cuda_geometry_t const &g1,
+                              cuda_body_t b1, model_view_t m2,
+                              cuda_geometry_t const &g2, cuda_body_t b2,
+                              vec_t dir, float margin) {
+  float scale = fabsf(margin);
+  for (int a = 0; a < 3; ++a)
+    scale += fabsf(b1.frame_from_body.value[a]) +
+             fabsf(b2.frame_from_body.value[a]) +
+             fabsf(g1.body_from_geometry.value[a]) +
+             fabsf(g2.body_from_geometry.value[a]) + fabsf(g1.bounds.min[a]) +
+             fabsf(g1.bounds.max[a]) + fabsf(g2.bounds.min[a]) +
+             fabsf(g2.bounds.max[a]);
+  // Local to the first body, as in the contact query.
+  for (int a = 0; a < 3; ++a) {
+    b2.frame_from_body.value[a] -= b1.frame_from_body.value[a];
+    b1.frame_from_body.value[a] = 0;
+  }
+  auto p1 = support(load_support(m1, g1, b1.frame_from_body), dir).point;
+  auto p2 = support(load_support(m2, g2, b2.frame_from_body), -dir).point;
+  for (int a = 0; a < 3; ++a)
+    scale += fabsf(p1(a)) + fabsf(p2(a));
+  float separation = dot(dir, p2 - p1);
+  float guard = 64 * FLT_EPSILON * scale;
+  return isfinite(separation) && isfinite(guard) && separation > margin + guard;
+}
 __global__ void features(simulation_view_t v) {
   auto index = (std::size_t(blockIdx.x) * blockDim.x + threadIdx.x) / 32;
   auto j = index / v.pair_capacity, k = index % v.pair_capacity;
@@ -215,6 +245,12 @@ __global__ void features(simulation_view_t v) {
     return;
   if (g1.kind == cuda_geometry_e::dsf_vert &&
       g2.kind == cuda_geometry_e::dsf_vert) {
+    // The slot keeps the normal of its last full query, a tight direction
+    // for bodies that moved little since.
+    auto dir = load(v.query_results[index].normal);
+    if (finite(dir) && norm(dir) > .5f &&
+        beyond_margin(m1, g1, b1, m2, g2, b2, unit(dir), cfg.margin))
+      return;
     if (lane == 0) {
       v.query_active[index] = 1;
       v.features[index].active = 1;

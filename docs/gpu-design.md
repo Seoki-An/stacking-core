@@ -973,6 +973,28 @@ On recorded22, `solve<6>` falls from 2.38 to 1.61 s and is now level with the
 DSF contact queries. Against the revision before 6D, 3D and 4D final states
 moved by at most 0.13 mm after 100 steps.
 
+#### Query separation certificate
+
+Bounding boxes with the contact margin admit many DSF–DSF pairs that the full
+query then finds beyond the margin: 320 of 383 per recorded22 step. Each
+pair slot keeps the normal of its last full query. Separation of the two
+supports along any unit direction bounds the distance from below, so before
+queueing a pair, `features` evaluates both supports along that normal and
+skips the query when the separation exceeds the margin plus the FP32 guard of
+`support_separated`. Skipped pairs would have been discarded after the query,
+so every GPU fingerprint is unchanged. Result slots are cleared when a run
+starts.
+
+At batch 512, recorded22 falls from 4.27 to 3.25 s (4D) and from 3.89 to
+2.88 s (6D). The contact query kernel drops from 1.55 to 0.36 s, and the
+certificate adds 0.25 s to feature selection. The solve is again the largest
+cost, at 57% of GPU time for 6D.
+
+Enabling the existing direction warm start for the remaining queries saved
+only 2–3% and was not kept: its test of the previous result's gap lets a pair
+that has just begun to penetrate start from its old normal, and penetrating
+DSF pairs can converge to a different optimum than the center-line start.
+
 ## Implemented CUDA infrastructure (Step 2)
 
 `STACKING_CORE_ENABLE_CUDA` defaults to `OFF`. Enabling it adds the exported
