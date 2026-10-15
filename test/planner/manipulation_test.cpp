@@ -224,6 +224,36 @@ int main() {
     }
   }
 
+  // A full-revolution joint may have a shorter equivalent route to home. The
+  // manipulation planner must still return to the literal configured home
+  // branch so cable-routed joints do not finish at an equivalent limit.
+  Eigen::VectorXd q_wrapped = q_home;
+  q_wrapped(5) = -2.0 * std::numbers::pi;
+  KinematicState wrapped_state = state;
+  wrapped_state.setPositions(q_wrapped);
+  joint_grasp_candidate_t wrapped_grasp = common_grasp;
+  wrapped_grasp.positions = {q_wrapped, q_wrapped};
+  wrapped_grasp.grasp.grasp.frame_from_grasp =
+    forward_kinematics(wrapped_state).frameFromLink(tool);
+  direct_plan_problem_t wrapped_problem = direct_problem;
+  wrapped_problem.grasp_candidates = {wrapped_grasp};
+  direct_plan_config_t wrapped_config = serial_config;
+  wrapped_config.move_steps = 4;
+  wrapped_config.max_candidates = 1;
+  plan_result_t const wrapped = solve_direct(wrapped_problem, wrapped_config);
+  if (wrapped.status != solve_status_e::success) {
+    throw std::runtime_error(
+      "wrapped direct plan failed: " + wrapped.failure.code + ": " +
+      wrapped.failure.message);
+  }
+  require(wrapped.selected_candidate() != nullptr);
+  require(
+    wrapped.selected_candidate()->segments[1].trajectory.samples.back()
+      .robot.positions.isApprox(q_home, 1e-8));
+  require(
+    wrapped.selected_candidate()->segments[4].trajectory.samples.back()
+      .robot.positions.isApprox(q_home, 1e-8));
+
   attachment_t const attachment {
     .body = direct_problem.pick.target,
     .link = tool,

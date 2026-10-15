@@ -104,9 +104,12 @@ namespace stacking_core {
     }
 
     motion_waypoint_t joint_waypoint(
-      Eigen::VectorXd const& positions, int steps) {
+      Eigen::VectorXd const& positions, int steps, bool preserve_branch = false) {
       return motion_waypoint_t {
-        .goal = joint_goal_t {.positions = positions, .preserve_branch = false},
+        .goal = joint_goal_t {
+          .positions = positions,
+          .preserve_branch = preserve_branch,
+        },
         .steps = steps,
       };
     }
@@ -442,7 +445,7 @@ namespace stacking_core {
                   .robot = robot_at(robot, attempt.q_at_pick, opening),
                   .attachment = attempt.pick_attachment,
                   .waypoints = {approach(attempt.pre_pick, q_pick, config.grasp_steps),
-                                joint_waypoint(q_home, config.move_steps)},
+                                joint_waypoint(q_home, config.move_steps, true)},
                 },
                 config.motion};
       case 2:
@@ -468,7 +471,7 @@ namespace stacking_core {
                   .scene = attempt.released_phase->scene,
                   .robot = robot_at(robot, attempt.q_at_place, robot.gripper_opening),
                   .waypoints = {approach(attempt.pre_place, q_place, config.grasp_steps),
-                                joint_waypoint(q_home, config.move_steps)},
+                                joint_waypoint(q_home, config.move_steps, true)},
                 },
                 config.motion};
       }
@@ -1118,7 +1121,7 @@ namespace stacking_core {
             robot_at(problem.robot, q_place, problem.robot.gripper_opening),
           .waypoints =
             {tool_waypoint(problem.robot, pre_place, config.grasp_steps),
-             joint_waypoint(q_home, config.move_steps)},
+             joint_waypoint(q_home, config.move_steps, true)},
         },
         config.motion);
       if (place_retreat.status == solve_status_e::invalid_problem) {

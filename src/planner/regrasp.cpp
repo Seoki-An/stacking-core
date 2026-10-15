@@ -196,12 +196,12 @@ namespace stacking_core {
     }
 
     motion_waypoint_t joint_waypoint(
-      Eigen::VectorXd const& positions, int steps) {
+      Eigen::VectorXd const& positions, int steps, bool preserve_branch = false) {
       return motion_waypoint_t {
         .goal =
           joint_goal_t {
             .positions = positions,
-            .preserve_branch = false,
+            .preserve_branch = preserve_branch,
           },
         .steps = steps,
       };
@@ -455,7 +455,7 @@ namespace stacking_core {
                   .waypoints =
                     {
                       approach(attempt.approach_second, subgoal_second, config.grasp_steps),
-                      joint_waypoint(q_home, config.move_steps),
+                      joint_waypoint(q_home, config.move_steps, true),
                     },
                 },
                 config.motion};
