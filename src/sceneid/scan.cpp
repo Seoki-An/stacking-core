@@ -84,8 +84,9 @@ std::vector<pose_t> validate_and_resolve_poses(
         stone.entity == problem.ground.entity ||
         !body->model().hasInertial() ||
         !positive_finite(body->model().inertial().mass) ||
-        !positive_finite(stone.translation_sigma) ||
-        !positive_finite(stone.rotation_sigma) || stone.surface == nullptr ||
+        !positive_finite(translation_sigma(config, stone)) ||
+        !positive_finite(rotation_sigma(config, stone)) ||
+        stone.surface == nullptr ||
         !is_valid(stone.surface->body_from_surface) ||
         stone.surface->points_surface.rows() != 3 ||
         stone.surface->points_surface.cols() == 0 ||

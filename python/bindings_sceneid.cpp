@@ -5,6 +5,7 @@
 #include <stacking_core/sceneid/cuda.hpp>
 #endif
 
+#include <nanobind/stl/optional.h>
 #include <nanobind/stl/shared_ptr.h>
 #include <nanobind/stl/vector.h>
 
@@ -85,8 +86,8 @@ void bind_sceneid(nb::module_& module) {
   nb::class_<sceneid_stone_t>(module, "SceneIdStone")
     .def(nb::new_([](std::uint64_t entity_id,
                      std::shared_ptr<sceneid_surface_t> surface,
-                     Scalar translation_sigma,
-                     Scalar rotation_sigma) {
+                     std::optional<Scalar> translation_sigma,
+                     std::optional<Scalar> rotation_sigma) {
       return sceneid_stone_t {
         .entity = EntityId {entity_id},
         .surface = std::move(surface),
@@ -94,8 +95,8 @@ void bind_sceneid(nb::module_& module) {
         .rotation_sigma = rotation_sigma,
       };
     }), nb::arg("entity_id"), nb::arg("surface"),
-        nb::arg("translation_sigma") = 0.01,
-        nb::arg("rotation_sigma") = 0.1)
+        nb::arg("translation_sigma") = nb::none(),
+        nb::arg("rotation_sigma") = nb::none())
     .def_prop_ro("entity_id", [](sceneid_stone_t const& stone) {
       return stone.entity.value();
     });
@@ -113,6 +114,12 @@ void bind_sceneid(nb::module_& module) {
   nb::class_<sceneid_config_t>(module, "SceneIdConfig")
     .def(nb::init<>())
     .def_rw("verbose", &sceneid_config_t::verbose)
+    .def_rw("translation_sigma", &sceneid_config_t::translation_sigma)
+    .def_rw("rotation_sigma", &sceneid_config_t::rotation_sigma)
+    .def_rw("occluded_translation_sigma",
+            &sceneid_config_t::occluded_translation_sigma)
+    .def_rw("occluded_rotation_sigma",
+            &sceneid_config_t::occluded_rotation_sigma)
     .def_rw("scan_sigma", &sceneid_config_t::scan_sigma)
     .def_rw("huber_delta", &sceneid_config_t::huber_delta)
     .def_rw("outlier_cutoff", &sceneid_config_t::outlier_cutoff)
@@ -291,7 +298,8 @@ void bind_sceneid(nb::module_& module) {
     .def_ro("initial_coverage", &sceneid_evidence_t::initial_coverage)
     .def_ro("translation_change", &sceneid_evidence_t::translation_change)
     .def_ro("rotation_change", &sceneid_evidence_t::rotation_change)
-    .def_ro("prior_carried", &sceneid_evidence_t::prior_carried);
+    .def_ro("prior_carried", &sceneid_evidence_t::prior_carried)
+    .def_ro("occluded", &sceneid_evidence_t::occluded);
   nb::class_<sceneid_result_t>(module, "SceneIdResult")
     .def_ro("status", &sceneid_result_t::status)
     .def_prop_ro("entity_ids", [](sceneid_result_t const& value) {
@@ -324,6 +332,9 @@ void bind_sceneid(nb::module_& module) {
                       sceneid_problem_t const& problem) {
       return solver.solve(problem);
     }, nb::arg("problem"));
+
+  module.def("sceneid_tabletop_config", &sceneid_tabletop_config);
+  module.def("sceneid_excavator_config", &sceneid_excavator_config);
 
   module.def("evaluate_sceneid", [](sceneid_problem_t const& problem,
                                      sceneid_config_t const& config,

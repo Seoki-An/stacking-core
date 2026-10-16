@@ -38,7 +38,7 @@ __all__ = [
     "SceneIdResult", "SceneIdStatus",
     "SceneIdProblem", "SceneIdScanEvaluation", "SceneIdScanMatch",
     "SceneIdStone", "SceneIdStoneFit", "SceneIdSurface", "evaluate_sceneid",
-    "evaluate_sceneid_scan",
+    "evaluate_sceneid_scan", "sceneid_excavator_config", "sceneid_tabletop_config",
     "SceneView", "SimulationConfig", "SimulationResult", "Simulator",
     "SolveStatus", "SolverConfig", "SolverStats", "StablePoseConfig",
     "Trajectory", "TrajectorySample", "UrdfModel", "load_urdf_model",

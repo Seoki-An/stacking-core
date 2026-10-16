@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace stacking_core {
@@ -18,11 +19,14 @@ struct sceneid_surface_t {
   Matrix3X points_surface;
 };
 
+// Pose prior scales left unset use the configuration's. Set them when the
+// prior's provenance is known, for example a pose from an earlier
+// identification.
 struct sceneid_stone_t {
   EntityId entity;
   std::shared_ptr<sceneid_surface_t const> surface;
-  Scalar translation_sigma = 0.01;
-  Scalar rotation_sigma = 0.1;
+  std::optional<Scalar> translation_sigma;
+  std::optional<Scalar> rotation_sigma;
 };
 
 struct sceneid_observation_t {
@@ -39,6 +43,14 @@ struct sceneid_problem_t {
 };
 
 struct sceneid_config_t {
+  // Pose prior scales of the placement and settling error.
+  Scalar translation_sigma = 0.02;
+  Scalar rotation_sigma = 0.2;
+  // Prior scales of a stone the scan constrains less than its prior at the
+  // seed. Holding such stones closer keeps them from drifting for many
+  // rounds under physics alone.
+  Scalar occluded_translation_sigma = 0.02;
+  Scalar occluded_rotation_sigma = 0.1;
   Scalar scan_sigma = 0.005;
   Scalar huber_delta = 1.5; // Dimensionless after division by scan_sigma.
   Scalar outlier_cutoff = 0.025;
@@ -194,6 +206,7 @@ struct sceneid_evidence_t {
   Scalar translation_change = 0.0;
   Scalar rotation_change = 0.0;
   bool prior_carried = true;
+  bool occluded = false; // Carried the occluded prior scales.
 };
 
 struct sceneid_result_t {

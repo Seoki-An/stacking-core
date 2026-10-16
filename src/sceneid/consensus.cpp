@@ -33,7 +33,9 @@ bool valid_outer_config(sceneid_config_t const& config) {
     std::isfinite(config.min_placed_information) &&
     config.min_placed_information >= 0.0 &&
     positive(config.max_placed_rmse_sigma) &&
-    positive(config.max_mean_scan_cost);
+    positive(config.max_mean_scan_cost) &&
+    positive(config.occluded_translation_sigma) &&
+    positive(config.occluded_rotation_sigma);
 }
 
 sceneid_status_e icp_failure(sceneid_icp_status_e status) {
@@ -69,14 +71,17 @@ sceneid_status_e physical_failure(sceneid_physical_status_e status) {
 
 void update_proposal(
   sceneid_result_t& result, sceneid_problem_t const& problem,
-  sceneid_config_t const& config, std::span<pose_t const> poses,
-  sceneid_scan_evaluator_t const& scan) {
+  sceneid_config_t const& config, std::vector<bool> const& occluded,
+  std::span<pose_t const> poses, sceneid_scan_evaluator_t const& scan) {
   result.proposed_poses.assign(poses.begin(), poses.end());
   result.proposed_scan = scan(result.proposed_poses);
   result.gap_screen = screen_sceneid_gaps(
     problem, config, result.proposed_poses);
   result.evidence = sceneid_detail::evaluate_sceneid_evidence(
     problem, config, result.proposed_poses, result.proposed_scan);
+  for (std::size_t i = 0; i < result.evidence.size(); ++i) {
+    result.evidence[i].occluded = occluded[i];
+  }
   for (auto const& evidence : result.evidence) {
     if (evidence.entity == problem.placed) {
       result.placed_evidence = evidence;
@@ -85,29 +90,52 @@ void update_proposal(
   }
 }
 
+// Average prior stiffness per pose coordinate in the pose metric's scaled
+// coordinates.
+Scalar prior_stiffness(
+  sceneid_config_t const& config, sceneid_stone_t const& stone) {
+  Scalar const length = config.pose_length_scale;
+  Scalar const sigma_t = sceneid_detail::translation_sigma(config, stone);
+  Scalar const sigma_r = sceneid_detail::rotation_sigma(config, stone);
+  return (3.0 * length * length / (sigma_t * sigma_t) +
+          3.0 / (sigma_r * sigma_r)) / 6.0;
+}
+
+// A stone the scan constrains less than its prior at the seed carries the
+// occluded prior scales, unless it sets its own.
+std::vector<bool> resolve_occluded_priors(
+  sceneid_problem_t& problem, sceneid_config_t const& config,
+  std::span<Matrix6 const> information) {
+  std::vector<bool> occluded(problem.stones.size());
+  for (std::size_t i = 0; i < problem.stones.size(); ++i) {
+    sceneid_stone_t& stone = problem.stones[i];
+    occluded[i] = information[i].trace() / 6.0 < prior_stiffness(config, stone);
+    if (occluded[i]) {
+      stone.translation_sigma = stone.translation_sigma.value_or(
+        config.occluded_translation_sigma);
+      stone.rotation_sigma = stone.rotation_sigma.value_or(
+        config.occluded_rotation_sigma);
+    }
+  }
+  return occluded;
+}
+
 // The penalty balances the two blocks it couples: the geometric mean of the
 // average scan and prior stiffness per stone, both in the pose metric's scaled
 // coordinates. Without scan evidence only the prior is stiff.
 Scalar consensus_penalty(
   sceneid_problem_t const& problem, sceneid_config_t const& config,
-  std::span<pose_t const> poses, sceneid_scan_evaluation_t const& scan) {
-  auto const information =
-    sceneid_detail::scan_information(problem, config, poses, scan);
-  Scalar const length_sq = config.pose_length_scale * config.pose_length_scale;
+  std::span<Matrix6 const> information) {
   Scalar scan_stiffness = 0.0;
-  Scalar prior_stiffness = 0.0;
+  Scalar prior = 0.0;
   for (std::size_t i = 0; i < problem.stones.size(); ++i) {
-    sceneid_stone_t const& stone = problem.stones[i];
-    scan_stiffness += information[i].trace();
-    prior_stiffness +=
-      3.0 * length_sq / (stone.translation_sigma * stone.translation_sigma) +
-      3.0 / (stone.rotation_sigma * stone.rotation_sigma);
+    scan_stiffness += information[i].trace() / 6.0;
+    prior += prior_stiffness(config, problem.stones[i]);
   }
-  Scalar const entries = 6.0 * static_cast<Scalar>(problem.stones.size());
-  scan_stiffness /= entries;
-  prior_stiffness /= entries;
-  return scan_stiffness > 0.0 ? std::sqrt(scan_stiffness * prior_stiffness) :
-                                prior_stiffness;
+  Scalar const count = static_cast<Scalar>(problem.stones.size());
+  scan_stiffness /= count;
+  prior /= count;
+  return scan_stiffness > 0.0 ? std::sqrt(scan_stiffness * prior) : prior;
 }
 
 Scalar dual_norm(
@@ -174,7 +202,7 @@ sceneid_result_t SceneIdentifier::solve(sceneid_problem_t const& problem) const 
 }
 
 sceneid_result_t SceneIdentifier::solve(
-  sceneid_problem_t const& problem,
+  sceneid_problem_t const& input,
   sceneid_scan_evaluator_t const& scan) const {
   sceneid_result_t result;
   sceneid_detail::progress_scope_t progress(config_, "solve", result);
@@ -183,7 +211,12 @@ sceneid_result_t SceneIdentifier::solve(
       throw std::invalid_argument("sceneid consensus configuration is invalid");
     }
     std::vector<pose_t> seed = sceneid_detail::validate_and_resolve_poses(
-      problem, config_, {});
+      input, config_, {});
+    sceneid_problem_t problem = input;
+    auto const information = sceneid_detail::scan_information(
+      problem, config_, seed, scan(seed));
+    std::vector<bool> const occluded =
+      resolve_occluded_priors(problem, config_, information);
     result.entities.reserve(problem.stones.size());
     for (auto const& stone : problem.stones) {
       result.entities.push_back(stone.entity);
@@ -191,7 +224,7 @@ sceneid_result_t SceneIdentifier::solve(
     vectors_t x(seed.size(), Vector6::Zero());
     vectors_t z = x;
     vectors_t multiplier = x;
-    Scalar const rho = consensus_penalty(problem, config_, seed, scan(seed));
+    Scalar const rho = consensus_penalty(problem, config_, information);
     result.consensus.penalty = rho;
 
     // The physical block contains the gap restoration routine. Use its
@@ -199,7 +232,8 @@ sceneid_result_t SceneIdentifier::solve(
     auto initial_gaps = screen_sceneid_gaps(problem, config_, seed);
     sceneid_detail::progress_log(config_, "initial", "stones=", problem.stones.size(),
       " points=", problem.observation.points.cols(), " worst_gap=", initial_gaps.worst_gap,
-      " nonpenetrating=", initial_gaps.nonpenetrating, " penalty=", rho);
+      " nonpenetrating=", initial_gaps.nonpenetrating, " penalty=", rho,
+      " occluded=", std::count(occluded.begin(), occluded.end(), true));
     if (!initial_gaps.nonpenetrating) {
       sceneid_detail::progress_log(config_, "initial", "restoring penetrating prior");
       auto restored = solve_sceneid_physical_proximal(
@@ -207,17 +241,19 @@ sceneid_result_t SceneIdentifier::solve(
       result.physical = restored;
       if (!restored.gaps.nonpenetrating) {
         result.status = sceneid_status_e::physically_infeasible;
-        update_proposal(result, problem, config_, restored.poses, scan);
+        update_proposal(
+          result, problem, config_, occluded, restored.poses, scan);
         return result;
       }
       if (!restored.force_solver.converged) {
         result.status = sceneid_status_e::numerical_failure;
-        update_proposal(result, problem, config_, restored.poses, scan);
+        update_proposal(
+          result, problem, config_, occluded, restored.poses, scan);
         return result;
       }
       seed = restored.poses;
     }
-    update_proposal(result, problem, config_, seed, scan);
+    update_proposal(result, problem, config_, occluded, seed, scan);
     Matrix6 const metric = sceneid_detail::pose_metric(
       config_.pose_length_scale);
     for (std::size_t iter = 0; iter < config_.consensus_max_iterations;
@@ -244,7 +280,8 @@ sceneid_result_t SceneIdentifier::solve(
           result.status = sceneid_status_e::physically_infeasible;
         }
         if (!result.physical.poses.empty()) {
-          update_proposal(result, problem, config_, result.physical.poses, scan);
+          update_proposal(result, problem, config_, occluded,
+                          result.physical.poses, scan);
         }
         return result;
       }
@@ -272,7 +309,8 @@ sceneid_result_t SceneIdentifier::solve(
       multiplier = std::move(next_multiplier);
       result.consensus.multiplier = multiplier;
       result.consensus.iterations = iter + 1;
-      update_proposal(result, problem, config_, result.physical.poses, scan);
+      update_proposal(result, problem, config_, occluded,
+                      result.physical.poses, scan);
       update_support_diagnostics(result, problem, config_);
       sceneid_detail::progress_log(config_, "consensus", "iteration=", iter + 1,
         " primal=", result.consensus.primal_residual,

@@ -434,13 +434,51 @@ void check_consensus_and_snapshot() {
   };
   auto const information = sceneid_detail::scan_information(
     problem, config, seed, evaluate_sceneid_scan(problem, config));
-  Scalar const scan_stiffness =
-    (information[0].trace() + information[1].trace()) / 12.0;
-  Scalar const prior_stiffness =
-    (3.0 * 0.01 / (0.01 * 0.01) + 3.0 / (0.1 * 0.1)) / 6.0;
+  auto prior_stiffness = [&](Scalar sigma_t, Scalar sigma_r) {
+    return (3.0 * config.pose_length_scale * config.pose_length_scale /
+              (sigma_t * sigma_t) + 3.0 / (sigma_r * sigma_r)) / 6.0;
+  };
+  // A stone the scan constrains less than its prior carries the occluded
+  // prior scales; stone 1 has no scan points at all.
+  Scalar const visible_prior =
+    prior_stiffness(config.translation_sigma, config.rotation_sigma);
+  Scalar const occluded_prior = prior_stiffness(
+    config.occluded_translation_sigma, config.occluded_rotation_sigma);
+  require(information[0].trace() == 0.0);
+  Scalar scan_stiffness = 0.0;
+  Scalar prior_mean = 0.0;
+  for (std::size_t i = 0; i < 2; ++i) {
+    bool const occluded = information[i].trace() / 6.0 < visible_prior;
+    require(result.evidence[i].occluded == occluded);
+    scan_stiffness += information[i].trace() / 12.0;
+    prior_mean += 0.5 * (occluded ? occluded_prior : visible_prior);
+  }
+  require(result.evidence[0].occluded);
   require(scan_stiffness > 0.0);
-  near(result.consensus.penalty, std::sqrt(scan_stiffness * prior_stiffness),
+  near(result.consensus.penalty, std::sqrt(scan_stiffness * prior_mean),
        1e-9 * result.consensus.penalty);
+
+  // A stone's own prior scales override the configuration's.
+  sceneid_problem_t overridden = problem;
+  for (auto& stone : overridden.stones) {
+    stone.translation_sigma = 0.5 * config.translation_sigma;
+    stone.rotation_sigma = 0.5 * config.rotation_sigma;
+  }
+  auto const tighter = SceneIdentifier {config}.solve(overridden);
+  near(tighter.consensus.penalty,
+       std::sqrt(scan_stiffness * prior_stiffness(
+         0.5 * config.translation_sigma, 0.5 * config.rotation_sigma)),
+       1e-9 * tighter.consensus.penalty);
+
+  // Profiles change the prior scales and round budget, not the scan or
+  // metric scales.
+  sceneid_config_t const tabletop = sceneid_tabletop_config();
+  sceneid_config_t const excavator = sceneid_excavator_config();
+  near(tabletop.translation_sigma, sceneid_config_t {}.translation_sigma);
+  near(tabletop.rotation_sigma, sceneid_config_t {}.rotation_sigma);
+  require(excavator.translation_sigma > tabletop.translation_sigma);
+  near(excavator.scan_sigma, tabletop.scan_sigma);
+  near(excavator.pose_length_scale, tabletop.pose_length_scale);
   require(result.consensus.multiplier.size() == 2);
   require(result.consensus.iterations > 0);
   require(result.snapshot != nullptr);

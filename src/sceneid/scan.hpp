@@ -77,6 +77,16 @@ private:
 
 [[nodiscard]] Scalar huber(Scalar value, Scalar delta);
 
+[[nodiscard]] inline Scalar translation_sigma(
+  sceneid_config_t const& config, sceneid_stone_t const& stone) {
+  return stone.translation_sigma.value_or(config.translation_sigma);
+}
+
+[[nodiscard]] inline Scalar rotation_sigma(
+  sceneid_config_t const& config, sceneid_stone_t const& stone) {
+  return stone.rotation_sigma.value_or(config.rotation_sigma);
+}
+
 [[nodiscard]] std::vector<pose_t> validate_and_resolve_poses(
   sceneid_problem_t const& problem,
   sceneid_config_t const& config,

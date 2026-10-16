@@ -7,7 +7,8 @@ add_library(stacking-core-sceneid STATIC
   evaluation.cpp
   solver.cpp
   consensus.cpp
-  physical.cpp)
+  physical.cpp
+  profile.cpp)
 add_library(stacking-core::sceneid ALIAS stacking-core-sceneid)
 target_compile_features(stacking-core-sceneid PUBLIC cxx_std_20)
 target_link_libraries(stacking-core-sceneid PUBLIC stacking-core-core

@@ -27,15 +27,16 @@ struct physical_state_t {
 };
 
 Scalar pose_prior(
-  sceneid_problem_t const& problem, std::span<pose_t const> poses) {
+  sceneid_problem_t const& problem, sceneid_config_t const& config,
+  std::span<pose_t const> poses) {
   Scalar cost = 0.0;
   for (std::size_t i = 0; i < poses.size(); ++i) {
     sceneid_stone_t const& stone = problem.stones[i];
     pose_t const& ref = problem.scene.body(stone.entity).frameFromBody();
     Scalar const translation = (poses[i].position - ref.position).norm() /
-      stone.translation_sigma;
+      sceneid_detail::translation_sigma(config, stone);
     Scalar const rotation = poses[i].orientation.angularDistance(
-      ref.orientation) / stone.rotation_sigma;
+      ref.orientation) / sceneid_detail::rotation_sigma(config, stone);
     cost += 0.5 * (translation * translation + rotation * rotation);
   }
   return cost;
@@ -64,7 +65,7 @@ physical_state_t evaluate_state(
   state.force = sceneid_detail::evaluate_physical_force(
     problem, config, state.poses, warm);
   if (!state.force.converged) return state;
-  state.prior_cost = pose_prior(problem, state.poses);
+  state.prior_cost = pose_prior(problem, config, state.poses);
   state.objective = state.prior_cost + state.force.cost +
     consensus_cost(icp_poses, state.poses, multiplier, metric, rho);
   return state;
@@ -72,7 +73,8 @@ physical_state_t evaluate_state(
 
 // Gradient of the objective at a converged force solve, in chart coordinates.
 vectors_t objective_gradient(
-  sceneid_problem_t const& problem, physical_state_t const& state,
+  sceneid_problem_t const& problem, sceneid_config_t const& config,
+  physical_state_t const& state,
   std::span<pose_t const> icp_poses, std::span<Vector6 const> multiplier,
   Scalar rho, Matrix6 const& metric) {
   vectors_t grad(state.poses.size());
@@ -86,10 +88,10 @@ vectors_t objective_gradient(
     Vector6 value = state.force.grad[i] +
       sceneid_detail::consensus_z_covector(
         icp_poses[i], pose, multiplier[i], metric, rho);
-    value.head<3>() += prior.head<3>() /
-      (stone.translation_sigma * stone.translation_sigma);
-    value.tail<3>() += prior.tail<3>() /
-      (stone.rotation_sigma * stone.rotation_sigma);
+    Scalar const sigma_t = sceneid_detail::translation_sigma(config, stone);
+    Scalar const sigma_r = sceneid_detail::rotation_sigma(config, stone);
+    value.head<3>() += prior.head<3>() / (sigma_t * sigma_t);
+    value.tail<3>() += prior.tail<3>() / (sigma_r * sigma_r);
     grad[i].head<3>() = value.head<3>();
     grad[i].tail<3>() = sceneid_detail::right_jacobian(
       state.coordinates[i].tail<3>()).transpose() * value.tail<3>();
@@ -108,15 +110,16 @@ Scalar penetration_merit(
 }
 
 std::vector<Matrix6> local_metric(
-  sceneid_problem_t const& problem, Scalar rho, Matrix6 const& metric) {
+  sceneid_problem_t const& problem, sceneid_config_t const& config,
+  Scalar rho, Matrix6 const& metric) {
   std::vector<Matrix6> hess;
   hess.reserve(problem.stones.size());
   for (auto const& stone : problem.stones) {
+    Scalar const sigma_t = sceneid_detail::translation_sigma(config, stone);
+    Scalar const sigma_r = sceneid_detail::rotation_sigma(config, stone);
     Matrix6 h = rho * metric;
-    h.topLeftCorner<3, 3>().diagonal().array() +=
-      1.0 / (stone.translation_sigma * stone.translation_sigma);
-    h.bottomRightCorner<3, 3>().diagonal().array() +=
-      1.0 / (stone.rotation_sigma * stone.rotation_sigma);
+    h.topLeftCorner<3, 3>().diagonal().array() += 1.0 / (sigma_t * sigma_t);
+    h.bottomRightCorner<3, 3>().diagonal().array() += 1.0 / (sigma_r * sigma_r);
     h.diagonal().array() += 1e-6;
     hess.push_back(h.inverse());
   }
@@ -265,7 +268,7 @@ sceneid_physical_prox_result_t solve_sceneid_physical_proximal(
     config.pose_length_scale);
   Scalar const projection_tolerance = config.penetration_tolerance -
     std::max(1e-8, 0.5 * config.penetration_tolerance);
-  auto const inverse_hess = local_metric(problem, rho, metric);
+  auto const inverse_hess = local_metric(problem, config, rho, metric);
   sceneid_physical_prox_result_t result;
   sceneid_detail::progress_scope_t progress(config, "physical", result);
   physical_state_t state = evaluate_state(
@@ -339,7 +342,7 @@ sceneid_physical_prox_result_t solve_sceneid_physical_proximal(
       " force_iters=", state.force.stats.iters,
       " force_converged=", state.force.converged);
     vectors_t const grad = objective_gradient(
-      problem, state, icp_poses, multiplier, rho, metric);
+      problem, config, state, icp_poses, multiplier, rho, metric);
     vectors_t step(count, Vector6::Zero());
     for (std::size_t i = 0; i < count; ++i) {
       step[i] = -inverse_hess[i] * grad[i];

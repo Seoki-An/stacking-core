@@ -350,7 +350,21 @@ nonconvex solver.
 
 Put the prior in the physical block once. An occluded stone has no scan loss,
 so its ICP copy responds only to the consensus term while its physical copy can move
-jointly with its neighbours to remove penetration, restrained by its prior. Normalize
+jointly with its neighbours to remove penetration, restrained by its prior. The
+prior `sigma` values describe placement and settling error, so they come from the
+platform: `sceneid_tabletop_config()` uses 2 cm and 0.2 rad, and
+`sceneid_excavator_config()` 5 cm and 0.2 rad with a larger consensus round
+budget, since occluded stones settle slowly under the weaker prior. A stone the
+scan constrains less than its prior at the seed (scan information trace below
+the prior's) instead carries the occluded scales, 2 cm and 0.1 rad: held closer,
+it no longer drifts under physics alone for many rounds, at a small cost in
+accuracy for its neighbours. The scan cannot tell occlusion from cropping or
+filtering without sensor poses, and need not: the weighting depends only on how
+much the scan constrains the stone. A stone may override both scales, which is
+how a caller expresses the prior's provenance, for example a pose from an
+earlier identification. A prior much tighter than the placement error biases every
+observed stone toward its prior; removing it leaves occluded stones and
+unobservable directions undetermined. Normalize
 ICP distances by scan noise, translation and rotation priors by their
 respective `sigma` values, force residual by `mass * |gravity|`, and torque
 residual by `mass * |gravity| * body_radius`. Scale complementarity by a
