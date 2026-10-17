@@ -1438,8 +1438,9 @@ slots; inner/outer iteration limits; unsupported geometry; precision limits;
 unresolved geometry; and overflow both initially and after a valid accepted
 state. Synthetic scalar comparisons use `abs(error)/(1+abs(reference))`, with
 5e-4 for values/components and 2e-3 for gradients/wrenches. Hessians use relative
-matrix norm with a 3e-3 tolerance. The existing CPU `k_xy` value-only behavior
-and BFGS transport convention are preserved.
+matrix norm with a 3e-3 tolerance. The BFGS transport convention is preserved.
+`k_xy` contributes value, gradient and Hessian on both CPU and GPU; it was
+previously value-only on both.
 
 [`cuda_posegen.py`](../benchmarks/cuda_posegen.py) also evaluates all 512 retained
 native stage inputs with sharpness capped at 24 in memory. The immutable corpus

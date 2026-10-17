@@ -1,5 +1,7 @@
 #include <stacking_core/posegen.hpp>
 
+#include "../../src/posegen/objective.hpp"
+
 #include <cmath>
 #include <cstdint>
 #include <memory>
@@ -186,6 +188,25 @@ int main() {
   require(ground.net_wrench.contains(EntityId {1}));
   require(ground.solver.scene_graph_rebuilds == 1);
   require_solver_stats(ground, config);
+
+  // k_xy anchors the initial XY with a matching gradient and Hessian.
+  {
+    posegen_config_t anchored = config;
+    anchored.objective.k_xy = 2.0;
+    posegen_detail::PoseObjective plain(config, ground_problem);
+    posegen_detail::PoseObjective xy(anchored, ground_problem);
+    auto pose = ground_scene.view.body(EntityId {1}).frameFromBody();
+    pose.position += Vector3 {0.1, -0.2, 0.05};
+    auto const a = plain.eval(pose);
+    auto const b = xy.eval(pose);
+    Vector6 grad = Vector6::Zero();
+    grad.head<2>() << 0.2, -0.4;
+    Matrix6 hess = Matrix6::Zero();
+    hess(0, 0) = hess(1, 1) = 2.0;
+    require(std::abs(b.objective - a.objective - 0.05) < 1e-12);
+    require((b.grad - a.grad - grad).norm() < 1e-12);
+    require((b.hess - a.hess - hess).norm() < 1e-12);
+  }
 
   // Profiling is observational, includes rejected trials, and resets each call.
   PoseGenerator profiled_generator {config};

@@ -852,9 +852,12 @@ objective_eval_t PoseObjective::eval(
   out.grad[2] = candidate_mass * config.k_potential * config.gravity;
 
   Vector3 const initial_position = initial_pose_.position;
-  out.objective += 0.5 * config.k_xy *
-    (candidate_pose.position.head<2>() - initial_position.head<2>())
-      .squaredNorm();
+  Vector3 xy_offset = candidate_pose.position - initial_position;
+  xy_offset.z() = 0.0;
+  out.objective += 0.5 * config.k_xy * xy_offset.squaredNorm();
+  out.grad.head<3>() += config.k_xy * xy_offset;
+  out.hess(0, 0) += config.k_xy;
+  out.hess(1, 1) += config.k_xy;
 
   std::array<Scalar, 4> const bounds {
     initial_position.x() - config.w_box / 2.0,

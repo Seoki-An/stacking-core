@@ -142,7 +142,6 @@ __global__ void objective(pose_view_t v) {
     out.value =
         force.c_feq + force.c_comp + force.c_reg +
         mass * p.config.k_potential * p.config.force.gravity * pose.value[2];
-    // Preserve CPU semantics: k_xy currently contributes value only.
     for (int k = 0; k < 2; ++k) {
       float d = pose.value[k] - p.initial.value[k];
       out.value += .5f * p.config.k_xy * d * d;
@@ -170,6 +169,8 @@ __global__ void objective(pose_view_t v) {
   if (lane < 6) {
     float grad =
         lane == 2 ? mass * p.config.k_potential * p.config.force.gravity : 0;
+    if (lane < 2)
+      grad += p.config.k_xy * (pose.value[lane] - p.initial.value[lane]);
     if (lane >= 3) {
       auto skew_diff = diff - trans(diff);
       vec_t g = vec(-skew_diff(1, 2), skew_diff(0, 2), -skew_diff(0, 1));
@@ -193,7 +194,7 @@ __global__ void objective(pose_view_t v) {
   }
   for (int k = lane; k < 36; k += 32) {
     int a = k / 6, b = k % 6;
-    float h = a == b ? 1e-4f : 0;
+    float h = a == b ? 1e-4f + (a < 2 ? p.config.k_xy : 0) : 0;
     for (int face = 0; face < 4; ++face) {
       auto const &f = features[extra + face];
       h += p.config.k_box * box_derivative(f, face, a) *

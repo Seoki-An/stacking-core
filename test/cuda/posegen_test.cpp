@@ -454,10 +454,12 @@ void tests() {
   std::vector<posegen_batch_item_t> jobs;
   for (int i = 0; i < 5; ++i)
     jobs.push_back(item(i));
+  jobs[1].config.objective.k_xy = 2;
   auto result = gpu.solve(jobs);
   for (std::size_t j = 0; j < jobs.size(); ++j)
     check_eval(jobs[j], result[j]);
   auto p = item();
+  p.config.objective.k_xy = 2;
   p.config.trust_region.tol = 1e-4;
   p.config.trust_region.max_iters = 50;
   auto r = gpu.solve(std::span(&p, 1))[0];
