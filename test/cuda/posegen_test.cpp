@@ -53,10 +53,10 @@ posegen_batch_item_t item(int type = 0) {
       .id = EntityId{10},
       .model = m,
       .frame_from_body = {
-          Vector3(.04, -.03, type == 1 ? 1.02 : .55),
+          Vector3(.04, -.03, type == 1 || type == 5 ? 1.02 : .55),
           Quaternion(Eigen::AngleAxisd(.15, Vector3(1, 2, 3).normalized()))}});
   std::vector<EntityId> ids{EntityId{10}}, targets, boundaries;
-  if (type == 1 || type == 3) {
+  if (type == 1 || type == 3 || type == 5) {
     bodies.emplace_back(body_instance_config_t{
         .id = EntityId{2},
         .model = m,
@@ -64,6 +64,14 @@ posegen_batch_item_t item(int type = 0) {
     ids.emplace_back(2);
     if (type == 3)
       boundaries.emplace_back(2);
+  }
+  if (type == 5) {
+    // A placed body outside the candidate's contact component.
+    bodies.emplace_back(body_instance_config_t{
+        .id = EntityId{5},
+        .model = m,
+        .frame_from_body = {Vector3(3, 0, .35), Quaternion::Identity()}});
+    ids.emplace_back(5);
   }
   if (type == 4) {
     bodies.emplace_back(body_instance_config_t{
@@ -106,6 +114,7 @@ void check_eval(posegen_batch_item_t const &item,
     near(gpu.gradient[k], cpu.grad[k], 2e-3);
   near((gpu.hessian - cpu.hess).norm() / std::max(1., cpu.hess.norm()), 0,
        3e-3);
+  require(gpu.result->net_wrench.size() == cpu.net_wrench.size());
   for (auto const &[id, w] : cpu.net_wrench)
     for (int k = 0; k < 6; ++k)
       near(gpu.result->net_wrench.at(id)[k], w[k], 2e-3);
@@ -458,6 +467,10 @@ void tests() {
   auto result = gpu.solve(jobs);
   for (std::size_t j = 0; j < jobs.size(); ++j)
     check_eval(jobs[j], result[j]);
+  auto apart = item(5);
+  auto apart_result = gpu.solve(std::span(&apart, 1))[0];
+  check_eval(apart, apart_result);
+  require(!apart_result.result->net_wrench.contains(EntityId{5}));
   auto p = item();
   p.config.objective.k_xy = 2;
   p.config.trust_region.tol = 1e-4;

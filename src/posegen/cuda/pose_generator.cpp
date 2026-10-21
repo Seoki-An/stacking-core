@@ -486,6 +486,15 @@ CudaPoseGenerator::solve(std::span<posegen_batch_item_t const> items) {
     r.solver.scene_graph_reuses = p.reuses;
     r.solver.force_solver = {p.current.force.iters, p.current.force.status == 1,
                              p.current.force.primal, p.current.force.dual};
+    // Like the CPU objective, report the candidate and placed bodies with
+    // contacts; the rest lie outside the candidate's contact component.
+    std::vector<bool> touched(ids[j].size());
+    for (int c = 0; c < counts[j]; ++c) {
+      auto const &e = contacts[j * cap.contacts + c];
+      touched[e.first] = true;
+      if (e.second >= 0)
+        touched[e.second] = true;
+    }
     for (std::size_t n = 0; n < ids[j].size(); ++n) {
       if (scenes[j].body_tags[n] & 2)
         continue;
@@ -493,7 +502,8 @@ CudaPoseGenerator::solve(std::span<posegen_batch_item_t const> items) {
       r.contact_force[id] = {};
       r.contact_point[id] = {};
       r.contact_normal[id] = {};
-      if (!(scenes[j].body_tags[n] & 4))
+      if (!(scenes[j].body_tags[n] & 4) &&
+          ((scenes[j].body_tags[n] & 1) || touched[n]))
         for (int k = 0; k < 6; ++k)
           r.net_wrench[id][k] = wrenches[(j * cap.bodies + n) * 6 + k];
     }

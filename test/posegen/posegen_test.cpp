@@ -289,6 +289,26 @@ int main() {
   require(std::abs(stack.c_gap - 0.10344022547373083) < 1e-9);
   require_solver_stats(stack, config);
 
+  // A placed body outside the candidate's contact component takes no part in
+  // the force solve and is not reported as unbalanced.
+  {
+    scene_t apart_scene = make_scene({
+      make_body(1, cube, Vector3 {0.0, 0.0, 1.52}),
+      make_body(2, cube, Vector3 {0.0, 0.0, 0.5}),
+      make_body(5, cube, Vector3 {3.0, 0.0, 0.5}),
+    });
+    posegen_problem_t const apart_problem {
+      .scene = apart_scene.view,
+      .candidate = EntityId {1},
+    };
+    posegen_detail::PoseObjective objective(config, apart_problem);
+    auto const apart = objective.eval(
+      apart_scene.view.body(EntityId {1}).frameFromBody());
+    require(apart.net_wrench.contains(EntityId {1}));
+    require(apart.net_wrench.contains(EntityId {2}));
+    require(!apart.net_wrench.contains(EntityId {5}));
+  }
+
   scene_t target_scene = make_scene({
     make_body(1, cube, Vector3 {1.2, 0.0, 1.3}),
     make_body(3, target, Vector3::Zero()),

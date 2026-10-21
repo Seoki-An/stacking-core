@@ -805,7 +805,12 @@ PoseObjective::force_result_t PoseObjective::solve_force(
       continue;
     }
     if (node.jac.rows() == 0 || !node.force) {
-      out.net_wrench[id] = node.mass * gravity;
+      // A placed body without contacts lies outside the candidate's contact
+      // component and takes no part in this solve, so it is not reported.
+      // The candidate is: without contacts it is genuinely unsupported.
+      if (id == problem_.candidate) {
+        out.net_wrench[id] = node.mass * gravity;
+      }
       continue;
     }
     Vector6 const wrench =
