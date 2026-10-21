@@ -15,6 +15,14 @@ enum class simulation_contact_model_e {
   // limit_surface_4d plus tipping moments about the patch axes, bounded so
   // the center of pressure stays inside the estimated contact patch.
   limit_surface_6d,
+  // Experimental, CPU only: the point cone plus a second cone at the support
+  // points predicted after the step, ds/dq = Jc + ds/dn * dn/dq. Pairs
+  // without support derivatives use single_point.
+  extended_6d,
+  // Experimental, CPU only: the point cone plus a cone at the material points
+  // that will be the contact points after the step, predicted from the
+  // incoming velocity. Pairs without support derivatives use single_point.
+  lookahead_6d,
 };
 
 struct simulation_solver_config_t {
@@ -48,6 +56,9 @@ struct simulation_contact_config_t {
   Scalar detection_margin = 0.1;
   Scalar patch_eps = 1e-4;
   Scalar patch_damping = 1e-10;
+  // Experimental extended_6d: cap each tangential curvature radius of ds/dn
+  // by the contact patch radius along its eigen-direction.
+  bool extended_patch_cap = false;
   limit_surface_projection_config_t projection;
 };
 

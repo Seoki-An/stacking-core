@@ -336,6 +336,271 @@ constraint_factor_t make_contact_factor(
   return factor;
 }
 
+bool has_diffable_contact(SceneSnapshot const& scene, collision_pair_t pair) {
+  geometry_type_e const type_1 = scene.body(pair.first.entity)
+    .model().geometry(pair.first.geometry).type();
+  geometry_type_e const type_2 = scene.body(pair.second.entity)
+    .model().geometry(pair.second.geometry).type();
+  bool const dsf_1 = type_1 == geometry_type_e::dsf_vert;
+  bool const dsf_2 = type_2 == geometry_type_e::dsf_vert;
+  return (dsf_1 && dsf_2) ||
+    (dsf_1 && type_2 == geometry_type_e::plane) ||
+    (type_1 == geometry_type_e::plane && dsf_2);
+}
+
+// Velocity Jacobian of the support point predicted after the step:
+//   ds/dq = Jc + ds/dn * D,  D = d dir/dq + [0, skew(dir) R],
+// where D turns the support direction in the body frame. Uncapped, this is
+// the narrow phase's d_point. With the patch cap, each tangential curvature
+// radius of ds/dn is limited to the patch radius along its eigen-direction,
+// r(e) = a b / sqrt((e.q_a)^2 b^2 + (e.q_b)^2 a^2). Non-DSF sides keep d_point.
+Matrix36 next_point_jac(
+  BodyInstance const& body,
+  GeometryId geometry,
+  contact_t const& contact,
+  Vector3 const& point,
+  Vector3 const& dir,
+  Matrix36 const& d_dir,
+  Matrix36 const& d_point,
+  elliptical_contact_patch_t const* patch) {
+  Geometry const& geom = body.model().geometry(geometry);
+  if (patch == nullptr || geom.type() != geometry_type_e::dsf_vert) {
+    return d_point;
+  }
+  auto const& dsf = static_cast<DsfVertGeometry const&>(geom);
+  Matrix3 const ds_dx = dsf.diffable_support(dir, body.frameFromBody()).ds_dx;
+  Eigen::Matrix<Scalar, 3, 2> const T =
+    contact.frame.frameFromContact().leftCols<2>();
+  Eigen::Matrix2d const H = T.transpose() * ds_dx * T;
+  Eigen::SelfAdjointEigenSolver<Eigen::Matrix2d> const eig {
+    0.5 * (H + H.transpose())};
+  if (eig.info() != Eigen::Success) {
+    return d_point;
+  }
+  Scalar const a = patch->semi_axis_first;
+  Scalar const b = patch->semi_axis_second;
+  Eigen::Vector2d radius = eig.eigenvalues();
+  for (int i = 0; i < 2; ++i) {
+    Vector3 const e = T * eig.eigenvectors().col(i);
+    Scalar const along_a = e.dot(patch->axis_first);
+    Scalar const along_b = e.dot(patch->axis_second);
+    Scalar const denom = std::sqrt(
+      along_a * along_a * b * b + along_b * along_b * a * a);
+    radius[i] = std::min(radius[i], denom > 0.0 ? a * b / denom : 0.0);
+  }
+  Eigen::Matrix2d const H_cap = eig.eigenvectors() * radius.asDiagonal() *
+    eig.eigenvectors().transpose();
+  Matrix36 D = d_dir;
+  D.rightCols<3>() +=
+    skew(dir) * body.frameFromBody().orientation.toRotationMatrix();
+  return point_velocity_jac(body, point) + T * H_cap * T.transpose() * D;
+}
+
+// Rows 0-2 constrain the current contact points, rows 3-5 the predicted
+// ones; the predicted normal row also reduces the linearized next gap,
+// erp * (gap + dgap). Each half is projected onto its own Coulomb cone.
+constraint_factor_t make_extended_contact_factor(
+  SceneSnapshot const& scene,
+  contact_t const& contact,
+  diffable_contact_feature_t const& feature,
+  simulation_config_t const& config,
+  Scalar dt) {
+  BodyInstance const& body_1 =
+    scene.body(contact.feature.pair.first.entity);
+  BodyInstance const& body_2 =
+    scene.body(contact.feature.pair.second.entity);
+  Matrix3 const R_cf = contact.frame.frameFromContact().transpose();
+  Scalar const erp = contact_error_reduction_ratio(
+    config.contact, body_1.id(), body_2.id());
+  elliptical_contact_patch_t patch;
+  if (config.contact.extended_patch_cap) {
+    patch = estimate_patch(scene, contact, config.contact);
+  }
+  elliptical_contact_patch_t const* cap =
+    config.contact.extended_patch_cap ? &patch : nullptr;
+
+  matrix_x6_t C_1(6, 6);
+  matrix_x6_t C_2(6, 6);
+  C_1.topRows<3>() =
+    R_cf * point_velocity_jac(body_1, contact.feature.point_first);
+  C_2.topRows<3>() =
+    R_cf * point_velocity_jac(body_2, contact.feature.point_second);
+  C_1.bottomRows<3>() = R_cf * next_point_jac(
+    body_1, contact.feature.pair.first.geometry, contact,
+    contact.feature.point_first, contact.frame.normal,
+    feature.d_normal.leftCols<6>(), feature.d_point_first.leftCols<6>(), cap);
+  C_2.bottomRows<3>() = R_cf * next_point_jac(
+    body_2, contact.feature.pair.second.geometry, contact,
+    contact.feature.point_second, -contact.frame.normal,
+    -feature.d_normal.rightCols<6>(), feature.d_point_second.rightCols<6>(),
+    cap);
+  C_1.row(5) -= erp * feature.d_gap.leftCols<6>();
+  C_2.row(5) += erp * feature.d_gap.rightCols<6>();
+
+  vector_x_t error = vector_x_t::Zero(6);
+  error[2] = erp * contact.feature.gap;
+  error[5] = erp * contact.feature.gap;
+  constraint_factor_t factor {
+    .id = factor_id_t {
+      .kind = factor_kind_e::contact_6d,
+      .first = body_1.id(),
+      .second = body_2.id(),
+      .first_geometry = contact.feature.pair.first.geometry,
+      .second_geometry = contact.feature.pair.second.geometry,
+    },
+    .hard_inequality = true,
+    .entities = {},
+    .jacobians = {},
+    .error = std::move(error),
+    .projector = [friction = contact.friction](vector_x_t const& v) {
+      vector_x_t projected(6);
+      projected << project_coulomb_impulse(v.head<3>(), friction),
+        project_coulomb_impulse(v.tail<3>(), friction);
+      return projected;
+    },
+    // Both halves are forces in the contact frame, which a single row basis
+    // cannot express; the experiment keeps the raw warm start.
+    .basis = {},
+  };
+  matrix_x6_t const J_1 = -dt * C_1;
+  matrix_x6_t const J_2 = dt * C_2;
+  if (body_1.isDynamic()) {
+    factor.entities.push_back(body_1.id());
+    factor.jacobians.push_back(J_1);
+  } else {
+    factor.error += J_1 * known_motion(body_1);
+  }
+  if (body_2.isDynamic()) {
+    factor.entities.push_back(body_2.id());
+    factor.jacobians.push_back(J_2);
+  } else {
+    factor.error += J_2 * known_motion(body_2);
+  }
+  return factor;
+}
+
+// Material point of a DSF that faces dir_next after the body turns by
+// dt * angular: the support along R exp(-dt w) R' dir_next at the current
+// pose, so it lies on the surface it will contact.
+Vector3 predicted_support(
+  BodyInstance const& body,
+  GeometryId geometry,
+  Vector3 const& dir_next,
+  Vector3 const& angular,
+  Scalar dt) {
+  auto const& dsf =
+    static_cast<DsfVertGeometry const&>(body.model().geometry(geometry));
+  Vector3 const turn = -dt * angular;
+  Scalar const angle = turn.norm();
+  Matrix3 const R = body.frameFromBody().orientation.toRotationMatrix();
+  Vector3 dir = dir_next;
+  if (angle > 0.0) {
+    dir = R * Eigen::AngleAxisd(angle, turn / angle) * R.transpose() *
+      dir_next;
+  }
+  return dsf.support(dir, body.frameFromBody()).s;
+}
+
+// Rows 0-2 constrain the current contact points. Rows 3-5 constrain the
+// material points that will be the contact points after the step, predicted
+// with the lookahead velocity v: the normal moves by dt * dn/dq * v and each
+// body turns by dt * w. A force there acts at a lever from the current point.
+// A plane side uses its point below the other body's predicted point.
+constraint_factor_t make_lookahead_contact_factor(
+  SceneSnapshot const& scene,
+  contact_t const& contact,
+  diffable_contact_feature_t const& feature,
+  std::map<EntityId, Vector6> const& lookahead,
+  simulation_config_t const& config,
+  Scalar dt) {
+  BodyInstance const& body_1 =
+    scene.body(contact.feature.pair.first.entity);
+  BodyInstance const& body_2 =
+    scene.body(contact.feature.pair.second.entity);
+  Matrix3 const R_cf = contact.frame.frameFromContact().transpose();
+  Vector3 const& normal = contact.frame.normal;
+  Scalar const erp = contact_error_reduction_ratio(
+    config.contact, body_1.id(), body_2.id());
+
+  Vector6 const& motion_1 = lookahead.at(body_1.id());
+  Vector6 const& motion_2 = lookahead.at(body_2.id());
+  Eigen::Matrix<Scalar, 12, 1> motion;
+  motion << motion_1, motion_2;
+  Vector3 const normal_next =
+    (normal + dt * feature.d_normal * motion).normalized();
+  bool const dsf_1 = body_1.model().geometry(
+    contact.feature.pair.first.geometry).type() == geometry_type_e::dsf_vert;
+  bool const dsf_2 = body_2.model().geometry(
+    contact.feature.pair.second.geometry).type() == geometry_type_e::dsf_vert;
+  Vector3 point_1 = contact.feature.point_first;
+  Vector3 point_2 = contact.feature.point_second;
+  if (dsf_1) {
+    point_1 = predicted_support(
+      body_1, contact.feature.pair.first.geometry, normal_next,
+      motion_1.tail<3>(), dt);
+  }
+  if (dsf_2) {
+    point_2 = predicted_support(
+      body_2, contact.feature.pair.second.geometry, -normal_next,
+      motion_2.tail<3>(), dt);
+  }
+  Matrix3 const tangent = Matrix3::Identity() - normal * normal.transpose();
+  if (!dsf_1) {
+    point_1 += tangent * (point_2 - contact.feature.point_second);
+  }
+  if (!dsf_2) {
+    point_2 += tangent * (point_1 - contact.feature.point_first);
+  }
+
+  matrix_x6_t C_1(6, 6);
+  matrix_x6_t C_2(6, 6);
+  C_1.topRows<3>() =
+    R_cf * point_velocity_jac(body_1, contact.feature.point_first);
+  C_2.topRows<3>() =
+    R_cf * point_velocity_jac(body_2, contact.feature.point_second);
+  C_1.bottomRows<3>() = R_cf * point_velocity_jac(body_1, point_1);
+  C_2.bottomRows<3>() = R_cf * point_velocity_jac(body_2, point_2);
+
+  vector_x_t error = vector_x_t::Zero(6);
+  error[2] = erp * contact.feature.gap;
+  error[5] = erp * normal.dot(point_2 - point_1);
+  constraint_factor_t factor {
+    .id = factor_id_t {
+      .kind = factor_kind_e::contact_6d,
+      .first = body_1.id(),
+      .second = body_2.id(),
+      .first_geometry = contact.feature.pair.first.geometry,
+      .second_geometry = contact.feature.pair.second.geometry,
+    },
+    .hard_inequality = true,
+    .entities = {},
+    .jacobians = {},
+    .error = std::move(error),
+    .projector = [friction = contact.friction](vector_x_t const& v) {
+      vector_x_t projected(6);
+      projected << project_coulomb_impulse(v.head<3>(), friction),
+        project_coulomb_impulse(v.tail<3>(), friction);
+      return projected;
+    },
+    .basis = {},
+  };
+  matrix_x6_t const J_1 = -dt * C_1;
+  matrix_x6_t const J_2 = dt * C_2;
+  if (body_1.isDynamic()) {
+    factor.entities.push_back(body_1.id());
+    factor.jacobians.push_back(J_1);
+  } else {
+    factor.error += J_1 * known_motion(body_1);
+  }
+  if (body_2.isDynamic()) {
+    factor.entities.push_back(body_2.id());
+    factor.jacobians.push_back(J_2);
+  } else {
+    factor.error += J_2 * known_motion(body_2);
+  }
+  return factor;
+}
+
 }  // namespace
 
 class Simulator::Impl {
@@ -396,11 +661,35 @@ public:
       bounding_volume_middle_phase(
         view, body_pairs, config_.contact.detection_margin);
 
+    bool const extended = config_.contact.model ==
+      simulation_contact_model_e::extended_6d;
+    bool const lookahead = config_.contact.model ==
+      simulation_contact_model_e::lookahead_6d;
+    // Lookahead velocity: the incoming velocity, i.e. the previous step's
+    // solution. Averaging two steps was tried and destabilized dt = 0.01.
+    std::map<EntityId, Vector6> lookahead_motion;
+    for (std::size_t i = 0; i < scene.bodyCount(); ++i) {
+      lookahead_motion.emplace(scene.body(i).id(), known_motion(scene.body(i)));
+    }
     std::vector<contact_t> contacts;
     for (collision_pair_t const& pair : geom_pairs) {
       BodyInstance const& body_1 = scene.body(pair.first.entity);
       BodyInstance const& body_2 = scene.body(pair.second.entity);
       if (!body_1.isDynamic() && !body_2.isDynamic()) {
+        continue;
+      }
+      if ((extended || lookahead) && has_diffable_contact(scene, pair)) {
+        diffable_contact_feature_t const feature =
+          compute_diffable_contact(scene, pair);
+        if (feature.gap > config_.contact.detection_margin) {
+          continue;
+        }
+        contact_t contact = make_contact(scene, feature);
+        solver_.add_factor(lookahead
+          ? make_lookahead_contact_factor(
+              scene, contact, feature, lookahead_motion, config_, dt)
+          : make_extended_contact_factor(scene, contact, feature, config_, dt));
+        contacts.push_back(std::move(contact));
         continue;
       }
       contact_feature_t feature = compute_contact(scene, pair);
