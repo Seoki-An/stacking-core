@@ -175,8 +175,11 @@ __device__ __forceinline__ void
 evaluate_contact(scene_data_t scene, cuda_query_t const *queries,
                  Result *results, std::size_t index,
                  cuda_direction_config_t config,
-                 cuda_direction_config_t const *configs) {
+                 cuda_direction_config_t const *configs,
+                 unsigned target_geometry = 0) {
   auto q = queries[index];
+  if constexpr (Hausdorff)
+    q.geometry_first = target_geometry;
   if (q.kind !=
       (Hausdorff ? cuda_query_kind_e::hausdorff : cuda_query_kind_e::contact))
     return;
@@ -186,7 +189,8 @@ evaluate_contact(scene_data_t scene, cuda_query_t const *queries,
   vec_t warm = vec(0, 0, 0);
   // Separated convex geometries have one optimal direction; a penetrating
   // pair may have several, and starts from the centers like the CPU.
-  if (config.warm_start && out.status == cuda_query_status_e::success && out.gap > 0.f)
+  if (!Hausdorff && config.warm_start &&
+      out.status == cuda_query_status_e::success && out.gap > 0.f)
     warm = vec(out.normal[0], out.normal[1], out.normal[2]);
   clear_result(out);
   if (!validate(scene, q, true, out))
@@ -222,7 +226,13 @@ evaluate_contact(scene_data_t scene, cuda_query_t const *queries,
     center1 = position(cache1.pose);
     center2 = position(cache2.pose);
   } else {
-    center1 = body_center(m1, first);
+    if (q.geometry_first >= first.geometry_count ||
+        m1.geometries[q.geometry_first].kind != cuda_geometry_e::dsf_vert) {
+      status(out, cuda_query_status_e::unsupported_geometry);
+      return;
+    }
+    cache1 = load_support(m1, m1.geometries[q.geometry_first], first.frame_from_body);
+    center1 = position(cache1.pose);
     center2 = body_center(m2, second);
   }
   auto dir = center2 - center1;
@@ -237,8 +247,9 @@ evaluate_contact(scene_data_t scene, cuda_query_t const *queries,
     if (lane == 0)
       out.iters = iter + 1;
     if constexpr (Hausdorff) {
-      if (!body_support(m1, first, dir, a) ||
-          !body_support(m2, second, dir, b)) {
+      a = support(cache1, dir);
+      a.geometry = q.geometry_first;
+      if (!body_support(m2, second, dir, b)) {
         status(out, cuda_query_status_e::unsupported_geometry);
         return;
       }
@@ -292,7 +303,7 @@ evaluate_contact(scene_data_t scene, cuda_query_t const *queries,
     trial = broadcast(trial);
     support_result_t next_a, next_b;
     if constexpr (Hausdorff) {
-      body_support<false>(m1, first, trial, next_a);
+      next_a = support<false>(cache1, trial);
       body_support<false>(m2, second, trial, next_b);
     } else {
       next_a = support<false>(cache1, trial);
@@ -332,7 +343,8 @@ evaluate_contact(scene_data_t scene, cuda_query_t const *queries,
     }
   }
   if constexpr (Hausdorff) {
-    body_support(m1, first, dir, a);
+    a = support(cache1, dir);
+    a.geometry = q.geometry_first;
     body_support(m2, second, dir, b);
   } else {
     a = support(cache1, dir);
@@ -433,6 +445,53 @@ evaluate_contact(scene_data_t scene, cuda_query_t const *queries,
     }
   }
 }
+// Select an alternative target component by its optimized signed margin.
+// Reuse the output slot for scalar trials, then compute the winning derivative.
+// Single-component targets retain one solve; no full result is held per lane.
+__device__ void evaluate_hausdorff(scene_data_t scene,
+                                  cuda_query_t const *queries,
+                                  cuda_query_result_t *results, std::size_t index,
+                                  cuda_direction_config_t config,
+                                  cuda_direction_config_t const *configs) {
+  auto q = queries[index];
+  if (q.kind != cuda_query_kind_e::hausdorff)
+    return;
+  auto &out = results[index];
+  clear_result(out);
+  if (!validate(scene, q, true, out))
+    return;
+  auto const &body = scene.bodies[q.job * scene.body_capacity + q.first];
+  auto model = scene.models[body.model];
+  unsigned count = 0, best = 0;
+  for (unsigned i = 0; i < body.geometry_count; ++i)
+    if (model.geometries[i].kind == cuda_geometry_e::dsf_vert) {
+      if (!count)
+        best = i;
+      ++count;
+    }
+  if (!count) {
+    status(out, cuda_query_status_e::unsupported_geometry);
+    return;
+  }
+  if (count > 1) {
+    float best_gap = -CUDART_INF_F;
+    for (unsigned i = 0; i < body.geometry_count; ++i) {
+      if (model.geometries[i].kind != cuda_geometry_e::dsf_vert)
+        continue;
+      evaluate_contact<true, false>(scene, queries, results, index, config, configs, i);
+      __syncwarp();
+      if (out.status != cuda_query_status_e::success)
+        return;
+      if (out.gap > best_gap) {
+        best_gap = out.gap;
+        best = i;
+      }
+      __syncwarp();
+    }
+  }
+  evaluate_contact<true>(scene, queries, results, index, config, configs, best);
+}
+
 // One warp owns one query, including all reductions in the evaluator.
 __global__ void support_kernel(scene_data_t scene, cuda_query_t const *queries,
                                cuda_query_result_t *results, std::size_t count,
@@ -450,9 +509,12 @@ __global__ void contact_kernel(scene_data_t scene, cuda_query_t const *queries,
                                cuda_direction_config_t const *configs) {
   auto index =
       (static_cast<std::size_t>(blockIdx.x) * blockDim.x + threadIdx.x) / 32;
-  if (index < count && (!active || active[index]))
-    evaluate_contact<Hausdorff>(scene, queries, results, index, config,
-                                configs);
+  if (index < count && (!active || active[index])) {
+    if constexpr (Hausdorff)
+      evaluate_hausdorff(scene, queries, results, index, config, configs);
+    else
+      evaluate_contact<false>(scene, queries, results, index, config, configs);
+  }
 }
 __global__ void simulation_contacts(scene_data_t scene,
                                     cuda_query_t const *queries,
@@ -492,9 +554,10 @@ __device__ void drain_queue(scene_data_t scene, cuda_query_t const *queries,
       auto index = base + queue.indices[base + offset + i];
       if constexpr (Kind == 0)
         evaluate_support(scene, queries, results, index);
+      else if constexpr (Kind == 2)
+        evaluate_hausdorff(scene, queries, results, index, config, configs);
       else
-        evaluate_contact<Kind == 2>(scene, queries, results, index, config,
-                                    configs);
+        evaluate_contact<false>(scene, queries, results, index, config, configs);
       __syncwarp();
     }
   }

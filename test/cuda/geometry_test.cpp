@@ -1,3 +1,4 @@
+#include "../posegen/hausdorff_cases.hpp"
 #include "../../src/posegen/objective.hpp"
 #include "../../src/cuda/runtime.hpp"
 #include "../../src/cuda/workspace_access.hpp"
@@ -182,6 +183,59 @@ pose_t perturb(pose_t p, int c, double delta) {
     p.orientation =
         p.orientation * Quaternion(Eigen::AngleAxisd(delta, Vector3::Unit(c - 3)));
   return p;
+}
+void compound_targets() {
+  namespace fixture = stacking_core::hausdorff_test;
+  CudaContext context;
+  auto w = context.create_workspace(cuda_capacity_t::small(1));
+  auto arms = fixture::arms();
+  auto target = fixture::model({arms[0], arms[1]});
+  auto stone = fixture::stone();
+  cuda_query_t q;
+  q.kind = cuda_query_kind_e::hausdorff;
+  q.second = 1;
+  for (auto const &test : fixture::cases()) {
+    pose_t pose{test.position, Quaternion::Identity()};
+    auto scene = make_scene({target, stone}, {{}, pose});
+    upload(*w, scene);
+    auto result = query(*w, q);
+    auto cpu = posegen_detail::compute_hausdorff(scene.body(0), scene.body(1), {});
+    require(result.status == cuda_query_status_e::success);
+    require(result.geometry_first == test.component);
+    require(test.contained ? result.gap > .1 : result.gap < -.2);
+    near(result.gap, cpu.gap, 2e-5);
+    for (int c = 0; c < 6; ++c)
+      near(result.d_gap[6 + c], cpu.d_gap[c], 2e-4);
+    if (!test.contained) {
+      require(result.termination == cuda_termination_e::converged);
+      // Check both target and candidate pose columns of the selected component.
+      for (int c = 0; c < 12; ++c) {
+        double h = 2e-3;
+        std::vector<pose_t> plus{{}, pose}, minus = plus;
+        plus[c / 6] = perturb(plus[c / 6], c % 6, h);
+        minus[c / 6] = perturb(minus[c / 6], c % 6, -h);
+        upload(*w, make_scene({target, stone}, plus));
+        auto rp = query(*w, q);
+        upload(*w, make_scene({target, stone}, minus));
+        auto rm = query(*w, q);
+        require(rp.status == cuda_query_status_e::success && rm.status == cuda_query_status_e::success);
+        require(rp.geometry_first == test.component && rm.geometry_first == test.component);
+        near((rp.gap - rm.gap) / (2 * h), result.d_gap[c], 3e-3);
+      }
+    }
+    auto reversed = fixture::model({arms[1], arms[0]});
+    upload(*w, make_scene({reversed, stone}, {{}, pose}));
+    auto reordered = query(*w, q);
+    require(reordered.status == cuda_query_status_e::success);
+    require(reordered.geometry_first == 1 - test.component);
+    near(reordered.gap, result.gap, 2e-5);
+    // Identical alternatives select the first geometry deterministically.
+    auto duplicate = fixture::model({arms[test.component], arms[test.component]});
+    upload(*w, make_scene({duplicate, stone}, {{}, pose}));
+    auto tied = query(*w, q);
+    require(tied.status == cuda_query_status_e::success && tied.geometry_first == 0);
+    near(tied.gap, result.gap, 2e-5);
+  }
 }
 void simulation_queries() {
   using namespace stacking_core::cuda_detail;
@@ -562,6 +616,7 @@ int main(int argc, char** argv) {
       recorded(argv[1]);
     else {
       synthetic();
+      compound_targets();
       std::cout << "GPU support, contacts, target, finite differences and pair checks "
                    "passed\n";
     }

@@ -36,7 +36,11 @@ struct hausdorff_result_t {
     Eigen::Matrix<Scalar, 1, 6>::Zero();
 };
 
-// Shared CPU reference; also used by the CUDA geometry parity tests.
+// Signed containment margin: max_i min_{|u|=1}(h_target_i(u) - h_candidate(u)).
+// Candidate support is the maximum over its DSF components. A nonnegative
+// globally minimized margin means containment in one target component. Direction
+// solves are local approximations. The active component supplies the witnesses and derivatives;
+// the first component wins ties. Shared CPU reference for CUDA parity tests.
 [[nodiscard]] hausdorff_result_t compute_hausdorff(
   BodyInstance const& target, BodyInstance const& candidate,
   posegen_hausdorff_config_t const& config);

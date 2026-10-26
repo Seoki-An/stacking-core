@@ -1107,6 +1107,24 @@ tolerance remains 1e-6; roundoff does not silently enlarge it.
 Contact and Hausdorff queries return witnesses, normals, signed gaps, selected
 component indices, and full 12-column pose Jacobians (first body, then second).
 For Hausdorff, the first body is the target and the second is the candidate.
+Target DSFs are alternative containing regions. The signed margin is
+`max_i min_{|u|=1}(h_target_i(u) - max_j h_candidate_j(u))`: each direction
+solve fixes one target DSF and retains compound support for the candidate.
+The largest component margin supplies the witnesses and derivatives, with
+first-component tie breaking. This allows a stone inside either arm of an
+L-shaped target while penalizing placement in its concave gap. It requires the
+whole candidate convex hull to fit inside one target component; it does not
+implement containment across the full union of several components. Separate
+target bodies still contribute separate penalties to the pose objective.
+
+CPU and CUDA both run a direction solve per target component. CUDA selects the
+largest margin with derivative-free query outputs and then solves that component
+with derivatives; single-component targets retain one solve. Direction searches
+remain local, and active target/candidate component switches can be nonsmooth.
+The formula describes the intended optimized margin, not a guarantee of a global
+minimum from the numerical direction solver. Tests in
+`test/posegen/hausdorff_test.cpp` and `test/cuda/geometry_test.cpp` cover both L
+arms, the concave gap, component reordering, and active-feature derivatives.
 The implicit 3×3 derivative system uses a pivoted solve, a scale-relative pivot
 guard, and a backward-error check. It does not form an explicit inverse.
 Support, ground, and box queries use the first six pose columns. Ground is one

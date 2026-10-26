@@ -7,6 +7,8 @@ enum class cuda_query_kind_e : std::uint32_t {
   geometry_support,
   body_support,
   contact,
+  // max_i min_u(h_target_i(u) - max_j h_candidate_j(u)); first is target.
+  // Requires the whole candidate to fit in one DSF target component.
   hausdorff,
   ground,
   box,

@@ -474,10 +474,11 @@ void PoseObjective::compute_scene_components() {
   }
 }
 
-hausdorff_result_t compute_hausdorff(
-  BodyInstance const& target,
+static hausdorff_result_t compute_component_hausdorff(
+  BodyInstance const& target, DsfVertGeometry const& geometry,
   BodyInstance const& candidate, posegen_hausdorff_config_t const& config) {
-  Vector3 dir = body_support_center(candidate) - body_support_center(target);
+  Vector3 dir = body_support_center(candidate) -
+    target.frameFromGeometry(geometry.id()).position;
   if (dir.squaredNorm() < 1e-12) {
     dir = Vector3::UnitZ();
   } else {
@@ -488,10 +489,10 @@ hausdorff_result_t compute_hausdorff(
   diffable_support_t candidate_support;
   diffable_support_t target_support;
   for (int iter = 0; iter < config.max_iters; ++iter) {
-    if (!body_support(candidate, dir, candidate_support) ||
-        !body_support(target, dir, target_support)) {
+    if (!body_support(candidate, dir, candidate_support)) {
       break;
     }
+    target_support = geometry.diffable_support(dir, target.frameFromBody());
     Scalar const objective = target_support.h - candidate_support.h;
     Vector3 const grad = target_support.s - candidate_support.s;
     Vector3 const proj_grad = grad - grad.dot(dir) * dir;
@@ -512,7 +513,7 @@ hausdorff_result_t compute_hausdorff(
       -grad_t, hess, Scalar {0.1}, radius);
     Vector3 const new_dir = (dir + V_t * step).normalized();
     Scalar const new_objective =
-      body_support_height(target, new_dir) -
+      geometry.support(new_dir, target.frameFromBody()).h -
       body_support_height(candidate, new_dir);
     Scalar const model = objective + grad_t.dot(step) +
       0.5 * step.dot(hess * step);
@@ -529,7 +530,7 @@ hausdorff_result_t compute_hausdorff(
   }
 
   body_support(candidate, dir, candidate_support);
-  body_support(target, dir, target_support);
+  target_support = geometry.diffable_support(dir, target.frameFromBody());
   Vector3 const delta = target_support.s - candidate_support.s;
   Matrix3 const P = Matrix3::Identity() - dir * dir.transpose();
   Matrix36 const d_dir =
@@ -545,6 +546,25 @@ hausdorff_result_t compute_hausdorff(
     dir.transpose() * candidate_support.ds_dq;
   out.normal = dir;
   return out;
+}
+
+hausdorff_result_t compute_hausdorff(
+  BodyInstance const& target,
+  BodyInstance const& candidate, posegen_hausdorff_config_t const& config) {
+  // Each target component is an alternative containing region. The candidate
+  // retains compound (convex-hull) support within every direction solve.
+  auto const geometries = dsf_geometries(target);
+  if (geometries.empty()) {
+    throw std::invalid_argument("Hausdorff target requires a DSF geometry");
+  }
+  auto best = compute_component_hausdorff(target, *geometries.front(), candidate, config);
+  for (std::size_t i = 1; i < geometries.size(); ++i) {
+    auto const feature = compute_component_hausdorff(target, *geometries[i], candidate, config);
+    if (feature.gap > best.gap) {
+      best = feature;
+    }
+  }
+  return best;
 }
 
 PoseObjective::force_result_t PoseObjective::solve_force(
