@@ -51,9 +51,11 @@ class CMakeBuild(build_ext):
 
     def build_extension(self, extension: Extension) -> None:
         output = Path(self.get_ext_fullpath(extension.name)).resolve()
-        temporary = Path(self.build_temp) / extension.name
-        temporary.mkdir(parents=True, exist_ok=True)
-        staged_output = temporary.resolve() / "python" / "stacking_core"
+        # Editable installs give a fresh build_temp per run; a fixed directory
+        # lets CMake rebuild incrementally.
+        build_dir = Path(__file__).resolve().parent / "build" / "cmake"
+        build_dir.mkdir(parents=True, exist_ok=True)
+        staged_output = build_dir / "python" / "stacking_core"
 
         build_type = "Debug" if self.debug else "Release"
         configure = [
@@ -61,7 +63,7 @@ class CMakeBuild(build_ext):
             "-S",
             str(ROOT),
             "-B",
-            str(temporary),
+            str(build_dir),
             f"-DCMAKE_BUILD_TYPE={build_type}",
             "-DBUILD_TESTING=OFF",
             "-DSTACKING_CORE_BUILD_PYTHON=ON",
@@ -75,13 +77,12 @@ class CMakeBuild(build_ext):
         build = [
             "cmake",
             "--build",
-            str(temporary),
+            str(build_dir),
             "--target",
             "stacking-core-python",
         ]
-        parallel = os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL")
-        if not parallel and self.parallel:
-            build.extend(["-j", str(self.parallel)])
+        if not os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL"):
+            build.extend(["-j", str(self.parallel or os.cpu_count())])
         subprocess.run(build, check=True)
 
         # A running consumer may have the old extension mmap'd. Replacing its

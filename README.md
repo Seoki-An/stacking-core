@@ -131,14 +131,22 @@ canonical scene snapshots, simulation configuration, contacts, and solver
 statistics:
 
 ```bash
-python -m pip install -e python
+python -m pip install "setuptools>=68" wheel "nanobind>=3.0"
+python -m pip install -e python --no-build-isolation
 ```
 
-After changing C++ bindings, rerun this command to rebuild the native
-extension used by an editable install. Updating `python/stacking_core/__init__.py`
-alone does not rebuild `_native`. The editable build stages the extension and
-atomically replaces the installed file so an open application can finish using
-the previous binary.
+After changing C++ sources or bindings, rerun the second command to rebuild the
+native extension used by an editable install. Updating
+`python/stacking_core/__init__.py` alone does not rebuild `_native`. The editable
+build stages the extension and atomically replaces the installed file so an open
+application can finish using the previous binary.
+
+The build reuses the CMake tree in `python/build/cmake` and compiles with one
+job per CPU unless `CMAKE_BUILD_PARALLEL_LEVEL` is set, so a rebuild only
+recompiles changed files. `--no-build-isolation` keeps the nanobind path stable
+between installs; without it, pip installs nanobind into a new temporary
+environment each time, which forces the bindings to recompile. Delete
+`python/build/cmake` to force a clean build.
 
 Pip builds automatically include the CUDA module when `nvcc` is on `PATH` or
 `CUDACXX` specifies a CUDA compiler. Without either, they build CPU-only.
@@ -148,8 +156,8 @@ at runtime. No `PYTHONPATH` override is needed after installation.
 To require CUDA explicitly, or request a CPU-only build:
 
 ```bash
-STACKING_CORE_ENABLE_CUDA=ON python -m pip install -e python
-STACKING_CORE_ENABLE_CUDA=OFF python -m pip install -e python
+STACKING_CORE_ENABLE_CUDA=ON python -m pip install -e python --no-build-isolation
+STACKING_CORE_ENABLE_CUDA=OFF python -m pip install -e python --no-build-isolation
 ```
 
 The default is `STACKING_CORE_ENABLE_CUDA=AUTO`. CUDA builds require CMake 3.24+
