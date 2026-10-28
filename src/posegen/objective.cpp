@@ -102,16 +102,20 @@ Vector3 vex(Matrix3 const& value) {
   return Vector3 {-value(1, 2), value(0, 2), -value(0, 1)};
 }
 
+// Pose derivative of the smoothed cone at a fixed world-frame force f, the
+// variable the rest of the pose gradient holds fixed:
+//   c = sqrt(|f|^2 - (n.f)^2 + eps^2) - friction * n.f,
+//   dc/dq = -((n.f) / sqrt(...) + friction) * f' dn/dq.
 Vector6 cone_pose_grad(
   Vector3 const& force,
   Vector3 const& normal,
   Matrix36 const& d_normal,
   Scalar friction,
   Scalar eps) {
-  static_cast<void>(friction);
   Vector3 const tangent = force - normal.dot(force) * normal;
   Scalar const denom = std::sqrt(tangent.squaredNorm() + eps * eps);
-  return normal.dot(force) / denom * d_normal.transpose() * force;
+  return -(normal.dot(force) / denom + friction) *
+    d_normal.transpose() * force;
 }
 
 template <force_factor_e factor>

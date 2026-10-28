@@ -260,7 +260,10 @@ posegen_force_solver_stats_t ForceGraph::solve() {
       }
       Vector3 const grad = cone_grad(
         edge.representative_force, edge.friction, obj.eps_cone);
-      edge.contact_multiplier = -grad.dot(force_diff) / grad.squaredNorm();
+      // A cone multiplier is nonnegative; an inexact solve can leave a small
+      // negative estimate on a contact strictly inside its cone.
+      edge.contact_multiplier = std::max(
+        -grad.dot(force_diff) / grad.squaredNorm(), Scalar {0.0});
     }
   });
   return stats;

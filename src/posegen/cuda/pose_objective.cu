@@ -45,7 +45,9 @@ __global__ void contacts(pose_view_t v) {
     if (m.second >= 0) {
       vec_t dn = vec(f.d_normal[6 + lane], f.d_normal[12 + 6 + lane],
                      f.d_normal[24 + 6 + lane]);
-      grad += edge.multiplier * dot(normal, force) / denom * dot(dn, force);
+      // The same smoothed-cone derivative as the CPU cone_pose_grad.
+      grad -= edge.multiplier * (dot(normal, force) / denom + edge.friction) *
+              dot(dn, force);
     }
     for (int side = 0; side < (m.second < 0 ? 1 : 2); ++side) {
       int node = side ? m.second : m.first;

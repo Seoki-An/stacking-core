@@ -145,6 +145,41 @@ posegen_config_t diffsim_reference_config() {
 
 }  // namespace
 
+// The pose update of the trust-region solver: translate, then rotate by the
+// body-frame rotation vector.
+pose_t step_pose(pose_t const& pose, Vector6 const& step) {
+  Scalar const angle = step.tail<3>().norm();
+  Quaternion rotation = Quaternion::Identity();
+  if (angle > 0.0) {
+    rotation = Quaternion {
+      Eigen::AngleAxis<Scalar> {angle, step.tail<3>() / angle}};
+  }
+  return pose_t {pose.position + step.head<3>(), pose.orientation * rotation};
+}
+
+Vector6 finite_difference_grad(
+  posegen_detail::PoseObjective& objective, pose_t const& pose, Scalar h) {
+  Vector6 grad;
+  for (int i = 0; i < 6; ++i) {
+    Vector6 step = Vector6::Zero();
+    step[i] = h;
+    grad[i] = (objective.eval(step_pose(pose, step)).objective -
+               objective.eval(step_pose(pose, -step)).objective) / (2.0 * h);
+  }
+  return grad;
+}
+
+// Exact force solves, so the pose gradient can be compared with finite
+// differences of the objective.
+posegen_config_t exact_force_config() {
+  posegen_config_t config;
+  config.force_solver.method = posegen_force_solver_e::augmented_lagrangian;
+  config.force_solver.tol_abs = 1e-11;
+  config.force_solver.tol_rel = 1e-12;
+  config.force_solver.max_iters = 100000;
+  return config;
+}
+
 int main() {
   using namespace stacking_core;
 
@@ -273,20 +308,22 @@ int main() {
   // The stack, multi, and boundary values are no longer diffsim's. The pose
   // objective now includes the force solve's rho regularization, so its value
   // is the minimum whose envelope gradient the pose update uses, and the cone
-  // KKT multiplier counts rho from both node copies of a pair contact. With
+  // KKT multiplier counts rho from both node copies of a pair contact, and the
+  // cone term differentiates the world-frame cone, sign and friction included
+  // (checked against finite differences on the slope below). With
   // that gradient the candidate slides off the lower cube, as it already did
   // with exact force solves; only diffsim's force error kept it on top.
   require_pose_near(
     stack.optimal_pose,
-    Vector3 {1.0424718098499959, 2.0362574354803121e-5, 0.4065607395064405},
+    Vector3 {1.120676405073211, -8.1657138086289888e-5, 0.40734009418177897},
     Quaternion {
-      0.99999999758509306,
-      3.7678656393398586e-7,
-      4.8068321982092811e-5,
-      5.0190718264340568e-5},
+      0.99998937223915429,
+      1.7723751260039733e-7,
+      5.7513440349801755e-7,
+      -0.0046103588124959266},
     5e-7);
-  require(std::abs(stack.c_feq - 0.0094668109339855616) < 1e-9);
-  require(std::abs(stack.c_gap - 0.10344022547373083) < 1e-9);
+  require(std::abs(stack.c_feq - 0.0047160533450679443) < 1e-9);
+  require(std::abs(stack.c_gap - 0.10266071055394232) < 1e-9);
   require_solver_stats(stack, config);
 
   // A placed body outside the candidate's contact component takes no part in
@@ -394,17 +431,17 @@ int main() {
   require_pose_near(
     boundary.optimal_pose,
     Vector3 {
-      1.2704839564787143,
-      0.06331271735567244,
-      0.40750503930515813},
+      1.0739008220260837,
+      -0.00166580070014996,
+      0.40596787734169471},
     Quaternion {
-      0.93035826914641262,
-      -0.00076388642025809804,
-      0.0017764033236507147,
-      -0.36664663083091337},
+      0.99898875121669883,
+      0.00022547901842336169,
+      0.00043356214580717907,
+      0.044958159721885813},
     2e-6);
-  require(std::abs(boundary.c_feq - 0.0040928382001597704) < 1e-9);
-  require(std::abs(boundary.c_gap - 0.1027534349009509) < 1e-8);
+  require(std::abs(boundary.c_feq - 0.01040464922188517) < 1e-9);
+  require(std::abs(boundary.c_gap - 0.10404948331546637) < 1e-8);
   require_solver_stats(boundary, config);
 
   // The interior-point backend solves the same force subproblem directly over
@@ -496,6 +533,55 @@ int main() {
   require(std::abs(alm_result.c_feq - exact_interior_result.c_feq) < 1e-10);
   require(alm_result.candidate_contact_forces.cols() == 2);
   require_solver_stats(alm_result, alm_config);
+
+  // A candidate on a slope steeper than its friction angle loads its contact
+  // at the friction limit, so the cone multiplier and the cone term of the
+  // pose gradient are active; the stacked scenes above only exercise sticking
+  // contacts, where that term vanishes.
+  {
+    Quaternion const tilt {
+      Eigen::AngleAxis<Scalar> {0.7, Vector3::UnitY()}};
+    Vector3 const normal = tilt * Vector3::UnitZ();
+    pose_t const slope_pose {Vector3 {0.0, 0.0, 2.0}, tilt};
+    pose_t const candidate_pose {
+      slope_pose.position + 0.65 * normal + 0.2 * (tilt * Vector3::UnitX()) +
+        Vector3 {0.0, 0.05, 0.0},
+      tilt * Quaternion {Eigen::AngleAxis<Scalar> {0.03, Vector3::UnitX()}}};
+    auto const slab = make_model(4, {
+      cube_nodes(Vector3::Zero(), Vector3 {2.0, 1.0, 0.25}),
+    });
+    auto body = [](std::uint64_t id, std::shared_ptr<BodyModel const> model,
+                   pose_t const& pose) {
+      return BodyInstance(body_instance_config_t {
+        .id = EntityId {id},
+        .model = std::move(model),
+        .frame_from_body = pose,
+        .motion = motion_t {},
+        .mobility = mobility_e::dynamic,
+      });
+    };
+    scene_t slope_scene = make_scene({
+      body(1, cube, candidate_pose),
+      body(2, slab, slope_pose),
+    });
+    posegen_config_t const exact = exact_force_config();
+    posegen_detail::PoseObjective objective(exact, posegen_problem_t {
+      .scene = slope_scene.view,
+      .candidate = EntityId {1},
+      .targets = {},
+      .boundaries = {EntityId {2}},
+    });
+    Vector6 const grad = objective.eval(candidate_pose).grad;
+    Scalar multiplier = 0.0;
+    for (auto const& [entities, edge] : objective.force_graph()
+           .edges<posegen_detail::force_factor_e::pair_contact>()) {
+      static_cast<void>(entities);
+      multiplier = std::max(multiplier, edge.contact_multiplier);
+    }
+    require(multiplier > 1e-2);
+    Vector6 const fd = finite_difference_grad(objective, candidate_pose, 1e-6);
+    require((grad - fd).norm() < 1e-5 * fd.norm());
+  }
 
   bool rejected_candidate = false;
   try {

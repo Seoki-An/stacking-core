@@ -423,7 +423,7 @@ __global__ void finish_contacts(force_view_t v) {
     dot += grad[k] * diff;
     norm += grad[k] * grad[k];
   }
-  e.multiplier = job.iters && norm > 0 ? -dot / norm : 0;
+  e.multiplier = job.iters && norm > 0 ? fmaxf(-dot / norm, 0.f) : 0;
   e.violation = fmaxf(0, r - e.friction * e.representative[2]);
   e.failed |= !isfinite(e.multiplier) || !isfinite(r);
 }
