@@ -194,6 +194,58 @@ void ForceGraph::init() {
   });
 }
 
+force_graph::state_t ForceGraph::save_state() {
+  force_graph::state_t state;
+  for (auto const& [id, node] : nodes_) {
+    static_cast<void>(id);
+    state.force.push_back(node.force_storage);
+    state.consensus_dual.push_back(node.consensus_dual_storage);
+    state.contact_dual.push_back(node.contact_dual_storage);
+  }
+  for_each_factor([&]<force_factor_e factor>() {
+    for (auto const& [entities, edge] : edges<factor>()) {
+      static_cast<void>(entities);
+      std::array<Vector4, 2> auxiliary {Vector4::Zero(), Vector4::Zero()};
+      std::copy(edge.auxiliary.begin(), edge.auxiliary.end(),
+                auxiliary.begin());
+      state.auxiliary.push_back(auxiliary);
+      state.representative_force.push_back(edge.representative_force);
+      state.contact_multiplier.push_back(edge.contact_multiplier);
+    }
+  });
+  state.interior_point_forces = interior_point_forces_;
+  return state;
+}
+
+// Copies into the existing storage, which the edges point into.
+void ForceGraph::restore_state(force_graph::state_t const& state) {
+  std::size_t index = 0;
+  for (auto& [id, node] : nodes_) {
+    static_cast<void>(id);
+    std::copy(state.force[index].begin(), state.force[index].end(),
+              node.force_storage.begin());
+    std::copy(state.consensus_dual[index].begin(),
+              state.consensus_dual[index].end(),
+              node.consensus_dual_storage.begin());
+    std::copy(state.contact_dual[index].begin(),
+              state.contact_dual[index].end(),
+              node.contact_dual_storage.begin());
+    ++index;
+  }
+  index = 0;
+  for_each_factor([&]<force_factor_e factor>() {
+    for (auto& [entities, edge] : edges<factor>()) {
+      static_cast<void>(entities);
+      std::copy_n(state.auxiliary[index].begin(), edge.cardinality,
+                  edge.auxiliary.begin());
+      edge.representative_force = state.representative_force[index];
+      edge.contact_multiplier = state.contact_multiplier[index];
+      ++index;
+    }
+  });
+  interior_point_forces_ = state.interior_point_forces;
+}
+
 posegen_force_solver_stats_t ForceGraph::solve() {
   init();
   admm_stats_ = {};
@@ -237,6 +289,9 @@ posegen_force_solver_stats_t ForceGraph::solve() {
       node.lhs_diag_base.array() += obj.k_comp * node.gap.array();
     }
     node.q = node.jac * node_wrench(node) * node.mass * gravity;
+    if ((node.load.array() != 0.0).any()) {
+      node.q += node.jac * node_wrench(node) * node.load;
+    }
   }
 
   stats = config_.force_solver.method == posegen_force_solver_e::graph_admm
@@ -256,7 +311,7 @@ posegen_force_solver_stats_t ForceGraph::solve() {
           continue;
         }
         force_diff += edge.jac[idx] * obj.k_wrench *
-          (node.jac.transpose() * *node.force + node.mass * gravity);
+          force_graph::net_wrench(node, gravity);
       }
       Vector3 const grad = cone_grad(
         edge.representative_force, edge.friction, obj.eps_cone);

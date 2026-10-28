@@ -7,6 +7,7 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <tuple>
 #include <vector>
 
 namespace stacking_core::posegen_detail {
@@ -18,6 +19,7 @@ struct objective_eval_t {
   Scalar c_feq = 0.0;
   Scalar c_comp = 0.0;
   Scalar c_gap = 0.0;
+  Scalar c_feq_robust = 0.0;
   std::map<EntityId, Vector6> net_wrench;
   std::map<EntityId, std::vector<Vector3>> contact_force;
   std::map<EntityId, std::vector<Vector3>> contact_point;
@@ -44,6 +46,31 @@ struct hausdorff_result_t {
 [[nodiscard]] hausdorff_result_t compute_hausdorff(
   BodyInstance const& target, BodyInstance const& candidate,
   posegen_hausdorff_config_t const& config);
+
+// One edge's solver state, kept with its contact points so a later graph can
+// match it to the nearest contact between the same entities.
+template <force_factor_e factor>
+struct warm_start_t {
+  typename force_graph::edge_t<factor>::point_array_t points;
+  typename force_graph::edge_t<factor>::point_array_t normals;
+  std::array<Vector3, force_graph::edge_t<factor>::cardinality> force;
+  std::array<Vector3, force_graph::edge_t<factor>::cardinality>
+    consensus_dual;
+  std::array<Vector4, force_graph::edge_t<factor>::cardinality> contact_dual;
+  std::array<Vector4, force_graph::edge_t<factor>::cardinality> auxiliary;
+  Vector3 representative_force = Vector3::Zero();
+  Scalar contact_multiplier = 0.0;
+  bool used = false;
+};
+
+template <force_factor_e factor>
+using warm_start_map_t = std::multimap<
+  typename force_graph::edge_t<factor>::entity_array_t,
+  warm_start_t<factor>>;
+
+using graph_warm_start_t = std::tuple<
+  warm_start_map_t<force_factor_e::ground_contact>,
+  warm_start_map_t<force_factor_e::pair_contact>>;
 
 class PoseObjective {
 public:
@@ -92,6 +119,18 @@ private:
     std::shared_ptr<SceneSnapshot const> const& scene,
     pose_t const& candidate_pose,
     posegen_evaluation_profile_t* profile);
+  // Force cost and net wrenches of the graph's current solution.
+  [[nodiscard]] force_result_t force_terms();
+  // Adds weight times one candidate contact's force-dependent pose gradient
+  // and Gauss-Newton Hessian at the graph's current solution.
+  template <force_factor_e factor>
+  void add_contact_force_gradient(
+    force_graph::edge_t<factor> const& edge,
+    typename force_graph::edge_t<factor>::entity_array_t const& entities,
+    Scalar weight, Vector6& grad, Matrix6& hess) const;
+  // Solves the disturbance load cases on the solved graph and adds their
+  // weighted cost and gradient; leaves the nominal solution in the graph.
+  void add_robust_cases(objective_eval_t& out, posegen_evaluation_profile_t* profile);
 
   posegen_config_t const& config_;
   posegen_problem_t problem_;
@@ -107,6 +146,9 @@ private:
   std::size_t scene_body_pairs_ = 0;
   std::size_t scene_geometry_pairs_ = 0;
   ForceGraph graph_;
+  // Each robust load case's per-contact offset from the nominal solution at
+  // the previous evaluation.
+  std::array<graph_warm_start_t, 4> robust_offset_;
   bool scene_graph_ready_ = false;
   std::set<EntityId> graph_reachable_;
   int scene_graph_rebuilds_ = 0;

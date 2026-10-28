@@ -79,6 +79,8 @@ void validate_config(posegen_config_t const& config) {
       !finite(obj.k_box) || obj.k_box < 0.0 ||
       !finite(obj.k_reg) || obj.k_reg < 0.0 ||
       !finite(obj.k_lower) || obj.k_lower < 0.0 ||
+      !finite(obj.k_robust) || obj.k_robust < 0.0 ||
+      !finite(obj.robust_load) || obj.robust_load < 0.0 ||
       !finite(obj.w_box) || obj.w_box <= 0.0 ||
       !finite(obj.gravity) || obj.gravity < 0.0 ||
       !finite(obj.ground_height) || force.max_iters <= 0 ||
@@ -268,6 +270,7 @@ public:
       .c_feq = current.c_feq,
       .c_comp = current.c_comp,
       .c_gap = current.c_gap,
+      .c_feq_robust = current.c_feq_robust,
       .net_wrench = std::move(current.net_wrench),
       .contact_force = std::move(current.contact_force),
       .contact_point = std::move(current.contact_point),

@@ -583,6 +583,51 @@ int main() {
     require((grad - fd).norm() < 1e-5 * fd.norm());
   }
 
+  // Robust load cases: each horizontal push on the candidate is balanced by
+  // its own contact forces, through the supporting cube down to the ground.
+  // Their weighted cost enters the objective, and its pose gradient must match
+  // finite differences.
+  {
+    pose_t const candidate_pose {
+      Vector3 {0.12, 0.05, 1.45},
+      Quaternion {Eigen::AngleAxis<Scalar> {0.04, Vector3 {1.0, 2.0, 0.0}.normalized()}}};
+    scene_t robust_scene = make_scene({
+      make_body(1, cube, candidate_pose.position),
+      make_body(2, cube, Vector3 {0.0, 0.0, 0.5}),
+    });
+    posegen_problem_t const robust_problem {
+      .scene = robust_scene.view,
+      .candidate = EntityId {1},
+      .targets = {},
+      .boundaries = {},
+    };
+    posegen_config_t const exact = exact_force_config();
+    posegen_config_t robust = exact;
+    robust.objective.k_robust = 1.0;
+    robust.objective.robust_load = 0.2;
+    posegen_detail::PoseObjective nominal_objective(exact, robust_problem);
+    posegen_detail::PoseObjective robust_objective(robust, robust_problem);
+    auto const nominal_eval = nominal_objective.eval(candidate_pose);
+    auto const robust_eval = robust_objective.eval(candidate_pose);
+    require(nominal_eval.c_feq_robust == 0.0);
+    require(robust_eval.c_feq_robust > nominal_eval.c_feq);
+    require(robust_eval.objective > nominal_eval.objective);
+    // The nominal terms and the reported nominal solution are unchanged.
+    require(std::abs(robust_eval.c_feq - nominal_eval.c_feq) < 1e-12);
+    // The nominal gradient itself carries a ~1e-5 relative residual on this
+    // scene, so the cases are checked not to add error of their own.
+    Vector6 const nominal_fd =
+      finite_difference_grad(nominal_objective, candidate_pose, 1e-6);
+    Vector6 const robust_fd =
+      finite_difference_grad(robust_objective, candidate_pose, 1e-6);
+    Scalar const nominal_error =
+      (nominal_eval.grad - nominal_fd).norm() / nominal_fd.norm();
+    Scalar const robust_error =
+      (robust_eval.grad - robust_fd).norm() / robust_fd.norm();
+    require(nominal_error < 1e-4);
+    require(robust_error < 1.5 * nominal_error + 1e-7);
+  }
+
   bool rejected_candidate = false;
   try {
     (void)generator.solve(posegen_problem_t {

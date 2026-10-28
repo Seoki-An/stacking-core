@@ -451,7 +451,9 @@ void stacking_core::python::bind_simulation(nb::module_ &module) {
       .def_rw("k_lower", &posegen_objective_config_t::k_lower)
       .def_rw("w_box", &posegen_objective_config_t::w_box)
       .def_rw("gravity", &posegen_objective_config_t::gravity)
-      .def_rw("ground_height", &posegen_objective_config_t::ground_height);
+      .def_rw("ground_height", &posegen_objective_config_t::ground_height)
+      .def_rw("k_robust", &posegen_objective_config_t::k_robust)
+      .def_rw("robust_load", &posegen_objective_config_t::robust_load);
 
   nb::enum_<posegen_force_solver_e>(module, "PosegenForceSolver")
       .value("GRAPH_ADMM", posegen_force_solver_e::graph_admm)
@@ -579,6 +581,7 @@ void stacking_core::python::bind_simulation(nb::module_ &module) {
       .def_ro("c_feq", &posegen_result_t::c_feq)
       .def_ro("c_comp", &posegen_result_t::c_comp)
       .def_ro("c_gap", &posegen_result_t::c_gap)
+      .def_ro("c_feq_robust", &posegen_result_t::c_feq_robust)
       .def_prop_ro("net_wrench",
                    [](posegen_result_t const &result) {
                      return entity_map(result.net_wrench);

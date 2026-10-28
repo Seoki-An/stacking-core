@@ -119,25 +119,6 @@ Vector6 cone_pose_grad(
 }
 
 template <force_factor_e factor>
-struct warm_start_t {
-  typename force_graph::edge_t<factor>::point_array_t points;
-  typename force_graph::edge_t<factor>::point_array_t normals;
-  std::array<Vector3, force_graph::edge_t<factor>::cardinality> force;
-  std::array<Vector3, force_graph::edge_t<factor>::cardinality>
-    consensus_dual;
-  std::array<Vector4, force_graph::edge_t<factor>::cardinality> contact_dual;
-  std::array<Vector4, force_graph::edge_t<factor>::cardinality> auxiliary;
-  Vector3 representative_force = Vector3::Zero();
-  Scalar contact_multiplier = 0.0;
-  bool used = false;
-};
-
-template <force_factor_e factor>
-using warm_start_map_t = std::multimap<
-  typename force_graph::edge_t<factor>::entity_array_t,
-  warm_start_t<factor>>;
-
-template <force_factor_e factor>
 warm_start_map_t<factor> capture_warm_start(ForceGraph const& graph) {
   warm_start_map_t<factor> warm;
   for (auto const& [entities, edge] : graph.edges<factor>()) {
@@ -173,7 +154,9 @@ warm_start_map_t<factor> capture_warm_start(ForceGraph const& graph) {
   return warm;
 }
 
-template <force_factor_e factor>
+// Starts an edge from the matched state, or with offset, adds the matched
+// state to the edge's current one.
+template <force_factor_e factor, bool offset = false>
 void apply_warm_start(
   ForceGraph& graph,
   typename force_graph::edge_t<factor>::entity_array_t const& entities,
@@ -204,17 +187,51 @@ void apply_warm_start(
     return;
   }
   warm_start_t<factor>& state = best->second;
+  auto const set = [](auto& value, auto const& warm_value) {
+    if constexpr (offset) {
+      value += warm_value;
+    } else {
+      value = warm_value;
+    }
+  };
   for (std::size_t idx = 0; idx < edge.cardinality; ++idx) {
     force_graph::node_t& node = graph.nodes().at(entities[idx]);
     std::size_t const node_idx = edge.node_indices[idx];
-    node.force_storage[node_idx] = state.force[idx];
-    node.consensus_dual_storage[node_idx] = state.consensus_dual[idx];
-    node.contact_dual_storage[node_idx] = state.contact_dual[idx];
+    set(node.force_storage[node_idx], state.force[idx]);
+    set(node.consensus_dual_storage[node_idx], state.consensus_dual[idx]);
+    set(node.contact_dual_storage[node_idx], state.contact_dual[idx]);
+    set(edge.auxiliary[idx], state.auxiliary[idx]);
   }
-  edge.auxiliary = state.auxiliary;
-  edge.representative_force = state.representative_force;
-  edge.contact_multiplier = state.contact_multiplier;
+  set(edge.representative_force, state.representative_force);
+  set(edge.contact_multiplier, state.contact_multiplier);
   state.used = true;
+}
+
+graph_warm_start_t capture_graph_warm_start(ForceGraph const& graph) {
+  return {capture_warm_start<force_factor_e::ground_contact>(graph),
+          capture_warm_start<force_factor_e::pair_contact>(graph)};
+}
+
+// Subtracts base from warm; both were captured from the same graph, so their
+// entries pair up in order.
+void subtract_warm_start(graph_warm_start_t& warm, graph_warm_start_t const& base) {
+  auto const subtract = [](auto& map, auto const& base_map) {
+    auto base_iter = base_map.begin();
+    for (auto& [entities, state] : map) {
+      static_cast<void>(entities);
+      auto const& base_state = (base_iter++)->second;
+      for (std::size_t idx = 0; idx < state.force.size(); ++idx) {
+        state.force[idx] -= base_state.force[idx];
+        state.consensus_dual[idx] -= base_state.consensus_dual[idx];
+        state.contact_dual[idx] -= base_state.contact_dual[idx];
+        state.auxiliary[idx] -= base_state.auxiliary[idx];
+      }
+      state.representative_force -= base_state.representative_force;
+      state.contact_multiplier -= base_state.contact_multiplier;
+    }
+  };
+  subtract(std::get<0>(warm), std::get<0>(base));
+  subtract(std::get<1>(warm), std::get<1>(base));
 }
 
 struct ground_derivatives_t {
@@ -814,8 +831,13 @@ PoseObjective::force_result_t PoseObjective::solve_force(
     profile->force_solver = solver;
   }
 
-  force_result_t out;
+  force_result_t out = force_terms();
   out.solver = solver;
+  return out;
+}
+
+PoseObjective::force_result_t PoseObjective::force_terms() {
+  force_result_t out;
   Vector6 gravity;
   gravity << 0.0, 0.0, -config_.objective.gravity, 0.0, 0.0, 0.0;
   // The value must be the one the force solve minimizes, since the pose
@@ -833,12 +855,11 @@ PoseObjective::force_result_t PoseObjective::solve_force(
       // component and takes no part in this solve, so it is not reported.
       // The candidate is: without contacts it is genuinely unsupported.
       if (id == problem_.candidate) {
-        out.net_wrench[id] = node.mass * gravity;
+        out.net_wrench[id] = node.mass * gravity + node.load;
       }
       continue;
     }
-    Vector6 const wrench =
-      node.jac.transpose() * *node.force + node.mass * gravity;
+    Vector6 const wrench = force_graph::net_wrench(node, gravity);
     out.net_wrench[id] = wrench;
     out.c_feq += 0.5 *
       (wrench.transpose() * config_.objective.k_wrench * wrench).value();
@@ -849,6 +870,108 @@ PoseObjective::force_result_t PoseObjective::solve_force(
     }
   }
   return out;
+}
+
+template <force_factor_e factor>
+void PoseObjective::add_contact_force_gradient(
+    force_graph::edge_t<factor> const& edge,
+    typename force_graph::edge_t<factor>::entity_array_t const& entities,
+    Scalar weight, Vector6& grad, Matrix6& hess) const {
+  posegen_objective_config_t const& config = config_.objective;
+  Vector6 gravity;
+  gravity << 0.0, 0.0, -config.gravity, 0.0, 0.0, 0.0;
+  Scalar const gap_comp = std::max(edge.gap - config.eps_comp, Scalar {0.0});
+  if (gap_comp > 0.0) {
+    Scalar const force_sq = edge.representative_force.squaredNorm();
+    grad += weight * config.k_comp * force_sq * gap_comp * edge.d_gap;
+    hess += weight * config.k_comp * force_sq *
+      edge.d_gap * edge.d_gap.transpose();
+  }
+
+  // diffsim used R.col(-1) here, which is an invalid Eigen index and drops
+  // this KKT term in release builds. Column 2 is the contact normal intended
+  // by the cone derivative.
+  grad += weight * edge.contact_multiplier * cone_pose_grad(
+    edge.contact_from_force * edge.representative_force,
+    edge.contact_from_force.col(2),
+    edge.d_normal,
+    edge.friction,
+    config.eps_cone);
+
+  for (std::size_t idx = 0; idx < edge.cardinality; ++idx) {
+    force_graph::node_t const& node = graph_.nodes().at(entities[idx]);
+    if (node.boundary) {
+      continue;
+    }
+    Matrix6 d_jac_force;
+    for (std::size_t dim = 0; dim < edge.d_jac[idx].size(); ++dim) {
+      grad[dim] += weight *
+        (force_graph::net_wrench(node, gravity).transpose() *
+         config.k_wrench * edge.d_jac[idx][dim].transpose() *
+         edge.representative_force)
+          .value();
+      d_jac_force.col(dim) =
+        edge.d_jac[idx][dim].transpose() * edge.representative_force;
+    }
+    hess += weight * d_jac_force.transpose() * config.k_wrench * d_jac_force;
+  }
+}
+
+void PoseObjective::add_robust_cases(
+    objective_eval_t& out, posegen_evaluation_profile_t* profile) {
+  posegen_objective_config_t const& config = config_.objective;
+  auto const iter = graph_.nodes().find(problem_.candidate);
+  // Without contacts, or with the force solve switched off, there is nothing
+  // to redistribute.
+  if (config.k_robust == 0.0 || iter == graph_.nodes().end() ||
+      iter->second.jac.rows() == 0 ||
+      (config.k_wrench.cwiseAbs().maxCoeff() == 0.0 && config.k_comp == 0.0)) {
+    return;
+  }
+  auto const start = profile ? profile_clock_t::now()
+                             : profile_clock_t::time_point {};
+  force_graph::node_t& candidate = iter->second;
+  Scalar const push = config.robust_load * candidate.mass * config.gravity;
+  force_graph::state_t const nominal = graph_.save_state();
+  graph_warm_start_t const nominal_warm = capture_graph_warm_start(graph_);
+  std::array<Vector3, 4> const directions {
+    Vector3 {1.0, 0.0, 0.0}, Vector3 {-1.0, 0.0, 0.0},
+    Vector3 {0.0, 1.0, 0.0}, Vector3 {0.0, -1.0, 0.0}};
+  for (std::size_t i = 0; i < directions.size(); ++i) {
+    // A case starts from the nominal solution plus its offset from the
+    // nominal at the previous evaluation, contact by contact; the pose step
+    // moves both solutions alike. New contacts start from the nominal.
+    graph_.restore_state(nominal);
+    graph_warm_start_t offset = robust_offset_[i];
+    graph_.for_each_factor([&]<force_factor_e factor>() {
+      for (auto& [entities, edge] : graph_.edges<factor>()) {
+        apply_warm_start<factor, true>(
+          graph_, entities, edge, std::get<warm_start_map_t<factor>>(offset));
+      }
+    });
+    candidate.load.head<3>() = push * directions[i];
+    static_cast<void>(graph_.solve());
+    robust_offset_[i] = capture_graph_warm_start(graph_);
+    subtract_warm_start(robust_offset_[i], nominal_warm);
+    force_result_t const terms = force_terms();
+    out.objective += config.k_robust * (terms.c_feq + terms.c_comp + terms.c_reg);
+    graph_.for_each_factor([&]<force_factor_e factor>() {
+      for (auto const& [entities, edge] : graph_.edges<factor>()) {
+        if (std::any_of(entities.begin(), entities.end(),
+              [&](EntityId id) { return id == problem_.candidate; })) {
+          add_contact_force_gradient(
+            edge, entities, config.k_robust, out.grad, out.hess);
+        }
+      }
+    });
+    out.c_feq_robust = std::max(out.c_feq_robust, terms.c_feq);
+  }
+  candidate.load.setZero();
+  graph_.restore_state(nominal);
+  if (profile) {
+    profile->force_seconds += std::chrono::duration<double>(
+      profile_clock_t::now() - start).count();
+  }
 }
 
 objective_eval_t PoseObjective::eval(
@@ -949,8 +1072,6 @@ objective_eval_t PoseObjective::eval(
     out.contact_normal[id] = {};
   }
 
-  Vector6 gravity;
-  gravity << 0.0, 0.0, -config.gravity, 0.0, 0.0, 0.0;
   std::map<EntityId, std::pair<Scalar, Vector6>> min_gap;
   graph_.for_each_factor([&]<force_factor_e factor>() {
     for (auto& [entities, edge] : graph_.edges<factor>()) {
@@ -977,46 +1098,7 @@ objective_eval_t PoseObjective::eval(
             config.k_gap_c * edge.d_gap * edge.d_gap.transpose();
         }
         out.c_gap += std::max(-edge.gap, Scalar {0.0});
-
-        Scalar const gap_comp = std::max(
-          edge.gap - config.eps_comp, Scalar {0.0});
-        if (gap_comp > 0.0) {
-          Scalar const force_sq = edge.representative_force.squaredNorm();
-          out.grad +=
-            config.k_comp * force_sq * gap_comp * edge.d_gap;
-          out.hess += config.k_comp * force_sq *
-            edge.d_gap * edge.d_gap.transpose();
-        }
-
-        // diffsim used R.col(-1) here, which is an invalid Eigen index and
-        // drops this KKT term in release builds. Column 2 is the contact normal
-        // intended by the cone derivative.
-        out.grad += edge.contact_multiplier * cone_pose_grad(
-          edge.contact_from_force * edge.representative_force,
-          edge.contact_from_force.col(2),
-          edge.d_normal,
-          edge.friction,
-          config.eps_cone);
-
-        for (std::size_t idx = 0; idx < edge.cardinality; ++idx) {
-          force_graph::node_t const& node = graph_.nodes().at(entities[idx]);
-          if (node.boundary) {
-            continue;
-          }
-          Matrix6 d_jac_force;
-          for (std::size_t dim = 0; dim < edge.d_jac[idx].size(); ++dim) {
-            out.grad[dim] +=
-              ((node.jac.transpose() * *node.force + node.mass * gravity)
-                 .transpose() *
-               config.k_wrench * edge.d_jac[idx][dim].transpose() *
-               edge.representative_force)
-                .value();
-            d_jac_force.col(dim) =
-              edge.d_jac[idx][dim].transpose() * edge.representative_force;
-          }
-          out.hess +=
-            d_jac_force.transpose() * config.k_wrench * d_jac_force;
-        }
+        add_contact_force_gradient(edge, entities, 1.0, out.grad, out.hess);
       }
 
       if (edge.gap < config.narrow_phase_scene_tol) {
@@ -1040,6 +1122,9 @@ objective_eval_t PoseObjective::eval(
     out.grad += config.k_gap * gap * d_gap;
     out.hess += config.k_gap * d_gap * d_gap.transpose();
   }
+  // After every nominal term, so the nominal result does not depend on
+  // whether the disturbance cases run.
+  add_robust_cases(out, profile);
   if (profile) {
     profile->evaluation_seconds =
       std::chrono::duration<double>(profile_clock_t::now() - start).count();

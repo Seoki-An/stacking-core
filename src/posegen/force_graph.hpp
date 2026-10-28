@@ -43,6 +43,8 @@ struct node_t {
   Scalar mass = 1.0;
   Scalar raw_mass = 1.0;
   bool boundary = false;
+  // External wrench on the body besides gravity, in normalized mass units.
+  Vector6 load = Vector6::Zero();
 
   Eigen::Matrix<Scalar, Eigen::Dynamic, 6> jac;
   Eigen::VectorXd gap;
@@ -65,6 +67,14 @@ struct node_t {
   std::unique_ptr<vector_map_t> consensus_dual;
   std::unique_ptr<vector_map_t> contact_dual;
 };
+
+// A node's net wrench J^T f + m g + load at its current forces. The load is
+// added last, so an unloaded node keeps the rounding of J^T f + m g.
+inline Vector6 net_wrench(node_t const& node, Vector6 const& gravity) {
+  Vector6 wrench = node.jac.transpose() * *node.force + node.mass * gravity;
+  wrench += node.load;
+  return wrench;
+}
 
 template <force_factor_e factor>
 struct edge_t {
@@ -105,6 +115,17 @@ struct edge_t {
 template <force_factor_e factor>
 using edge_map_t = std::multimap<
   typename edge_t<factor>::entity_array_t, edge_t<factor>>;
+
+// The solver state of a graph whose nodes and edges stay fixed: forces,
+// duals, auxiliaries, multipliers, and the interior-point start.
+struct state_t {
+  std::vector<std::vector<Vector3>> force, consensus_dual;
+  std::vector<std::vector<Vector4>> contact_dual;
+  std::vector<Vector3> representative_force;
+  std::vector<std::array<Vector4, 2>> auxiliary;
+  std::vector<Scalar> contact_multiplier;
+  Eigen::VectorXd interior_point_forces;
+};
 
 }  // namespace force_graph
 
@@ -154,6 +175,11 @@ public:
   }
 
   [[nodiscard]] posegen_force_solver_stats_t solve();
+
+  // Saves and restores the solver state while nodes and edges are unchanged,
+  // so several load cases can start from the same solution.
+  [[nodiscard]] force_graph::state_t save_state();
+  void restore_state(force_graph::state_t const& state);
   [[nodiscard]] force_graph::admm_stats_t const& admm_stats() const { return admm_stats_; }
 
 private:

@@ -54,6 +54,13 @@ struct posegen_objective_config_t {
   Scalar w_box = 1.0;
   Scalar gravity = 9.81;
   Scalar ground_height = 0.0;
+  // Robustness to disturbances on the candidate. Four extra load cases push
+  // it horizontally by +-robust_load times its weight along x and y, which is
+  // the load of a base tilted by atan(robust_load). Each case solves its own
+  // contact forces throughout the contact component, and k_robust weights the
+  // sum of their force costs in the objective. 0 disables the cases.
+  Scalar k_robust = 0.0;
+  Scalar robust_load = 0.1;
 };
 
 // Which solver handles the contact-force subproblem. The graph solver is the
@@ -158,6 +165,8 @@ struct posegen_result_t {
   Scalar c_feq = 0.0;
   Scalar c_comp = 0.0;
   Scalar c_gap = 0.0;
+  // Largest c_feq over the disturbance load cases; 0 when k_robust is 0.
+  Scalar c_feq_robust = 0.0;
   std::map<EntityId, Vector6> net_wrench;
   std::map<EntityId, std::vector<Vector3>> contact_force;
   std::map<EntityId, std::vector<Vector3>> contact_point;
