@@ -917,20 +917,25 @@ void PoseObjective::add_contact_force_gradient(
   }
 }
 
+bool PoseObjective::robust_active() const {
+  posegen_objective_config_t const& config = config_.objective;
+  auto const iter = graph_.nodes().find(problem_.candidate);
+  return config.k_robust != 0.0 && iter != graph_.nodes().end() &&
+    iter->second.jac.rows() != 0 &&
+    (config.k_wrench.cwiseAbs().maxCoeff() != 0.0 || config.k_comp != 0.0);
+}
+
 void PoseObjective::add_robust_cases(
     objective_eval_t& out, posegen_evaluation_profile_t* profile) {
   posegen_objective_config_t const& config = config_.objective;
-  auto const iter = graph_.nodes().find(problem_.candidate);
-  // Without contacts, or with the force solve switched off, there is nothing
-  // to redistribute.
-  if (config.k_robust == 0.0 || iter == graph_.nodes().end() ||
-      iter->second.jac.rows() == 0 ||
-      (config.k_wrench.cwiseAbs().maxCoeff() == 0.0 && config.k_comp == 0.0)) {
+  if (!robust_active()) {
     return;
   }
   auto const start = profile ? profile_clock_t::now()
                              : profile_clock_t::time_point {};
-  force_graph::node_t& candidate = iter->second;
+  force_graph::node_t& candidate = graph_.nodes().at(problem_.candidate);
+  // Each case takes a quarter of the force weight given to the cases.
+  Scalar const weight = 0.25 * config.k_robust;
   Scalar const push = config.robust_load * candidate.mass * config.gravity;
   force_graph::state_t const nominal = graph_.save_state();
   graph_warm_start_t const nominal_warm = capture_graph_warm_start(graph_);
@@ -954,13 +959,13 @@ void PoseObjective::add_robust_cases(
     robust_offset_[i] = capture_graph_warm_start(graph_);
     subtract_warm_start(robust_offset_[i], nominal_warm);
     force_result_t const terms = force_terms();
-    out.objective += config.k_robust * (terms.c_feq + terms.c_comp + terms.c_reg);
+    out.objective += weight * (terms.c_feq + terms.c_comp + terms.c_reg);
     graph_.for_each_factor([&]<force_factor_e factor>() {
       for (auto const& [entities, edge] : graph_.edges<factor>()) {
         if (std::any_of(entities.begin(), entities.end(),
               [&](EntityId id) { return id == problem_.candidate; })) {
           add_contact_force_gradient(
-            edge, entities, config.k_robust, out.grad, out.hess);
+            edge, entities, weight, out.grad, out.hess);
         }
       }
     });
@@ -982,8 +987,11 @@ objective_eval_t PoseObjective::eval(
   BodyInstance const& candidate = scene->body(problem_.candidate);
   force_result_t force = solve_force(scene, candidate_pose, profile);
 
+  // The nominal force terms share their weight with the load cases.
+  Scalar const force_weight =
+    robust_active() ? 1.0 - config_.objective.k_robust : 1.0;
   objective_eval_t out;
-  out.objective = force.c_feq + force.c_comp + force.c_reg;
+  out.objective = force_weight * (force.c_feq + force.c_comp + force.c_reg);
   out.hess = 1e-4 * Matrix6::Identity();
   out.c_feq = force.c_feq;
   out.c_comp = force.c_comp;
@@ -1098,7 +1106,8 @@ objective_eval_t PoseObjective::eval(
             config.k_gap_c * edge.d_gap * edge.d_gap.transpose();
         }
         out.c_gap += std::max(-edge.gap, Scalar {0.0});
-        add_contact_force_gradient(edge, entities, 1.0, out.grad, out.hess);
+        add_contact_force_gradient(
+          edge, entities, force_weight, out.grad, out.hess);
       }
 
       if (edge.gap < config.narrow_phase_scene_tol) {

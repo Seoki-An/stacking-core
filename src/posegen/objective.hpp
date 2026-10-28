@@ -128,6 +128,10 @@ private:
     force_graph::edge_t<factor> const& edge,
     typename force_graph::edge_t<factor>::entity_array_t const& entities,
     Scalar weight, Vector6& grad, Matrix6& hess) const;
+  // Whether the solved graph gets disturbance load cases: k_robust > 0, the
+  // force solve is on, and the candidate has contacts. Otherwise every case
+  // would equal the nominal solution.
+  [[nodiscard]] bool robust_active() const;
   // Solves the disturbance load cases on the solved graph and adds their
   // weighted cost and gradient; leaves the nominal solution in the graph.
   void add_robust_cases(objective_eval_t& out, posegen_evaluation_profile_t* profile);

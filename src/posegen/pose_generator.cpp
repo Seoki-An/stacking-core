@@ -79,7 +79,7 @@ void validate_config(posegen_config_t const& config) {
       !finite(obj.k_box) || obj.k_box < 0.0 ||
       !finite(obj.k_reg) || obj.k_reg < 0.0 ||
       !finite(obj.k_lower) || obj.k_lower < 0.0 ||
-      !finite(obj.k_robust) || obj.k_robust < 0.0 ||
+      !finite(obj.k_robust) || obj.k_robust < 0.0 || obj.k_robust > 1.0 ||
       !finite(obj.robust_load) || obj.robust_load < 0.0 ||
       !finite(obj.w_box) || obj.w_box <= 0.0 ||
       !finite(obj.gravity) || obj.gravity < 0.0 ||

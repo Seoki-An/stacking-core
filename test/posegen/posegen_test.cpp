@@ -603,7 +603,7 @@ int main() {
     };
     posegen_config_t const exact = exact_force_config();
     posegen_config_t robust = exact;
-    robust.objective.k_robust = 1.0;
+    robust.objective.k_robust = 0.5;
     robust.objective.robust_load = 0.2;
     posegen_detail::PoseObjective nominal_objective(exact, robust_problem);
     posegen_detail::PoseObjective robust_objective(robust, robust_problem);

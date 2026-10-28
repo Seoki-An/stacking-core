@@ -57,8 +57,10 @@ struct posegen_objective_config_t {
   // Robustness to disturbances on the candidate. Four extra load cases push
   // it horizontally by +-robust_load times its weight along x and y, which is
   // the load of a base tilted by atan(robust_load). Each case solves its own
-  // contact forces throughout the contact component, and k_robust weights the
-  // sum of their force costs in the objective. 0 disables the cases.
+  // contact forces throughout the contact component. k_robust in [0, 1] is
+  // the share of the force costs (c_feq + c_comp + c_reg) given to the cases:
+  // the objective uses (1 - k_robust) * nominal + k_robust * case mean, so the
+  // force terms keep their weight against the other terms. 0 disables them.
   Scalar k_robust = 0.0;
   Scalar robust_load = 0.1;
 };

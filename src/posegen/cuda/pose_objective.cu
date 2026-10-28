@@ -3,6 +3,15 @@
 namespace stacking_core::cuda_detail {
 namespace {
 __device__ vec_t load3(float const *p) { return vec(p[0], p[1], p[2]); }
+// Weight of force slot s's force terms. Active load cases take k_robust of
+// it, a quarter each; the nominal keeps the rest, or all without cases.
+__device__ float force_weight(pose_view_t const &v, int j, int s) {
+  float k = v.jobs[j].config.k_robust;
+  if (s)
+    return k / robust_cases;
+  bool robust = v.cases > 1 && v.force.jobs[v.scene.batch + j].status != 4;
+  return robust ? 1 - k : 1.f;
+}
 // Grid z selects the force slot: the nominal solve, or a load case, which
 // contributes only its force terms, weighted by k_robust.
 __global__ void contacts(pose_view_t v) {
@@ -12,8 +21,7 @@ __global__ void contacts(pose_view_t v) {
   auto &p = v.jobs[j];
   if (p.status || c >= p.contacts || v.force.jobs[slot].status >= 3)
     return;
-  float k_gap_c = s ? 0.f : p.config.k_gap_c,
-        weight = s ? p.config.k_robust : 1.f;
+  float k_gap_c = s ? 0.f : p.config.k_gap_c, weight = force_weight(v, j, s);
   auto const &m = v.contacts[j * v.force.contact_capacity + c];
   auto const &edge = v.force.contacts[slot * v.force.contact_capacity + c];
   auto const &f = v.features[j * v.query_capacity + m.query];
@@ -45,8 +53,8 @@ __global__ void contacts(pose_view_t v) {
     torque[warp][k / 18][(k % 18) / 3][k % 3] = 0;
   __syncwarp();
   if (lane < 6) {
-    float grad = k_gap_c * gap_c * f.d_gap[column + lane] +
-                 p.config.force.k_comp * sq * gap_comp * f.d_gap[column + lane];
+    // Force terms only; the weight does not scale the penetration term.
+    float grad = p.config.force.k_comp * sq * gap_comp * f.d_gap[column + lane];
     if (m.second >= 0) {
       vec_t dn = vec(f.d_normal[6 + lane], f.d_normal[12 + 6 + lane],
                      f.d_normal[24 + 6 + lane]);
@@ -72,13 +80,12 @@ __global__ void contacts(pose_view_t v) {
           grad += b.wrench[r] * p.config.force.wrench[6 * r + 3 + k] * t(k);
       }
     }
-    out.grad[lane] = weight * grad;
+    out.grad[lane] = k_gap_c * gap_c * f.d_gap[column + lane] + weight * grad;
   }
   __syncwarp();
   for (int k = lane; k < 36; k += 32) {
     int a = k / 6, b = k % 6;
-    float value = (k_gap_c * (gap_c < 0) +
-                   p.config.force.k_comp * sq * (gap_comp > 0)) *
+    float value = p.config.force.k_comp * sq * (gap_comp > 0) *
                   f.d_gap[column + a] * f.d_gap[column + b];
     for (int side = 0; side < (m.second < 0 ? 1 : 2); ++side)
       for (int r = 0; r < 3; ++r)
@@ -86,7 +93,8 @@ __global__ void contacts(pose_view_t v) {
           value += torque[warp][side][a][r] *
                    p.config.force.wrench[6 * (3 + r) + 3 + s] *
                    torque[warp][side][b][s];
-    out.hess[k] = weight * value;
+    out.hess[k] = k_gap_c * (gap_c < 0) * f.d_gap[column + a] * f.d_gap[column + b] +
+                  weight * value;
   }
   if (!lane) {
     out.value = .5f * k_gap_c * gap_c * gap_c;
@@ -147,7 +155,7 @@ __global__ void objective(pose_view_t v) {
   auto diff = trans(rotation(p.initial)) * rotation(pose);
   if (!lane) {
     out.value =
-        force.c_feq + force.c_comp + force.c_reg +
+        force_weight(v, j, 0) * (force.c_feq + force.c_comp + force.c_reg) +
         mass * p.config.k_potential * p.config.force.gravity * pose.value[2];
     for (int k = 0; k < 2; ++k) {
       float d = pose.value[k] - p.initial.value[k];
@@ -253,7 +261,7 @@ __global__ void objective(pose_view_t v) {
       return;
     }
     if (!lane) {
-      out.value += p.config.k_robust * (load.c_feq + load.c_comp + load.c_reg);
+      out.value += force_weight(v, j, s) * (load.c_feq + load.c_comp + load.c_reg);
       out.c_feq_robust = fmaxf(out.c_feq_robust, load.c_feq);
     }
     for (int c = 0; c < p.contacts; ++c) {

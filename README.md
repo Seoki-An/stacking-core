@@ -489,9 +489,13 @@ disturbance load cases that push the candidate horizontally by
 `robust_load` times its weight along +x, -x, +y, and -y, which is equivalent to
 tilting gravity by `atan(robust_load)`. Each case solves its own contact
 forces over the whole contact component, so placed bodies can redistribute
-load as they would physically. The objective adds `k_robust` times each case's
-force terms (`c_feq + c_comp + c_reg`), and the gradient adds the matching
-envelope terms. `result.c_feq_robust` reports the largest case `c_feq`. The
+load as they would physically. `k_robust` in [0, 1] is the share of the force
+terms (`c_feq + c_comp + c_reg`) given to the cases: the objective uses
+`1 - k_robust` times the nominal terms plus `k_robust` times the case mean, so
+force balance keeps its weight relative to the penetration, target and other
+terms. Without candidate contacts every case equals the nominal, which then
+keeps its full weight. The gradient adds the matching envelope terms.
+`result.c_feq_robust` reports the largest case `c_feq`. The
 force problem is convex in the load, so a pose that balances the four vertex
 cases also balances every horizontal push inside their square. Sharing one
 set of contact forces across the cases would instead reduce to balancing their
