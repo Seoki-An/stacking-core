@@ -115,6 +115,8 @@ pose_config_t pack_config(posegen_config_t const &c) {
   p.k_lower = pack_scalar(o.k_lower);
   p.w_box = pack_scalar(o.w_box);
   p.ground_height = pack_scalar(o.ground_height);
+  p.k_robust = pack_scalar(o.k_robust);
+  p.robust_load = pack_scalar(o.robust_load);
   p.scene_tol = pack_scalar(o.narrow_phase_scene_tol);
   p.candidate_tol = pack_scalar(o.narrow_phase_candidate_tol);
   p.max_iters = tr.max_iters;
@@ -161,24 +163,28 @@ public:
     Buffer<float> accepted_wrenches;
     Buffer<int> accepted_counts;
     std::size_t query_capacity;
+    // Force slots per scene; robust solves need 1 + robust_cases.
+    int cases;
     ForceGraph sweeps;
-    explicit Storage(cuda_capacity_t c)
+    Storage(cuda_capacity_t c, int cases)
         : jobs(c.batch), bodies(checked_product(c.batch, c.bodies)),
           queries(checked_product(c.batch,
                                   c.geometries + 2 * c.pairs + c.bodies + 5)),
           features(queries.count()), query_indices(queries.count()),
-          query_counts(checked_product(c.batch, 3)), flags(2), active_force(c.batch),
-          hausdorff(c.batch), force_jobs(c.batch),
-          force_bodies(checked_product(c.batch, c.bodies)),
-          force_contacts(force_blocks(checked_product(c.batch, c.contacts))),
-          incidences(force_blocks(checked_product(c.batch, c.incidences))),
-          contacts(checked_product(c.batch, c.contacts)), warm(contacts.count()),
+          query_counts(checked_product(c.batch, 3)), flags(2),
+          active_force(checked_product(c.batch, cases)), hausdorff(c.batch),
+          force_jobs(active_force.count()),
+          force_bodies(checked_product(force_jobs.count(), c.bodies)),
+          force_contacts(force_blocks(checked_product(force_jobs.count(), c.contacts))),
+          incidences(force_blocks(checked_product(force_jobs.count(), c.incidences))),
+          contacts(checked_product(c.batch, c.contacts)),
+          warm(checked_product(force_jobs.count(), c.contacts)),
           warm_lookup(checked_product(contacts.count(), 2)),
-          contributions(contacts.count()),
+          contributions(warm.count()),
           accepted_contacts(contacts.count()),
           accepted_wrenches(checked_product(bodies.count(), 6)),
           accepted_counts(c.batch),
-          query_capacity(c.geometries + 2 * c.pairs + c.bodies + 5) {
+          query_capacity(c.geometries + 2 * c.pairs + c.bodies + 5), cases(cases) {
       auto zero = [](auto &b) {
         check(cudaMemset(b.get(), 0, b.bytes()), "zero posegen storage");
       };
@@ -224,7 +230,7 @@ public:
           "CUDA posegen capacity exceeds indexing limits");
     workspace = context.create_workspace(c);
     DeviceGuard guard(d);
-    storage = std::make_unique<Storage>(c);
+    storage = std::make_unique<Storage>(c, 1);
   }
   ~Impl() {
     int previous = 0;
@@ -255,7 +261,7 @@ CudaPoseGenerator::solve(std::span<posegen_batch_item_t const> items) {
   std::vector<cuda_direction_config_t> haus(cap.batch);
   std::vector<cuda_scene_item_t> scenes;
   std::vector<std::vector<EntityId>> ids(items.size());
-  int force_limit = 0, outer_limit = 0;
+  int force_limit = 0, outer_limit = 0, cases = 1;
   for (std::size_t j = 0; j < items.size(); ++j) {
     auto const &item = items[j];
     auto const &problem = item.problem;
@@ -320,9 +326,17 @@ CudaPoseGenerator::solve(std::span<posegen_batch_item_t const> items) {
     haus[j].radius_reduction = pack_scalar(h.radius_reduction_rate);
     haus[j].radius_expansion = pack_scalar(h.radius_expansion_rate);
     scenes.push_back(std::move(scene));
+    if (p.config.k_robust > 0)
+      cases = 1 + robust_cases;
     force_limit = std::max(force_limit, p.config.force.max_iters);
     outer_limit = std::max(outer_limit, p.config.max_iters);
   }
+  // CUDA grid.y bounds the force slots of one launch.
+  if (cases * items.size() > 65535)
+    throw std::length_error("CUDA posegen robust batch exceeds 13107 scenes");
+  // Load-case buffers are allocated by the first robust solve.
+  if (impl_->storage->cases < cases)
+    impl_->storage = std::make_unique<Impl::Storage>(cap, cases);
   auto packed = impl_->workspace->upload(scenes);
   for (std::size_t j = 0; j < items.size(); ++j) {
     if (packed[j].status != cuda_status_e::ready)
@@ -355,7 +369,8 @@ CudaPoseGenerator::solve(std::span<posegen_batch_item_t const> items) {
                       s.query_capacity, cap.geometries + 5,
                       cap.geometries + 5 + cap.pairs},
                      {s.force_jobs.get(), s.force_bodies.get(),
-                      {s.force_contacts.get()}, {s.incidences.get()}, items.size(),
+                      {s.force_contacts.get()}, {s.incidences.get()},
+                      cases * items.size(),
                       cap.bodies, cap.contacts, cap.incidences,
                       s.active_force.get(), s.flags.get() + 1},
                      s.contacts.get(),
@@ -366,7 +381,8 @@ CudaPoseGenerator::solve(std::span<posegen_batch_item_t const> items) {
                      s.accepted_wrenches.get(),
                      s.accepted_counts.get(),
                      s.query_capacity,
-                     cap.pairs};
+                     cap.pairs,
+                     cases};
     auto progress = [&] {
       pose_progress(view, s.flags.get(), stream);
       check(cudaGetLastError(), "posegen progress");
@@ -378,13 +394,7 @@ CudaPoseGenerator::solve(std::span<posegen_batch_item_t const> items) {
     narrow.gain_lower = .75f;
     narrow.gain_upper = .25f;
     narrow.radius_expansion = 2;
-    for (int outer = 0; outer <= outer_limit; ++outer) {
-      pose_queries(view, stream);
-      check(cudaGetLastError(), "posegen queries");
-      launch_queued_queries(scene, s.queries.get(), s.features.get(),
-                            view.queue, narrow, s.hausdorff.get(), stream);
-      pose_graph(view, stream);
-      check(cudaGetLastError(), "posegen graph");
+    auto solve_forces = [&] {
       auto flags = progress();
       for (int iter = 0; (flags[0] & 2) && iter < force_limit;) {
         std::size_t slots = 1;
@@ -408,6 +418,21 @@ CudaPoseGenerator::solve(std::span<posegen_batch_item_t const> items) {
             check(cudaGetLastError(), "posegen force sweep");
           }
         }
+      }
+    };
+    for (int outer = 0; outer <= outer_limit; ++outer) {
+      pose_queries(view, stream);
+      check(cudaGetLastError(), "posegen queries");
+      launch_queued_queries(scene, s.queries.get(), s.features.get(),
+                            view.queue, narrow, s.hausdorff.get(), stream);
+      pose_graph(view, stream);
+      check(cudaGetLastError(), "posegen graph");
+      solve_forces();
+      if (cases > 1) {
+        // Load cases start from the solved nominal forces.
+        pose_robust_start(view, stream);
+        check(cudaGetLastError(), "posegen load cases");
+        solve_forces();
       }
       force_finish(view.force, stream);
       pose_objective(view, stream);
@@ -476,6 +501,7 @@ CudaPoseGenerator::solve(std::span<posegen_batch_item_t const> items) {
     r.c_feq = p.current.force.c_feq;
     r.c_comp = p.current.force.c_comp;
     r.c_gap = p.current.c_gap;
+    r.c_feq_robust = p.current.c_feq_robust;
     r.solver.iters = p.iters;
     r.solver.accepted_iters = p.accepted;
     r.solver.objective_evals = p.evals;

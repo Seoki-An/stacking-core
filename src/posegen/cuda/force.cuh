@@ -11,7 +11,8 @@ struct force_config_t {
 struct force_job_t {
   force_config_t config;
   int bodies = 0, contacts = 0;
-  // 0 active, 1 converged, 2 iteration limit, 3 numerical failure, 4 invalid.
+  // 0 active, 1 converged, 2 iteration limit, 3 numerical failure, 4 invalid,
+  // 5 waiting to start (posegen load cases).
   int status = 4, iters = 0, dirty = 1, beta_updates = 0, factorizations = 0;
   float beta_contact = 0, beta_consensus = 0, primal = 0, dual = 0;
   float c_feq = 0, c_comp = 0, c_reg = 0, cone_violation = 0;
@@ -19,6 +20,8 @@ struct force_job_t {
 struct force_body_t {
   int offset = 0, count = 0, boundary = 0, candidate = 0;
   float mass = 0, lu[36] = {}, wrench[6] = {};
+  // External wrench besides gravity, as in the CPU force graph's node load.
+  float load[6] = {};
   int piv[6] = {}, failed = 0;
   float dual = 0, scale = 0, c_feq = 0, c_comp = 0, c_reg = 0;
 };

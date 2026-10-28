@@ -2,6 +2,11 @@
 #include "../../cuda/queries.cuh"
 #include "force.cuh"
 namespace stacking_core::cuda_detail {
+// A robust scene (k_robust > 0) solves four more force problems that push the
+// candidate sideways along +x, -x, +y and -y. Case s of scene j uses force slot
+// s * batch + j and shares the nominal slot's contact graph. A case waits
+// (force status 5) until the nominal solution it starts from is solved.
+constexpr int robust_cases = 4;
 struct pose_config_t {
   force_config_t force;
   float beta_contact = 1, beta_consensus = 1;
@@ -9,13 +14,14 @@ struct pose_config_t {
   float k_target = 0, k_potential = 0, k_xy = 0, k_box = 0, k_reg = 0,
         k_lower = 0;
   float w_box = 1, ground_height = 0, scene_tol = 0, candidate_tol = 0;
+  float k_robust = 0, robust_load = 0;
   float tr_eps = .1f, tr_tol = 1e-8f, delta_init = .125f, delta_max = 1;
   float delta_reduce = .25f, delta_expand = 2, lower = .25f, upper = .75f,
         improvement = .125f;
   int max_iters = 100;
 };
 struct pose_eval_t {
-  float value = 0, grad[6] = {}, hess[36] = {}, c_gap = 0;
+  float value = 0, grad[6] = {}, hess[36] = {}, c_gap = 0, c_feq_robust = 0;
   force_job_t force;
 };
 struct pose_job_t {
@@ -69,9 +75,12 @@ struct pose_view_t {
   float *accepted_wrenches;
   int *accepted_counts;
   std::size_t query_capacity, pair_capacity;
+  // Force slots per scene: 1, or 1 + robust_cases when any scene is robust.
+  int cases = 1;
 };
 void pose_queries(pose_view_t view, cudaStream_t stream);
 void pose_graph(pose_view_t view, cudaStream_t stream);
+void pose_robust_start(pose_view_t view, cudaStream_t stream);
 void pose_objective(pose_view_t view, cudaStream_t stream);
 void pose_accept(pose_view_t view, cudaStream_t stream);
 void pose_step(pose_view_t view, cudaStream_t stream);

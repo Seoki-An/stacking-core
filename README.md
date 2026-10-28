@@ -482,6 +482,33 @@ chosen together. Measured over contact chains of 1-64 bodies and rows of 2-6
 contacts, the pair is faster than either the legacy or the all-tight
 combination and leaves no scene at its outer iteration limit.
 
+### Robustness to disturbances
+
+With `objective.k_robust > 0`, posegen also scores the pose against four
+disturbance load cases that push the candidate horizontally by
+`robust_load` times its weight along +x, -x, +y, and -y, which is equivalent to
+tilting gravity by `atan(robust_load)`. Each case solves its own contact
+forces over the whole contact component, so placed bodies can redistribute
+load as they would physically. The objective adds `k_robust` times each case's
+force terms (`c_feq + c_comp + c_reg`), and the gradient adds the matching
+envelope terms. `result.c_feq_robust` reports the largest case `c_feq`. The
+force problem is convex in the load, so a pose that balances the four vertex
+cases also balances every horizontal push inside their square. Sharing one
+set of contact forces across the cases would instead reduce to balancing their
+mean, the nominal load.
+
+Each case starts from the new nominal solution plus its own offset from the
+nominal at the previous evaluation, matched contact by contact like the
+nominal warm start: a pose step moves the nominal and disturbed solutions
+alike, so a case needs 0.3-0.6 of the nominal ADMM iterations. The CUDA backend
+solves the cases as extra force-solver slots after the nominal solve, in one
+batched pass, and allocates their buffers on the first robust solve. On the
+frozen `excavator-recorded22` workload, enabling it in all four continuation
+stages costs 2.3x on the CPU and 1.8x on a 256-scene CUDA batch; enabling it
+in the final stage only costs 1.45x and 1.3x. The second CUDA pass adds
+latency, so batches below about 128 scenes, which are latency-bound, pay
+relatively more.
+
 The point-cloud posegen variant and the deprecated `poseinit` module are not
 part of stacking-core.
 

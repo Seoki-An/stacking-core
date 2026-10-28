@@ -41,9 +41,13 @@ __device__ __forceinline__ void prepare_contact(force_view_t v, unsigned j, int 
       float q;
       if (job.iters == 0) {
         q = 0;
-        if (!body.boundary)
+        if (!body.boundary) {
           for (int t = 0; t < 6; ++t)
             q -= x.jac[6 * k + t] * job.config.wrench[6 * t + 2] * body.mass * job.config.gravity;
+          for (int t = 0; t < 6; ++t)
+            for (int u = 0; u < 6; ++u)
+              q += x.jac[6 * k + t] * job.config.wrench[6 * t + u] * body.load[u];
+        }
         x.q[k] = q;
       } else {
         q = x.q[k];
@@ -372,7 +376,7 @@ __global__ void finish_bodies(force_view_t v) {
       val += inc[r / 3].jac[6 * (r % 3) + k] * inc[r / 3].force[r % 3];
     val = sum(val);
     if (lane == k)
-      b.wrench[k] = val - (k == 2 ? b.mass * job.config.gravity : 0);
+      b.wrench[k] = val - (k == 2 ? b.mass * job.config.gravity : 0) + b.load[k];
   }
   __syncwarp(mask);
   float reg = 0, comp = 0;

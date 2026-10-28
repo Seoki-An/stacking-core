@@ -3,16 +3,21 @@
 namespace stacking_core::cuda_detail {
 namespace {
 __device__ vec_t load3(float const *p) { return vec(p[0], p[1], p[2]); }
+// Grid z selects the force slot: the nominal solve, or a load case, which
+// contributes only its force terms, weighted by k_robust.
 __global__ void contacts(pose_view_t v) {
   int lane = threadIdx.x % 32, warp = threadIdx.x / 32,
-      c = blockIdx.x * 4 + warp, j = blockIdx.y;
+      c = blockIdx.x * 4 + warp, j = blockIdx.y, s = blockIdx.z;
+  auto slot = s * v.scene.batch + j;
   auto &p = v.jobs[j];
-  if (p.status || c >= p.contacts || v.force.jobs[j].status >= 3)
+  if (p.status || c >= p.contacts || v.force.jobs[slot].status >= 3)
     return;
+  float k_gap_c = s ? 0.f : p.config.k_gap_c,
+        weight = s ? p.config.k_robust : 1.f;
   auto const &m = v.contacts[j * v.force.contact_capacity + c];
-  auto const &edge = v.force.contacts[j * v.force.contact_capacity + c];
+  auto const &edge = v.force.contacts[slot * v.force.contact_capacity + c];
   auto const &f = v.features[j * v.query_capacity + m.query];
-  auto &out = v.contributions[j * v.force.contact_capacity + c];
+  auto &out = v.contributions[slot * v.force.contact_capacity + c];
   if (!lane) {
     out.value = 0;
     out.gap = 0;
@@ -40,7 +45,7 @@ __global__ void contacts(pose_view_t v) {
     torque[warp][k / 18][(k % 18) / 3][k % 3] = 0;
   __syncwarp();
   if (lane < 6) {
-    float grad = p.config.k_gap_c * gap_c * f.d_gap[column + lane] +
+    float grad = k_gap_c * gap_c * f.d_gap[column + lane] +
                  p.config.force.k_comp * sq * gap_comp * f.d_gap[column + lane];
     if (m.second >= 0) {
       vec_t dn = vec(f.d_normal[6 + lane], f.d_normal[12 + 6 + lane],
@@ -51,7 +56,7 @@ __global__ void contacts(pose_view_t v) {
     }
     for (int side = 0; side < (m.second < 0 ? 1 : 2); ++side) {
       int node = side ? m.second : m.first;
-      auto const &b = v.force.bodies[j * v.force.body_capacity + node];
+      auto const &b = v.force.bodies[slot * v.force.body_capacity + node];
       if (b.boundary)
         continue;
       auto const *dp = side ? f.d_point_second : f.d_point_first;
@@ -67,12 +72,12 @@ __global__ void contacts(pose_view_t v) {
           grad += b.wrench[r] * p.config.force.wrench[6 * r + 3 + k] * t(k);
       }
     }
-    out.grad[lane] = grad;
+    out.grad[lane] = weight * grad;
   }
   __syncwarp();
   for (int k = lane; k < 36; k += 32) {
     int a = k / 6, b = k % 6;
-    float value = (p.config.k_gap_c * (gap_c < 0) +
+    float value = (k_gap_c * (gap_c < 0) +
                    p.config.force.k_comp * sq * (gap_comp > 0)) *
                   f.d_gap[column + a] * f.d_gap[column + b];
     for (int side = 0; side < (m.second < 0 ? 1 : 2); ++side)
@@ -81,10 +86,10 @@ __global__ void contacts(pose_view_t v) {
           value += torque[warp][side][a][r] *
                    p.config.force.wrench[6 * (3 + r) + 3 + s] *
                    torque[warp][side][b][s];
-    out.hess[k] = value;
+    out.hess[k] = weight * value;
   }
   if (!lane) {
-    out.value = .5f * p.config.k_gap_c * gap_c * gap_c;
+    out.value = .5f * k_gap_c * gap_c * gap_c;
     out.gap = fmaxf(-m.gap, 0.f);
   }
 }
@@ -236,6 +241,30 @@ __global__ void objective(pose_view_t v) {
       out.hess[k] += p.config.k_gap * f.d_gap[6 + k / 6] * f.d_gap[6 + k % 6];
   }
   __syncwarp();
+  // Load cases come last so a nominal scene sums exactly as before.
+  for (int s = 1; s < v.cases; ++s) {
+    auto slot = s * v.scene.batch + j;
+    auto const &load = v.force.jobs[slot];
+    if (load.status >= 4)
+      continue;
+    if (load.status == 3) {
+      if (!lane)
+        p.status = 4;
+      return;
+    }
+    if (!lane) {
+      out.value += p.config.k_robust * (load.c_feq + load.c_comp + load.c_reg);
+      out.c_feq_robust = fmaxf(out.c_feq_robust, load.c_feq);
+    }
+    for (int c = 0; c < p.contacts; ++c) {
+      auto const &a = v.contributions[slot * v.force.contact_capacity + c];
+      if (lane < 6)
+        out.grad[lane] += a.grad[lane];
+      for (int k = lane; k < 36; k += 32)
+        out.hess[k] += a.hess[k];
+    }
+  }
+  __syncwarp();
   valid = isfinite(out.value) && isfinite(out.c_gap);
   if (lane < 6)
     valid &= isfinite(out.grad[lane]);
@@ -246,8 +275,8 @@ __global__ void objective(pose_view_t v) {
 }
 } // namespace
 void pose_objective(pose_view_t v, cudaStream_t stream) {
-  contacts<<<dim3((v.force.contact_capacity + 3) / 4, v.scene.batch), 128, 0,
-             stream>>>(v);
+  contacts<<<dim3((v.force.contact_capacity + 3) / 4, v.scene.batch, v.cases),
+             128, 0, stream>>>(v);
   objective<<<v.scene.batch, 32, 0, stream>>>(v);
 }
 } // namespace stacking_core::cuda_detail

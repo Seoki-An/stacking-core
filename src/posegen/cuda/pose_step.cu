@@ -242,9 +242,9 @@ __global__ void progress(pose_view_t v, unsigned *flags) {
   using Scan = cub::BlockScan<unsigned, 128>;
   __shared__ Scan::TempStorage scratch;
   unsigned count = 0, pose_active = 0;
-  for (unsigned base = 0; base < v.scene.batch; base += 128) {
+  for (unsigned base = 0; base < v.force.batch; base += 128) {
     unsigned j = base + threadIdx.x;
-    unsigned active = j < v.scene.batch && v.force.jobs[j].status == 0;
+    unsigned active = j < v.force.batch && v.force.jobs[j].status == 0;
     unsigned offset, total;
     Scan(scratch).ExclusiveSum(active, offset, total);
     if (active)

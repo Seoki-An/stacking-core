@@ -110,6 +110,7 @@ void check_eval(posegen_batch_item_t const &item,
   near(gpu.result->c_feq, cpu.c_feq);
   near(gpu.result->c_comp, cpu.c_comp);
   near(gpu.result->c_gap, cpu.c_gap);
+  near(gpu.result->c_feq_robust, cpu.c_feq_robust);
   for (int k = 0; k < 6; ++k)
     near(gpu.gradient[k], cpu.grad[k], 2e-3);
   near((gpu.hessian - cpu.hess).norm() / std::max(1., cpu.hess.norm()), 0,
@@ -471,6 +472,23 @@ void tests() {
   auto apart_result = gpu.solve(std::span(&apart, 1))[0];
   check_eval(apart, apart_result);
   require(!apart_result.result->net_wrench.contains(EntityId{5}));
+  // Load cases match the CPU and leave nominal scenes in the batch unchanged.
+  auto robust = jobs;
+  for (std::size_t j = 1; j < robust.size(); j += 2) {
+    robust[j].config.objective.k_robust = .5;
+    robust[j].config.objective.robust_load = .2;
+  }
+  auto robust_result = gpu.solve(robust);
+  for (std::size_t j = 0; j < robust.size(); ++j) {
+    check_eval(robust[j], robust_result[j]);
+    if (j % 2) {
+      require(robust_result[j].result->c_feq_robust >
+              result[j].result->c_feq);
+    } else {
+      near(robust_result[j].objective, result[j].objective, 1e-7);
+      near((robust_result[j].gradient - result[j].gradient).norm(), 0, 1e-7);
+    }
+  }
   auto p = item();
   p.config.objective.k_xy = 2;
   p.config.trust_region.tol = 1e-4;

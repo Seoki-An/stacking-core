@@ -445,16 +445,33 @@ __device__ bool same_contact(pose_contact_t const &a, pose_contact_t const &b) {
          a.geometry_first == b.geometry_first &&
          a.geometry_second == b.geometry_second;
 }
+// Copy the warm-start state of force iterates, less base's when given;
+// geometry is rebuilt each time.
+template <class T>
+__device__ void copy_state(T &&a, force_incidence_t const &old,
+                           force_incidence_t const &base = {}) {
+  for (int k = 0; k < 3; ++k) {
+    a.force[k] = old.force[k] - base.force[k];
+    a.consensus[k] = old.consensus[k] - base.consensus[k];
+  }
+  for (int k = 0; k < 4; ++k) {
+    a.auxiliary[k] = old.auxiliary[k] - base.auxiliary[k];
+    a.contact_dual[k] = old.contact_dual[k] - base.contact_dual[k];
+  }
+}
 __global__ void graph(pose_view_t v) {
   int j = blockIdx.x;
   auto &p = v.jobs[j];
   auto &job = v.force.jobs[j];
-  if (threadIdx.x == 0) {
-    job = {};
-    job.status = 4;
-  }
+  if (threadIdx.x == 0)
+    for (int s = 0; s < v.cases; ++s) {
+      auto &slot = v.force.jobs[s * v.scene.batch + j];
+      slot = {};
+      slot.status = 4;
+    }
   if (p.status)
     return;
+  int cases = p.config.k_robust > 0 ? 1 + robust_cases : 1;
   auto const &scene = v.scene.jobs[j];
   auto *sb = v.scene_bodies + j * v.scene.body_capacity;
   auto *pb = v.bodies + j * v.scene.body_capacity;
@@ -468,13 +485,20 @@ __global__ void graph(pose_view_t v) {
   // Each ground geometry / oriented geometry pair contributes at most one
   // contact. The unique key permits independent warm matching without a used
   // flag. Witness displacement and normal checks still gate reuse below.
-  for (int c = threadIdx.x; c < p.contacts; c += blockDim.x) {
+  for (int c = threadIdx.x; c < p.contacts; c += blockDim.x)
     warm[c].contact = m[c];
-    for (int k = 0; k < 3; ++k)
-      warm[c].representative[k] = e[c].representative[k];
-    warm[c].incidence[0] = inc[e[c].first];
-    if (e[c].second >= 0)
-      warm[c].incidence[1] = inc[e[c].second];
+  for (int s = 0; s < cases; ++s) {
+    auto slot = s * v.scene.batch + j;
+    auto es = v.force.contacts + slot * v.force.contact_capacity;
+    auto is = v.force.incidences + slot * v.force.incidence_capacity;
+    auto *ws = v.warm + slot * v.force.contact_capacity;
+    for (int c = threadIdx.x; c < p.contacts; c += blockDim.x) {
+      for (int k = 0; k < 3; ++k)
+        ws[c].representative[k] = es[c].representative[k];
+      ws[c].incidence[0] = is[es[c].first];
+      if (es[c].second >= 0)
+        ws[c].incidence[1] = is[es[c].second];
+    }
   }
   for (unsigned n = threadIdx.x; n < scene.body_count; n += blockDim.x) {
     pb[n].component = n;
@@ -570,22 +594,86 @@ __global__ void graph(pose_view_t v) {
           a.jac[6 * r + k] = sign * R(k, r);
           a.jac[6 * r + k + 3] = sign * torque(r, k);
         }
-      if (enabled && best >= 0) {
-        auto const &old = warm[best].incidence[side];
-        for (int k = 0; k < 3; ++k) {
-          a.force[k] = old.force[k];
-          a.consensus[k] = old.consensus[k];
-        }
-        for (int k = 0; k < 4; ++k) {
-          a.auxiliary[k] = old.auxiliary[k];
-          a.contact_dual[k] = old.contact_dual[k];
-        }
+      // A load case holds its offset from the nominal solution at the
+      // previous evaluation; robust_start adds the new nominal solution.
+      for (int s = 1; s < cases; ++s) {
+        auto slot_s = s * v.scene.batch + j;
+        force_incidence_t x = a;
+        if (enabled && best >= 0)
+          copy_state(x,
+                     v.warm[slot_s * v.force.contact_capacity + best]
+                         .incidence[side],
+                     warm[best].incidence[side]);
+        v.force.incidences[slot_s * v.force.incidence_capacity + slot] = x;
       }
+      if (enabled && best >= 0)
+        copy_state(a, warm[best].incidence[side]);
+    }
+    for (int s = 1; s < cases; ++s) {
+      auto slot = s * v.scene.batch + j;
+      force_contact_t x = e[c];
+      if (enabled && best >= 0)
+        for (int k = 0; k < 3; ++k)
+          x.representative[k] =
+              v.warm[slot * v.force.contact_capacity + best].representative[k] -
+              warm[best].representative[k];
+      v.force.contacts[slot * v.force.contact_capacity + c] = x;
     }
     if (enabled && best >= 0)
       for (int k = 0; k < 3; ++k)
         e[c].representative[k] = warm[best].representative[k];
   }
+  // Load cases push the candidate by robust_load times its weight. Without
+  // candidate contacts there is nothing to redistribute, and they stay off.
+  float push = p.config.robust_load * pb[p.candidate].mass * p.config.force.gravity;
+  for (int s = 1; s < cases; ++s) {
+    auto slot = s * v.scene.batch + j;
+    auto *bs = v.force.bodies + slot * v.force.body_capacity;
+    for (unsigned n = threadIdx.x; n < scene.body_count; n += blockDim.x) {
+      bs[n] = b[n];
+      if (n == p.candidate)
+        bs[n].load[(s - 1) / 2] = s % 2 ? push : -push;
+    }
+    if (threadIdx.x == 0 && enabled && b[p.candidate].count) {
+      v.force.jobs[slot] = job;
+      v.force.jobs[slot].status = 5;
+    }
+  }
+}
+// Starts each waiting load case from the solved nominal solution plus its
+// offset: the pose step moves both solutions alike. One block per case.
+__global__ void robust_start(pose_view_t v) {
+  int j = blockIdx.x, s = 1 + blockIdx.y;
+  auto slot = s * v.scene.batch + j;
+  auto &job = v.force.jobs[slot];
+  auto status = v.force.jobs[j].status;
+  if (job.status != 5 || (status != 1 && status != 2))
+    return;
+  auto e = v.force.contacts + j * v.force.contact_capacity;
+  auto es = v.force.contacts + slot * v.force.contact_capacity;
+  auto inc = v.force.incidences + j * v.force.incidence_capacity;
+  auto is = v.force.incidences + slot * v.force.incidence_capacity;
+  for (int c = threadIdx.x; c < job.contacts; c += blockDim.x) {
+    for (int k = 0; k < 3; ++k)
+      es[c].representative[k] += e[c].representative[k];
+    for (int side = 0; side < (e[c].second < 0 ? 1 : 2); ++side) {
+      int n = side ? e[c].second : e[c].first;
+      auto a = is[n];
+      force_incidence_t const nominal = inc[n];
+      for (int k = 0; k < 3; ++k) {
+        a.force[k] += nominal.force[k];
+        a.consensus[k] += nominal.consensus[k];
+      }
+      for (int k = 0; k < 4; ++k) {
+        a.auxiliary[k] += nominal.auxiliary[k];
+        a.contact_dual[k] += nominal.contact_dual[k];
+      }
+    }
+  }
+  // Every thread has read the status before it changes.
+  __syncthreads();
+  if (threadIdx.x == 0)
+    job.status = 0;
 }
 } // namespace
 void pose_queries(pose_view_t v, cudaStream_t stream) {
@@ -593,5 +681,8 @@ void pose_queries(pose_view_t v, cudaStream_t stream) {
 }
 void pose_graph(pose_view_t v, cudaStream_t stream) {
   graph<<<v.scene.batch, 128, 0, stream>>>(v);
+}
+void pose_robust_start(pose_view_t v, cudaStream_t stream) {
+  robust_start<<<dim3(v.scene.batch, v.cases - 1), 128, 0, stream>>>(v);
 }
 } // namespace stacking_core::cuda_detail
