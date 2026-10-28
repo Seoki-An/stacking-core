@@ -783,9 +783,12 @@ __global__ void integrate(simulation_view_t v) {
   __syncthreads();
   if (p.status <= 3 && phase.sample_stride &&
       (p.status || p.steps % phase.sample_stride == 0)) {
-    for (int n = threadIdx.x; n < job.bodies; n += blockDim.x)
-      v.samples[(j * v.sample_capacity + p.samples) * v.scene.body_capacity +
-                n] = bodies[n];
+    for (int n = threadIdx.x; n < job.bodies; n += blockDim.x) {
+      int slot = v.body_state[j * v.scene.body_capacity + n].sample_slot;
+      if (slot >= 0)
+        v.samples[(j * v.sample_capacity + p.samples) * v.sample_body_capacity +
+                  slot] = bodies[n];
+    }
     __syncthreads();
     if (!threadIdx.x)
       v.sample_steps[j * v.sample_capacity + p.samples++] = p.steps;

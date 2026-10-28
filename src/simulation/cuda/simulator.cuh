@@ -21,7 +21,7 @@ struct simulation_phase_device_t {
 };
 struct simulation_body_state_t {
   float error_reduction = .2f;
-  int mobility = -1, monitored = 0;
+  int mobility = -1, monitored = 0, sample_slot = -1;
   double mass = 1, inertia[9] = {};
 };
 struct simulation_progress_t {
@@ -68,6 +68,7 @@ struct simulation_view_t {
   cuda_body_t *samples;
   unsigned *sample_steps;
   std::size_t pair_capacity, sample_capacity, contact_capacity;
+  std::size_t sample_body_capacity = 0;
 };
 void simulation_begin(simulation_view_t v, cudaStream_t stream);
 void simulation_prepare(simulation_view_t v, cudaStream_t stream);

@@ -26,6 +26,16 @@ void bind_cuda_simulation(nb::module_ &module) {
       .def_rw("sample_stride", &cuda_simulation_phase_t::sample_stride)
       .def_rw("robustness", &cuda_simulation_phase_t::robustness)
       .def_prop_rw(
+          "sampled_entities",
+          [](cuda_simulation_phase_t const &p) -> nb::object {
+            return p.sampled_entities ? nb::cast(python_entity_ids(*p.sampled_entities))
+                                      : nb::none();
+          },
+          [](cuda_simulation_phase_t &p,
+             std::optional<std::vector<std::uint64_t>> const &ids) {
+            p.sampled_entities = ids ? std::optional{entity_ids(*ids)} : std::nullopt;
+          })
+      .def_prop_rw(
           "mobility",
           [](cuda_simulation_phase_t const &p) {
             std::map<std::uint64_t, mobility_e> out;

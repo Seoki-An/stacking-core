@@ -20,12 +20,14 @@ struct cuda_simulation_sample_storage_t {
   };
   std::shared_ptr<SceneSnapshot const> scene;
   std::vector<body_t> bodies;
+  std::vector<std::size_t> body_indices;
+  std::map<EntityId, std::size_t> slots;
 };
 std::shared_ptr<SceneSnapshot const> cuda_simulation_sample_t::snapshot() const {
   std::vector<BodyInstance> bodies;
-  bodies.reserve(storage->scene->bodyCount());
-  for (std::size_t n = 0; n < storage->scene->bodyCount(); ++n) {
-    auto const &original = storage->scene->body(n);
+  bodies.reserve(storage->body_indices.size());
+  for (std::size_t n = 0; n < storage->body_indices.size(); ++n) {
+    auto const &original = storage->scene->body(storage->body_indices[n]);
     auto const &sample = storage->bodies.at(offset + n);
     bodies.emplace_back(body_instance_config_t{original.id(), original.modelPtr(),
                                                sample.pose, sample.motion, sample.mobility});
@@ -34,10 +36,10 @@ std::shared_ptr<SceneSnapshot const> cuda_simulation_sample_t::snapshot() const 
       scene_snapshot_config_t{storage->scene->frame(), std::move(bodies)});
 }
 pose_t const &cuda_simulation_sample_t::pose(EntityId id) const {
-  for (std::size_t n = 0; n < storage->scene->bodyCount(); ++n)
-    if (storage->scene->body(n).id() == id)
-      return storage->bodies.at(offset + n).pose;
-  throw std::out_of_range("sample does not contain the entity ID");
+  auto it = storage->slots.find(id);
+  if (it == storage->slots.end())
+    throw std::out_of_range("sample does not contain the entity ID");
+  return storage->bodies.at(offset + it->second).pose;
 }
 Eigen::Matrix<Scalar, Eigen::Dynamic, 7, Eigen::RowMajor>
 cuda_simulation_result_t::sample_poses(EntityId id) const {
@@ -302,6 +304,14 @@ CudaSimulator::run(std::span<cuda_simulation_problem_t const> problems) {
         if (role == mobility_e::dynamic)
           dynamic_entities.insert(id);
       }
+      if (phase.sampled_entities) {
+        std::set<EntityId> selected;
+        if (phase.sampled_entities->empty())
+          throw std::invalid_argument("sampled CUDA entities must be nonempty");
+        for (auto id : *phase.sampled_entities)
+          if (!p.scene->findBody(id) || !selected.insert(id).second)
+            throw std::invalid_argument("sampled CUDA entities must be unique scene IDs");
+      }
       for (auto id : phase.monitored)
         if (!p.scene->findBody(id) || !p.scene->body(id).model().hasInertial())
           throw std::invalid_argument(
@@ -455,7 +465,8 @@ CudaSimulator::run(std::span<cuda_simulation_problem_t const> problems) {
       std::vector<simulation_body_state_t> states(
           checked_product(batch, cap.bodies));
       unsigned steps = 0;
-      std::size_t sample_capacity = 1;
+      std::size_t sample_capacity = 1, sample_body_capacity = 1;
+      std::vector<std::vector<std::size_t>> sampled_indices(batch);
       for (std::size_t j = 0; j < batch; ++j) {
         if (phase_index >= problems[j].phases.size() || progress[j].status >= 3)
           continue;
@@ -496,6 +507,13 @@ CudaSimulator::run(std::span<cuda_simulation_problem_t const> problems) {
           if (it != phase.mobility.end())
             current_mobility[j * cap.bodies + n] = int(it->second);
           s.mobility = current_mobility[j * cap.bodies + n];
+          if (phase.sample_stride &&
+              (!phase.sampled_entities ||
+               std::find(phase.sampled_entities->begin(),
+                         phase.sampled_entities->end(), id) != phase.sampled_entities->end())) {
+            s.sample_slot = static_cast<int>(sampled_indices[j].size());
+            sampled_indices[j].push_back(n);
+          }
           s.monitored =
               phase.monitored.empty()
                   ? s.mobility == 2
@@ -515,9 +533,12 @@ CudaSimulator::run(std::span<cuda_simulation_problem_t const> problems) {
                          ? ratios.at(id)
                          : problems[j].config.contact.error_reduction_ratio);
         }
+        if (phase.sample_stride)
+          sample_body_capacity = std::max(sample_body_capacity,
+              phase.sampled_entities ? sampled_indices[j].size() : cap.bodies);
       }
       auto &samples = impl_->scratch->samples;
-      samples.resize(checked_product(checked_product(batch, sample_capacity), cap.bodies));
+      samples.resize(checked_product(checked_product(batch, sample_capacity), sample_body_capacity));
       auto &sample_steps = impl_->scratch->sample_steps;
       sample_steps.resize(checked_product(batch, sample_capacity));
       // Downloads use rectangular sample storage, including unused slots.
@@ -529,6 +550,7 @@ CudaSimulator::run(std::span<cuda_simulation_problem_t const> problems) {
       view.samples = samples.get();
       view.sample_steps = sample_steps.get();
       view.sample_capacity = sample_capacity;
+      view.sample_body_capacity = sample_body_capacity;
       phase_buffer.upload(phases, stream);
       body_state.upload(states, stream);
       simulation_begin(view, stream);
@@ -590,11 +612,14 @@ CudaSimulator::run(std::span<cuda_simulation_problem_t const> problems) {
         if (p.samples) {
           auto storage = std::make_shared<cuda_simulation_sample_storage_t>();
           storage->scene = problems[j].scene;
-          auto count = storage->scene->bodyCount();
+          storage->body_indices = sampled_indices[j];
+          auto count = storage->body_indices.size();
+          for (std::size_t slot = 0; slot < count; ++slot)
+            storage->slots.emplace(storage->scene->body(storage->body_indices[slot]).id(), slot);
           storage->bodies.reserve(checked_product(p.samples, count));
           for (std::size_t sample = 0; sample < p.samples; ++sample) {
             auto offset = storage->bodies.size();
-            auto data = sample_data.data() + (j * sample_capacity + sample) * cap.bodies;
+            auto data = sample_data.data() + (j * sample_capacity + sample) * sample_body_capacity;
             for (std::size_t n = 0; n < count; ++n) {
               auto const &b = data[n];
               auto const *v = b.frame_from_body.value;

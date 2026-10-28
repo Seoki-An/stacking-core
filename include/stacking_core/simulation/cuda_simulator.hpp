@@ -36,6 +36,10 @@ struct cuda_simulation_phase_t {
   // and always at phase completion, including early termination.
   std::size_t sample_stride = 0;
   std::optional<cuda_robustness_stopping_t> robustness;
+  // Absent records every body (legacy behavior); otherwise a nonempty unique
+  // subset of scene entities. This affects histories only, never dynamics.
+  // Sample snapshots contain only these entities; final snapshots stay full.
+  std::optional<std::vector<EntityId>> sampled_entities;
 };
 struct cuda_simulation_problem_t {
   std::uint64_t request_id = 0;
