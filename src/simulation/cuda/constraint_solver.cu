@@ -7,8 +7,6 @@
 
 namespace stacking_core::cuda_detail {
 namespace {
-constexpr int threads = 128;
-constexpr int warps = threads / 32;
 struct metrics_t {
   float primal = 0, primal_scale = 0, dual = 0, dual_scale = 0;
 };
@@ -141,8 +139,9 @@ __device__ void velocity(constraint_body_t &b,
   }
   __syncwarp();
 }
-template <int Dim>
-__global__ void __launch_bounds__(threads, 8) solve(constraint_view_t v) {
+template <int Dim, int threads>
+__global__ void __launch_bounds__(threads, 1024 / threads) solve(constraint_view_t v) {
+  constexpr int warps = threads / 32;
   auto &job = v.jobs[blockIdx.x];
   if (job.status || job.dim != Dim)
     return;
@@ -404,11 +403,12 @@ __global__ void __launch_bounds__(threads, 8) solve(constraint_view_t v) {
 void solve_constraints(constraint_view_t view, cudaStream_t stream, int dim) {
   if (view.batch) {
     if (dim == 0 || dim == 3)
-      solve<3><<<view.batch, threads, 0, stream>>>(view);
+      solve<3, 128><<<view.batch, 128, 0, stream>>>(view);
     if (dim == 0 || dim == 4)
-      solve<4><<<view.batch, threads, 0, stream>>>(view);
+      solve<4, 128><<<view.batch, 128, 0, stream>>>(view);
+    // Eight warps process the larger 6D body/contact workload in parallel.
     if (dim == 0 || dim == 6)
-      solve<6><<<view.batch, threads, 0, stream>>>(view);
+      solve<6, 256><<<view.batch, 256, 0, stream>>>(view);
   }
 }
 } // namespace stacking_core::cuda_detail

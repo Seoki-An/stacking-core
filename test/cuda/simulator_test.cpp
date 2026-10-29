@@ -246,8 +246,54 @@ void rolling_ball_6d() {
   require(std::abs(rolled.frameFromBody().position.y()) < 1e-5);
   parity(gpu, problem, 1e-3);
 }
+// Geometry cache slots belong to instances, not shared models. Exercise local
+// transforms, multiple geometries, different body poses, and padded batch rows.
+void compound_instances() {
+  Matrix3X nodes(3, 6);
+  for (int a = 0; a < 3; ++a) {
+    nodes.col(2 * a) = .2 * Vector3::Unit(a);
+    nodes.col(2 * a + 1) = -nodes.col(2 * a);
+  }
+  auto left = dsf_vert_geometry_config_t{
+      .properties = {.id = GeometryId{1},
+                     .body_from_geometry = {Vector3(-.3, 0, 0),
+                         Quaternion(Eigen::AngleAxisd(.3, Vector3::UnitZ()))},
+                     .material = {.friction = .6}},
+      .nodes = nodes, .sharpness = 2};
+  auto right = left;
+  right.properties.id = GeometryId{2};
+  right.properties.body_from_geometry.position.x() = .3;
+  auto model = std::make_shared<BodyModel>(body_model_config_t{
+      BodyModelId{9}, inertial_t{.mass = 2, .inertia = .1 * Matrix3::Identity()},
+      {left, right}});
+  std::vector<BodyInstance> bodies{scene()->body(0)};
+  for (unsigned n = 0; n < 2; ++n)
+    bodies.emplace_back(body_instance_config_t{
+        EntityId{n + 2}, model,
+        {Vector3(2.0 * n, 0, .19),
+         Quaternion(Eigen::AngleAxisd(.4 * n, Vector3::UnitZ()))},
+        {}, mobility_e::dynamic});
+  cuda_simulation_problem_t problem;
+  problem.config.contact.model = simulation_contact_model_e::limit_surface_6d;
+  problem.scene = std::make_shared<SceneSnapshot>(
+      scene_snapshot_config_t{FrameId{1}, bodies});
+  problem.phases = {{.dt = .002, .steps = 20}};
+  auto cap = cuda_capacity_t::small(2);
+  CudaSimulator gpu(cap);
+  parity(gpu, problem, 2e-3);
+  auto single = gpu.run(std::span(&problem, 1))[0];
+  auto shorter = problem;
+  shorter.request_id = 1;
+  shorter.scene = scene();
+  shorter.phases[0].steps = 1;
+  auto batch = gpu.run(std::vector{shorter, problem});
+  require(batch[1].snapshot && single.snapshot);
+  close(*batch[1].snapshot, *single.snapshot, 1e-9);
+  require(single.contacts.size() == 4 && batch[1].contacts.size() == 4);
+}
 void run() {
   check_simulation_math();
+  compound_instances();
   rolling_ball_6d();
   separated_pair_and_failure_diagnostic();
   large_mixed_batch();

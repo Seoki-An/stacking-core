@@ -135,6 +135,22 @@ __global__ void dynamics(simulation_view_t v) {
   unsigned lane = threadIdx.x % 32, warp = threadIdx.x / 32;
   for (int n = warp; n < job.bodies; n += 4) {
     auto const &body = v.bodies[j * v.scene.body_capacity + n];
+    // Compute each instance once per timestep, retaining the original
+    // transform arithmetic and outward-rounded bounds.
+    auto model = v.scene.models[body.model];
+    for (unsigned g = lane; g < body.geometry_count; g += 32) {
+      auto const &local = model.geometries[g];
+      auto &world =
+          v.geometry[j * v.scene.geometry_capacity + body.geometry_offset + g];
+      world.pose = compose(body.frame_from_body, local.body_from_geometry);
+      auto box = bounds(local.bounds, world.pose);
+      world.bounds.kind = box.kind;
+      if (box.kind == 1)
+        for (int a = 0; a < 3; ++a) {
+          world.bounds.min[a] = box.min(a);
+          world.bounds.max[a] = box.max(a);
+        }
+    }
     auto &b = v.constraints.bodies[j * v.constraints.body_capacity + n];
     auto const &m = *v.scene.models[body.model].model;
     auto A = -(rotation(body.frame_from_body) *
@@ -237,10 +253,21 @@ __global__ void features(simulation_view_t v) {
   auto const &g1 = m1.geometries[q.geometry_first];
   auto const &g2 = m2.geometries[q.geometry_second];
   auto cfg = v.phases[j].config;
-  auto bounds1 =
-      bounds(g1.bounds, compose(b1.frame_from_body, g1.body_from_geometry));
-  auto bounds2 =
-      bounds(g2.bounds, compose(b2.frame_from_body, g2.body_from_geometry));
+  bounds_t bounds1, bounds2;
+  auto const &a = v.geometry[j * v.scene.geometry_capacity + b1.geometry_offset +
+                             q.geometry_first].bounds;
+  auto const &b = v.geometry[j * v.scene.geometry_capacity + b2.geometry_offset +
+                             q.geometry_second].bounds;
+  bounds1.kind = a.kind;
+  bounds2.kind = b.kind;
+  if (a.kind == 1) {
+    bounds1.min = load(a.min);
+    bounds1.max = load(a.max);
+  }
+  if (b.kind == 1) {
+    bounds2.min = load(b.min);
+    bounds2.max = load(b.max);
+  }
   if (!intersects(bounds1, bounds2, cfg.margin))
     return;
   if (g1.kind == cuda_geometry_e::dsf_vert &&
@@ -264,7 +291,8 @@ __global__ void features(simulation_view_t v) {
   auto const &plane_body = first_plane ? b1 : b2;
   auto const &dsf = first_plane ? g2 : g1;
   auto const &dsf_body = first_plane ? b2 : b1;
-  auto pose = compose(plane_body.frame_from_body, plane.body_from_geometry);
+  auto pose = v.geometry[j * v.scene.geometry_capacity + plane_body.geometry_offset +
+                         (first_plane ? q.geometry_first : q.geometry_second)].pose;
   auto normal = rotation(pose) * vec(0, 0, 1);
   auto other = first_plane ? bounds2 : bounds1;
   if (other.kind == 1) {

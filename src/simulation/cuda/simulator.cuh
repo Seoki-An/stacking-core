@@ -50,6 +50,11 @@ struct simulation_feature_t {
   // Patch semi-axes and first principal axis (scene frame) for 6D contacts.
   float semi_axis[2] = {}, axis[3] = {};
 };
+// Per-instance world geometry, refreshed by dynamics before pair detection.
+struct simulation_geometry_t {
+  cuda_pose_t pose;
+  cuda_bounds_t bounds;
+};
 struct simulation_view_t {
   scene_data_t scene;
   cuda_body_t *bodies;
@@ -69,6 +74,7 @@ struct simulation_view_t {
   unsigned *sample_steps;
   std::size_t pair_capacity, sample_capacity, contact_capacity;
   std::size_t sample_body_capacity = 0;
+  simulation_geometry_t *geometry = nullptr;
 };
 void simulation_begin(simulation_view_t v, cudaStream_t stream);
 void simulation_prepare(simulation_view_t v, cudaStream_t stream);
