@@ -562,18 +562,23 @@ __device__ void drain_queue(scene_data_t scene, cuda_query_t const *queries,
     }
   }
 }
-// Each query writes only its own result, so one launch lets a job's long
-// Hausdorff query (block 0) overlap its contact (1-4) and support (5) queries.
+// Each query writes only its own result, so the kinds need no ordering. The
+// Hausdorff path needs far more registers than contact and support queries;
+// a separate kernel keeps it from limiting their occupancy.
+__global__ void queued_hausdorff(scene_data_t scene,
+                                 cuda_query_t const *queries,
+                                 cuda_query_result_t *results,
+                                 query_queue_t queue,
+                                 cuda_direction_config_t const *configs) {
+  drain_queue<2>(scene, queries, results, queue, {}, configs, 0, 1);
+}
 __global__ void queued_queries(scene_data_t scene, cuda_query_t const *queries,
                                cuda_query_result_t *results,
                                query_queue_t queue,
-                               cuda_direction_config_t config,
-                               cuda_direction_config_t const *hausdorff_configs) {
-  if (blockIdx.x == 0)
-    drain_queue<2>(scene, queries, results, queue, {}, hausdorff_configs, 0, 1);
-  else if (blockIdx.x <= 4)
-    drain_queue<1>(scene, queries, results, queue, config, nullptr,
-                   blockIdx.x - 1, 4);
+                               cuda_direction_config_t config) {
+  if (blockIdx.x < 4)
+    drain_queue<1>(scene, queries, results, queue, config, nullptr, blockIdx.x,
+                   4);
   else
     drain_queue<0>(scene, queries, results, queue, config, nullptr, 0, 1);
 }
@@ -613,8 +618,10 @@ void launch_queued_queries(scene_data_t scene, cuda_query_t const *queries,
                            cudaStream_t stream) {
   if (!scene.batch)
     return;
-  queued_queries<<<dim3(6, job_blocks(scene.batch)), 128, 0, stream>>>(
-      scene, queries, results, queue, config, hausdorff_configs);
+  queued_hausdorff<<<dim3(1, job_blocks(scene.batch)), 128, 0, stream>>>(
+      scene, queries, results, queue, hausdorff_configs);
+  queued_queries<<<dim3(5, job_blocks(scene.batch)), 128, 0, stream>>>(
+      scene, queries, results, queue, config);
   auto error = cudaGetLastError();
   if (error != cudaSuccess)
     throw std::runtime_error(cudaGetErrorString(error));

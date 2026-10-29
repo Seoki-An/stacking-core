@@ -338,13 +338,14 @@ template <bool queued> __global__ void reduce(force_view_t v) {
 // One block owns every phase of a scene, so block barriers provide the
 // dependencies otherwise enforced by separate kernel launches. Keep the same
 // per-body warp reductions and scene reduction order as the full-grid path.
-__global__ void tail(force_view_t v, int sweeps) {
+constexpr int tail_warps = 32;
+__global__ void __launch_bounds__(32 * tail_warps) tail(force_view_t v, int sweeps) {
   unsigned j = blockIdx.x;
   if (j >= *v.active_count)
     return;
   j = v.active_jobs[j];
   auto &job = v.jobs[j];
-  __shared__ float scratch[8][48];
+  __shared__ float scratch[tail_warps][48];
   int warp = threadIdx.x / 32;
   for (int iter = 0; iter < sweeps; ++iter) {
     if (job.status)
@@ -352,7 +353,7 @@ __global__ void tail(force_view_t v, int sweeps) {
     for (int c = threadIdx.x; c < job.contacts; c += blockDim.x)
       prepare_contact(v, j, c);
     __syncthreads();
-    for (int n = warp; n < job.bodies; n += 8)
+    for (int n = warp; n < job.bodies; n += tail_warps)
       update_body(v, j, n, scratch[warp]);
     __syncthreads();
     for (int c = threadIdx.x; c < job.contacts; c += blockDim.x)
@@ -475,7 +476,7 @@ void launch_sweep(force_view_t v, cudaStream_t stream, std::size_t slots) {
   reduce<queued><<<slots, 32, 0, stream>>>(v);
 }
 void force_tail(force_view_t v, cudaStream_t stream, std::size_t slots, int sweeps) {
-  tail<<<slots, 256, 0, stream>>>(v, sweeps);
+  tail<<<slots, 32 * tail_warps, 0, stream>>>(v, sweeps);
 }
 void force_sweep(force_view_t v, cudaStream_t stream, std::size_t slots) {
   if (v.active_jobs && slots && slots <= force_tail_limit) {
