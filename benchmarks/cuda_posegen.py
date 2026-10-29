@@ -91,13 +91,14 @@ def run(name, reference):
             cosine = abs(float(np.dot(q1, q2) / (np.linalg.norm(q1) * np.linalg.norm(q2))))
             row.update(position_error=float(np.linalg.norm(r.optimal_pose[:3] - c.optimal_pose[:3])),
                        angle_error=2*float(np.arccos(np.clip(cosine, 0, 1))),
-                       feq_error=abs(r.c_feq-c.c_feq)/(1+abs(c.c_feq)),
+                       residual_error=max((float(np.linalg.norm(np.asarray(r.net_wrench[k])-w)) /
+                                           (1+float(np.linalg.norm(w))) for k,w in c.net_wrench.items()), default=0.),
                        gap_error=abs(r.c_gap-c.c_gap), gpu_iters=r.solver.iters, cpu_iters=c.solver.iters,
                        gpu_force_converged=r.solver.force_solver.converged)
         comparisons.append(row)
     initial_failures = [r for r in initial if r['status'] != 0 or r['gpu_contacts'] != r['cpu_contacts'] or
                         r.get('value_error', float('inf')) > 5e-4 or r.get('gradient_error', float('inf')) > 2e-3 or
-                        r.get('hessian_error', float('inf')) > 3e-3 or r.get('feq_error', float('inf')) > 5e-4]
+                        r.get('hessian_error', float('inf')) > 3e-3 or r.get('residual_error', float('inf')) > 5e-4]
     return {'fixture_sha256': hashlib.sha256(path.read_bytes()).hexdigest(), 'jobs': len(rows),
             'allocated_bytes_after_solve': solver.allocated_bytes,
             'timing': {'gpu_first_upload_solve_download_seconds': gpu_seconds,

@@ -267,10 +267,8 @@ public:
     return posegen_result_t {
       .optimal_pose = std::move(pose),
       .candidate_contact_forces = std::move(force_matrix),
-      .c_feq = current.c_feq,
       .c_comp = current.c_comp,
       .c_gap = current.c_gap,
-      .c_feq_robust = current.c_feq_robust,
       .net_wrench = std::move(current.net_wrench),
       .contact_force = std::move(current.contact_force),
       .contact_point = std::move(current.contact_point),

@@ -164,11 +164,12 @@ struct posegen_profile_t {
 struct posegen_result_t {
   pose_t optimal_pose;
   Matrix3X candidate_contact_forces;
-  Scalar c_feq = 0.0;
   Scalar c_comp = 0.0;
   Scalar c_gap = 0.0;
-  // Largest c_feq over the disturbance load cases; 0 when k_robust is 0.
-  Scalar c_feq_robust = 0.0;
+  // Residual force (head<3>) and torque (tail<3>), including gravity.
+  // Like contact_force, divided by the mean mass of candidate/scene bodies
+  // (targets excluded). Restore physical units before application scoring.
+  // No aggregate equilibrium cost is part of the public result.
   std::map<EntityId, Vector6> net_wrench;
   std::map<EntityId, std::vector<Vector3>> contact_force;
   std::map<EntityId, std::vector<Vector3>> contact_point;

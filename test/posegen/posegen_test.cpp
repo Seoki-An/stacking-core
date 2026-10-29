@@ -25,6 +25,15 @@ void require(
   }
 }
 
+Scalar equilibrium_cost(posegen_result_t const& result) {
+  Scalar value = 0.0;
+  for (auto const& [id, wrench] : result.net_wrench) {
+    static_cast<void>(id);
+    value += 0.5 * wrench.squaredNorm();
+  }
+  return value;
+}
+
 Matrix3X cube_nodes(Vector3 const& center, Vector3 const& half_extent) {
   Matrix3X nodes(3, 8);
   int col = 0;
@@ -217,7 +226,7 @@ int main() {
     Vector3 {0.0, 0.0, 0.40737580471059948},
     Quaternion::Identity(),
     2e-12);
-  require(std::abs(ground.c_feq - 0.0047708433048919497) < 2e-12);
+  require(std::abs(equilibrium_cost(ground) - 0.0047708433048919497) < 2e-12);
   require(std::abs(ground.c_gap - 0.10262500000000002) < 2e-12);
   require(ground.candidate_contact_forces.cols() == 1);
   require(ground.net_wrench.contains(EntityId {1}));
@@ -249,7 +258,7 @@ int main() {
   auto const profiled = profiled_generator.solve(ground_problem, &profile);
   require_pose_near(profiled.optimal_pose, ground.optimal_pose.position,
                     ground.optimal_pose.orientation, 1e-14);
-  require(profiled.c_feq == ground.c_feq);
+  require(equilibrium_cost(profiled) == equilibrium_cost(ground));
   require(profiled.c_gap == ground.c_gap);
   require(!profile.scene_reused);
   require(profile.bodies == 1);
@@ -322,7 +331,7 @@ int main() {
       5.7513440349801755e-7,
       -0.0046103588124959266},
     5e-7);
-  require(std::abs(stack.c_feq - 0.0047160533450679443) < 1e-9);
+  require(std::abs(equilibrium_cost(stack) - 0.0047160533450679443) < 1e-9);
   require(std::abs(stack.c_gap - 0.10266071055394232) < 1e-9);
   require_solver_stats(stack, config);
 
@@ -368,7 +377,7 @@ int main() {
       8.7108734259999017e-8,
       -6.7547516551584151e-9},
     3e-6);
-  require(std::abs(target_result.c_feq - 0.0047169948256394357) < 1e-9);
+  require(std::abs(equilibrium_cost(target_result) - 0.0047169948256394357) < 1e-9);
   require(std::abs(target_result.c_gap - 0.10254513806494148) < 1e-8);
   require(target_result.optimal_pose.position.x() < 1.0);
   require_solver_stats(target_result, config);
@@ -388,7 +397,7 @@ int main() {
     Vector3 {0.0, 0.0, 1.4776280189644604},
     Quaternion::Identity(),
     1e-8);
-  require(std::abs(multi.c_feq - 0.0059107205033017982) < 1e-10);
+  require(std::abs(equilibrium_cost(multi) - 0.0059107205033017982) < 1e-10);
   require(std::abs(multi.c_gap - 0.082628283666998384) < 1e-9);
   require(multi.candidate_contact_forces.cols() == 2);
   require_solver_stats(multi, config);
@@ -440,7 +449,7 @@ int main() {
       0.00043356214580717907,
       0.044958159721885813},
     2e-6);
-  require(std::abs(boundary.c_feq - 0.01040464922188517) < 1e-9);
+  require(std::abs(equilibrium_cost(boundary) - 0.01040464922188517) < 1e-9);
   require(std::abs(boundary.c_gap - 0.10404948331546637) < 1e-8);
   require_solver_stats(boundary, config);
 
@@ -487,7 +496,7 @@ int main() {
     admm_result.optimal_pose.orientation,
     1e-4);
   require(
-    std::abs(interior_result.c_feq - admm_result.c_feq) < 1e-4);
+    std::abs(equilibrium_cost(interior_result) - equilibrium_cost(admm_result)) < 1e-4);
   require(interior_result.candidate_contact_forces.cols() ==
     admm_result.candidate_contact_forces.cols());
   require_solver_stats(interior_result, interior_config);
@@ -530,7 +539,7 @@ int main() {
     exact_interior_result.optimal_pose.position,
     exact_interior_result.optimal_pose.orientation,
     1e-8);
-  require(std::abs(alm_result.c_feq - exact_interior_result.c_feq) < 1e-10);
+  require(std::abs(equilibrium_cost(alm_result) - equilibrium_cost(exact_interior_result)) < 1e-10);
   require(alm_result.candidate_contact_forces.cols() == 2);
   require_solver_stats(alm_result, alm_config);
 

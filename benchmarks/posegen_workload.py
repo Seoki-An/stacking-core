@@ -69,7 +69,7 @@ def read_json(path):
 
 
 def result_record(result):
-    return {'optimal_pose': plain(result.optimal_pose), 'c_feq': result.c_feq,
+    return {'optimal_pose': plain(result.optimal_pose),
             'c_comp': result.c_comp, 'c_gap': result.c_gap,
             'net_wrench': plain(result.net_wrench),
             'contact_force': plain(result.contact_force),

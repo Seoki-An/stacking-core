@@ -498,10 +498,8 @@ CudaPoseGenerator::solve(std::span<posegen_batch_item_t const> items) {
       for (int b = 0; b < 6; ++b)
         out.hessian(a, b) = p.current.hess[6 * a + b];
     }
-    r.c_feq = p.current.force.c_feq;
     r.c_comp = p.current.force.c_comp;
     r.c_gap = p.current.c_gap;
-    r.c_feq_robust = p.current.c_feq_robust;
     r.solver.iters = p.iters;
     r.solver.accepted_iters = p.accepted;
     r.solver.objective_evals = p.evals;

@@ -578,10 +578,8 @@ void stacking_core::python::bind_simulation(nb::module_ &module) {
                    })
       .def_ro("candidate_contact_forces",
               &posegen_result_t::candidate_contact_forces)
-      .def_ro("c_feq", &posegen_result_t::c_feq)
       .def_ro("c_comp", &posegen_result_t::c_comp)
       .def_ro("c_gap", &posegen_result_t::c_gap)
-      .def_ro("c_feq_robust", &posegen_result_t::c_feq_robust)
       .def_prop_ro("net_wrench",
                    [](posegen_result_t const &result) {
                      return entity_map(result.net_wrench);

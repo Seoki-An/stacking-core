@@ -107,10 +107,8 @@ void check_eval(posegen_batch_item_t const &item,
   auto cpu =
       obj.eval(item.problem.scene.body(item.problem.candidate).frameFromBody());
   near(gpu.objective, cpu.objective);
-  near(gpu.result->c_feq, cpu.c_feq);
   near(gpu.result->c_comp, cpu.c_comp);
   near(gpu.result->c_gap, cpu.c_gap);
-  near(gpu.result->c_feq_robust, cpu.c_feq_robust);
   for (int k = 0; k < 6; ++k)
     near(gpu.gradient[k], cpu.grad[k], 2e-3);
   near((gpu.hessian - cpu.hess).norm() / std::max(1., cpu.hess.norm()), 0,
@@ -240,9 +238,14 @@ void workloads(char const *path) {
                        std::max(1., cpu.grad.norm())
                 << ",\"hessian_error\":"
                 << (g.hessian - cpu.hess).norm() / std::max(1., cpu.hess.norm())
-                << ",\"feq_error\":"
-                << std::abs(g.result->c_feq - cpu.c_feq) /
-                       (1 + std::abs(cpu.c_feq));
+                << ",\"residual_error\":"
+                << [&] {
+                     double error = 0;
+                     for (auto const &[id, w] : cpu.net_wrench)
+                       error = std::max(error, (g.result->net_wrench.at(id) - w).norm() /
+                                              (1 + w.norm()));
+                     return error;
+                   }();
     }
     std::cout << '}';
   }
@@ -482,8 +485,9 @@ void tests() {
   for (std::size_t j = 0; j < robust.size(); ++j) {
     check_eval(robust[j], robust_result[j]);
     if (j % 2) {
-      require(robust_result[j].result->c_feq_robust >
-              result[j].result->c_feq);
+      require(robust_result[j].objective > result[j].objective);
+      for (auto const &[id, wrench] : result[j].result->net_wrench)
+        near((robust_result[j].result->net_wrench.at(id) - wrench).norm(), 0., 2e-3);
     } else {
       near(robust_result[j].objective, result[j].objective, 1e-7);
       near((robust_result[j].gradient - result[j].gradient).norm(), 0, 1e-7);

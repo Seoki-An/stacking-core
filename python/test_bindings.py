@@ -169,6 +169,8 @@ class SimulationBindingsTest(unittest.TestCase):
         self.assertTrue(np.all(np.isfinite(result.optimal_pose)))
         self.assertTrue(result.solver.converged)
         self.assertIn(1, result.net_wrench)
+        self.assertFalse(hasattr(result, "c_feq"))
+        self.assertFalse(hasattr(result, "c_feq_robust"))
 
         problem = stacking_core.PosegenProblem(scene, candidate=1)
         profiled, profile = stacking_core.PoseGenerator().solve_profiled(problem)

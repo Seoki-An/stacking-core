@@ -495,7 +495,10 @@ terms (`c_feq + c_comp + c_reg`) given to the cases: the objective uses
 force balance keeps its weight relative to the penetration, target and other
 terms. Without candidate contacts every case equals the nominal, which then
 keeps its full weight. The gradient adds the matching envelope terms.
-`result.c_feq_robust` reports the largest case `c_feq`. The
+`PosegenResult.net_wrench` reports per-body residual force and torque, including
+gravity, in the native mean-mass-normalized units (as for `contact_force`).
+Applications restore physical units and normalize these residuals for scoring;
+`PosegenResult` does not expose aggregate `c_feq` or `c_feq_robust` costs. The
 force problem is convex in the load, so a pose that balances the four vertex
 cases also balances every horizontal push inside their square. Sharing one
 set of contact forces across the cases would instead reduce to balancing their
