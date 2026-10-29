@@ -72,6 +72,8 @@ if hasattr(_native, "CudaContext"):
                    "CudaConstraintProblem", "CudaConstraintStatus", "CudaConstraintResult", "CudaConstraintSolver",
                    "CudaForceNode", "CudaForceContact", "CudaForceState",
                    "CudaForceProblem", "CudaForceStatus", "CudaForceResult", "CudaForceSolver", "CudaPosegenStatus", "CudaPosegenResult", "CudaPoseGenerator"]
+    if hasattr(_native, "CudaExcursionStopping"):
+        _cuda_names.append("CudaExcursionStopping")
     __all__ += _cuda_names
     globals().update({name: getattr(_native, name) for name in _cuda_names})
 

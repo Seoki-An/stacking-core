@@ -12,6 +12,10 @@ void bind_cuda_simulation(nb::module_ &module) {
       .def(nb::init<>())
       .def_rw("min_time", &cuda_robustness_stopping_t::min_time)
       .def_rw("max_time", &cuda_robustness_stopping_t::max_time);
+  nb::class_<cuda_excursion_stopping_t>(module, "CudaExcursionStopping")
+      .def(nb::init<>())
+      .def_rw("limit", &cuda_excursion_stopping_t::limit)
+      .def_rw("rotation_weight", &cuda_excursion_stopping_t::rotation_weight);
   nb::class_<cuda_simulation_phase_t>(module, "CudaSimulationPhase")
       .def(nb::init<>())
       .def_rw("dt", &cuda_simulation_phase_t::dt)
@@ -25,6 +29,8 @@ void bind_cuda_simulation(nb::module_ &module) {
       .def_rw("motion_limit", &cuda_simulation_phase_t::motion_limit)
       .def_rw("sample_stride", &cuda_simulation_phase_t::sample_stride)
       .def_rw("robustness", &cuda_simulation_phase_t::robustness)
+      .def_rw("excursion", &cuda_simulation_phase_t::excursion)
+      .def_rw("stop_if_quiet_impossible", &cuda_simulation_phase_t::stop_if_quiet_impossible)
       .def_prop_rw(
           "sampled_entities",
           [](cuda_simulation_phase_t const &p) -> nb::object {
@@ -79,7 +85,9 @@ void bind_cuda_simulation(nb::module_ &module) {
       .value("capacity_overflow", cuda_simulation_status_e::capacity_overflow)
       .value("geometry_failure", cuda_simulation_status_e::geometry_failure)
       .value("numerical_failure", cuda_simulation_status_e::numerical_failure)
-      .value("invalid_job", cuda_simulation_status_e::invalid_job);
+      .value("invalid_job", cuda_simulation_status_e::invalid_job)
+      .value("excursion_limit", cuda_simulation_status_e::excursion_limit)
+      .value("quiet_impossible", cuda_simulation_status_e::quiet_impossible);
   nb::class_<cuda_simulation_phase_result_t>(module,
                                              "CudaSimulationPhaseResult")
       .def_ro("status", &cuda_simulation_phase_result_t::status)

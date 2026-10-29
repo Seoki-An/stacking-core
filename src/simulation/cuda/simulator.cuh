@@ -15,7 +15,8 @@ struct simulation_phase_device_t {
   unsigned steps = 0, min_steps = 0, quiet_steps = 0, sample_stride = 0;
   float energy_threshold = 0, motion_limit = 0;
   int reset_motion = 0, enabled = 0, continue_previous = 0;
-  int robustness = 0;
+  int robustness = 0, excursion = 0, stop_if_quiet_impossible = 0;
+  double excursion_limit = 0, rotation_weight = 0;
   double metric_dt = 0, min_time = 0, max_time = 0;
   double metric_energy_threshold = 0, metric_motion_limit = 0;
 };
@@ -23,10 +24,12 @@ struct simulation_body_state_t {
   float error_reduction = .2f;
   int mobility = -1, monitored = 0, sample_slot = -1;
   double mass = 1, inertia[9] = {};
+  double reference_pose[7] = {};
 };
 struct simulation_progress_t {
   // 0 running, 1 completed, 2 quiet, 3 motion limit, 4 capacity,
-  // 5 geometry failure, 6 numerical failure, 7 unavailable.
+  // 5 geometry failure, 6 numerical failure, 7 unavailable,
+  // 8 peak excursion limit, 9 quiet window impossible (valid partial states).
   int status = 0;
   int failed_pair = -1;
   unsigned steps = 0, elapsed_steps = 0, quiet_steps = 0, unconverged_steps = 0,

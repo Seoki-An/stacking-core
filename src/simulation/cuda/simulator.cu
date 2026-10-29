@@ -694,9 +694,11 @@ __global__ void integrate(simulation_view_t v) {
   auto phase = v.phases[j];
   auto *bodies = v.bodies + j * v.scene.body_capacity;
   __shared__ float energies[128], integrals[128];
-  __shared__ int failed;
-  if (!threadIdx.x)
+  __shared__ int failed, excursion_exceeded;
+  if (!threadIdx.x) {
     failed = 0;
+    excursion_exceeded = 0;
+  }
   energies[threadIdx.x] = integrals[threadIdx.x] = 0;
   __syncthreads();
   for (int n = threadIdx.x; n < job.bodies; n += blockDim.x) {
@@ -721,6 +723,24 @@ __global__ void integrate(simulation_view_t v) {
         if (!isfinite(value))
           atomicExch(&failed, 1);
       b.frame_from_body = pose;
+    }
+    if (state.monitored && b.mobility == 2 && phase.excursion) {
+      // FP64 references match host trial_outcome. The guard only defers an
+      // ambiguous threshold crossing to full-history host classification.
+      double distance2 = 0, norm2 = 0, dot_q = 0;
+      for (int a = 0; a < 3; ++a) {
+        double delta = double(b.frame_from_body.value[a]) - state.reference_pose[a];
+        distance2 += delta * delta;
+      }
+      for (int a = 3; a < 7; ++a) {
+        double q = b.frame_from_body.value[a];
+        norm2 += q * q;
+        dot_q += q * state.reference_pose[a];
+      }
+      double angle = 2 * acos(fmin(1., fabs(dot_q) / sqrt(norm2)));
+      double excursion = sqrt(distance2) + phase.rotation_weight * angle;
+      if (excursion > phase.excursion_limit + 1e-7 * (1 + phase.rotation_weight))
+        atomicExch(&excursion_exceeded, 1);
     }
     if (state.monitored && phase.robustness) {
       // Validation guarantees exactly one monitored body per robustness job.
@@ -799,6 +819,8 @@ __global__ void integrate(simulation_view_t v) {
         p.quiet_steps = 0;
       if (failed)
         p.status = 6;
+      else if (excursion_exceeded)
+        p.status = 8;
       else if (phase.motion_limit > 0 && p.motion_integral > phase.motion_limit)
         p.status = 3;
       else if (phase.quiet_steps && p.quiet_steps >= phase.quiet_steps &&
@@ -806,10 +828,17 @@ __global__ void integrate(simulation_view_t v) {
         p.status = 2;
       else if (p.steps >= phase.steps)
         p.status = 1;
+      else if (phase.stop_if_quiet_impossible) {
+        unsigned remaining = phase.steps - p.steps;
+        unsigned gated = phase.min_steps > p.elapsed_steps
+                             ? min(remaining, phase.min_steps - p.elapsed_steps) : 0;
+        if (p.quiet_steps + remaining - gated < phase.quiet_steps)
+          p.status = 9;
+      }
     }
   }
   __syncthreads();
-  if (p.status <= 3 && phase.sample_stride &&
+  if ((p.status <= 3 || p.status == 8 || p.status == 9) && phase.sample_stride &&
       (p.status || p.steps % phase.sample_stride == 0)) {
     for (int n = threadIdx.x; n < job.bodies; n += blockDim.x) {
       int slot = v.body_state[j * v.scene.body_capacity + n].sample_slot;

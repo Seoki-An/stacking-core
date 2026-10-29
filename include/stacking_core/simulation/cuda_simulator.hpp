@@ -16,6 +16,10 @@ namespace stacking_core {
 struct cuda_robustness_stopping_t {
   Scalar min_time = 0, max_time = 1;
 };
+// Peak displacement from the input scene, across monitored dynamic bodies.
+struct cuda_excursion_stopping_t {
+  Scalar limit = 0, rotation_weight = 0;
+};
 struct cuda_simulation_phase_t {
   Scalar dt = .01;
   std::size_t steps = 1;
@@ -36,6 +40,10 @@ struct cuda_simulation_phase_t {
   // and always at phase completion, including early termination.
   std::size_t sample_stride = 0;
   std::optional<cuda_robustness_stopping_t> robustness;
+  std::optional<cuda_excursion_stopping_t> excursion;
+  // Final structural phase only. Reject when even an entirely quiet remainder
+  // cannot satisfy quiet_steps. Never use for bounded-rocking robustness.
+  bool stop_if_quiet_impossible = false;
   // Absent records every body (legacy behavior); otherwise a nonempty unique
   // subset of scene entities. This affects histories only, never dynamics.
   // Sample snapshots contain only these entities; final snapshots stay full.
@@ -54,7 +62,9 @@ enum class cuda_simulation_status_e {
   capacity_overflow,
   geometry_failure,
   numerical_failure,
-  invalid_job
+  invalid_job,
+  excursion_limit,
+  quiet_impossible
 };
 struct cuda_simulation_sample_storage_t;
 struct cuda_simulation_sample_t {

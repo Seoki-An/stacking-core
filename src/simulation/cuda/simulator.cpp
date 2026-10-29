@@ -116,6 +116,10 @@ cuda_simulation_status_e status(int s) {
     return cuda_simulation_status_e::geometry_failure;
   case 6:
     return cuda_simulation_status_e::numerical_failure;
+  case 8:
+    return cuda_simulation_status_e::excursion_limit;
+  case 9:
+    return cuda_simulation_status_e::quiet_impossible;
   default:
     return cuda_simulation_status_e::invalid_job;
   }
@@ -284,6 +288,16 @@ CudaSimulator::run(std::span<cuda_simulation_problem_t const> problems) {
            phase.robustness->min_time < 0 ||
            phase.robustness->max_time < phase.robustness->min_time))
         throw std::invalid_argument("invalid CUDA robustness stopping rule");
+      if (phase.excursion &&
+          (phase_index != 0 || phase.robustness ||
+           !std::isfinite(phase.excursion->limit) || phase.excursion->limit < 0 ||
+           !std::isfinite(phase.excursion->rotation_weight) ||
+           phase.excursion->rotation_weight < 0))
+        throw std::invalid_argument("excursion stopping requires an independent first phase and finite nonnegative limits");
+      if (phase.stop_if_quiet_impossible &&
+          (phase_index + 1 != p.phases.size() || !phase.quiet_steps ||
+           phase.robustness || phase.excursion))
+        throw std::invalid_argument("quiet impossibility stopping requires the final structural phase");
       (void)pack(p.config, phase.dt);
       if (phase.steps > UINT32_MAX || phase.max_total_steps > UINT32_MAX ||
           phase.min_steps > UINT32_MAX ||
@@ -491,6 +505,12 @@ CudaSimulator::run(std::span<cuda_simulation_problem_t const> problems) {
         d.motion_limit = scalar(phase.motion_limit);
         d.reset_motion = phase.reset_motion;
         d.continue_previous = phase.continue_previous;
+        d.stop_if_quiet_impossible = phase.stop_if_quiet_impossible;
+        if (phase.excursion) {
+          d.excursion = 1;
+          d.excursion_limit = phase.excursion->limit;
+          d.rotation_weight = phase.excursion->rotation_weight;
+        }
         if (phase.robustness) {
           d.robustness = 1;
           d.metric_dt = phase.dt;
@@ -517,6 +537,12 @@ CudaSimulator::run(std::span<cuda_simulation_problem_t const> problems) {
                          phase.sampled_entities->end(), id) != phase.sampled_entities->end())) {
             s.sample_slot = static_cast<int>(sampled_indices[j].size());
             sampled_indices[j].push_back(n);
+          }
+          if (phase.excursion) {
+            auto const &ref = problems[j].scene->body(n).frameFromBody();
+            for (int a = 0; a < 3; ++a) s.reference_pose[a] = ref.position(a);
+            auto q = ref.orientation.normalized();
+            for (int a = 0; a < 4; ++a) s.reference_pose[3 + a] = q.coeffs()(a);
           }
           s.monitored =
               phase.monitored.empty()
@@ -710,7 +736,7 @@ CudaSimulator::run(std::span<cuda_simulation_problem_t const> problems) {
         std::copy_n(f.normal, 3, failure.query.normal);
       }
     }
-    if (progress[j].status >= 4)
+    if (progress[j].status >= 4 && progress[j].status <= 7)
       continue;
     out.snapshot =
         snapshot(*problems[j].scene, final_bodies.data() + j * cap.bodies);
