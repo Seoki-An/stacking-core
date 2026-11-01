@@ -393,6 +393,8 @@ CudaPoseGenerator::solve(std::span<posegen_batch_item_t const> items) {
       return s.flags.download(stream);
     };
     cuda_direction_config_t narrow;
+    // Contact directions can stall near the FP32 resolution floor.
+    narrow.dir_tol = 5e-6f;
     narrow.max_iters = 1000;
     narrow.radius_init = 1;
     narrow.gain_lower = .75f;
