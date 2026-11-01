@@ -26,7 +26,7 @@ void near(double a, double b, double tol = 5e-4,
                              std::to_string(a) + " vs " + std::to_string(b));
 }
 std::shared_ptr<BodyModel const> model(double scale = 1,
-                                       bool compound = false) {
+                                       bool compound = false, double mass = 1.) {
   std::vector<geometry_config_t> geometries;
   for (int g = 0; g < (compound ? 2 : 1); ++g) {
     Matrix3X nodes(3, 8);
@@ -43,7 +43,7 @@ std::shared_ptr<BodyModel const> model(double scale = 1,
   }
   return std::make_shared<BodyModel>(
       body_model_config_t{.id = BodyModelId{1},
-                          .inertial = inertial_t{},
+                          .inertial = inertial_t{.mass = mass},
                           .geometries = std::move(geometries)});
 }
 posegen_batch_item_t item(int type = 0) {
@@ -464,6 +464,41 @@ void tests() {
   cap.contacts = 64;
   cap.incidences = 128;
   CudaPoseGenerator gpu(cap);
+  // The height cost and gradient are independent of relative candidate mass.
+  // Keep force terms active, and subtract the identical zero-height objective.
+  {
+    std::vector<posegen_batch_item_t> height_jobs;
+    for (double mass : {1., 9.}) {
+      auto p = item(1);
+      std::vector<BodyInstance> bodies;
+      bodies.emplace_back(body_instance_config_t{
+          .id = EntityId{10}, .model = model(1, false, mass),
+          .frame_from_body = p.problem.scene.body(EntityId{10}).frameFromBody()});
+      bodies.emplace_back(body_instance_config_t{
+          .id = EntityId{2}, .model = model(1, false, 10. - mass),
+          .frame_from_body = {Vector3(0, 0, .35), Quaternion::Identity()}});
+      auto scene = std::make_shared<SceneSnapshot>(scene_snapshot_config_t{
+          .frame = FrameId{3}, .bodies = std::move(bodies)});
+      p.problem.scene = SceneView(scene, {EntityId{10}, EntityId{2}});
+      p.request_id = height_jobs.size();
+      p.config.objective.k_potential = 0;
+      height_jobs.push_back(p);
+      p.request_id = height_jobs.size();
+      p.config.objective.k_potential = .13;
+      height_jobs.push_back(p);
+    }
+    auto results = gpu.solve(height_jobs);
+    for (std::size_t i = 0; i < results.size(); i += 2) {
+      check_eval(height_jobs[i], results[i]);
+      check_eval(height_jobs[i + 1], results[i + 1]);
+      double const slope = .13 * height_jobs[i].config.objective.gravity;
+      double const z = height_jobs[i].problem.scene.body(EntityId{10}).frameFromBody().position.z();
+      near(results[i + 1].objective - results[i].objective, slope * z, 1e-4);
+      Vector6 expected = Vector6::Zero();
+      expected[2] = slope;
+      near((results[i + 1].gradient - results[i].gradient - expected).norm(), 0., 1e-4);
+    }
+  }
   std::vector<posegen_batch_item_t> jobs;
   for (int i = 0; i < 5; ++i)
     jobs.push_back(item(i));

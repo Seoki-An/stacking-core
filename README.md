@@ -472,6 +472,10 @@ parameters those projects set per robot scale, such as `eps_gap`, `eps_comp`,
 `k_box`, and `w_box`, keep their scale-neutral values and remain the consumer's
 choice.
 
+The pose height preference is `k_potential * gravity * z` in both CPU and CUDA
+pose generation. It is independent of candidate mass and scene mean mass;
+physical mass normalization in the contact-force solve is separate.
+
 The force-solver tolerance is tighter than diffsim's, at `tol_abs = 1e-4`.
 Contact forces feed the pose gradient directly, and at diffsim's `1e-3` they
 carry percent-level error, which the trust region then spends iterations

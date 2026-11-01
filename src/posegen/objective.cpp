@@ -1000,16 +1000,10 @@ objective_eval_t PoseObjective::eval(
   out.scene_graph_rebuilds = scene_graph_rebuilds_;
   out.scene_graph_reuses = scene_graph_reuses_;
 
-  Scalar candidate_mass = 1.0;
-  if (auto const iter = graph_.nodes().find(problem_.candidate);
-      iter != graph_.nodes().end()) {
-    candidate_mass = iter->second.mass;
-  }
-
   posegen_objective_config_t const& config = config_.objective;
-  out.objective += candidate_mass * config.k_potential * config.gravity *
+  out.objective += config.k_potential * config.gravity *
     candidate_pose.position.z();
-  out.grad[2] = candidate_mass * config.k_potential * config.gravity;
+  out.grad[2] = config.k_potential * config.gravity;
 
   Vector3 const initial_position = initial_pose_.position;
   Vector3 xy_offset = candidate_pose.position - initial_position;

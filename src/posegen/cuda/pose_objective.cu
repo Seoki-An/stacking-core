@@ -151,12 +151,11 @@ __global__ void objective(pose_view_t v) {
   }
   __syncwarp();
   auto &out = p.trial;
-  float mass = v.bodies[j * v.scene.body_capacity + p.candidate].mass;
   auto diff = trans(rotation(p.initial)) * rotation(pose);
   if (!lane) {
     out.value =
         force_weight(v, j, 0) * (force.c_feq + force.c_comp + force.c_reg) +
-        mass * p.config.k_potential * p.config.force.gravity * pose.value[2];
+        p.config.k_potential * p.config.force.gravity * pose.value[2];
     for (int k = 0; k < 2; ++k) {
       float d = pose.value[k] - p.initial.value[k];
       out.value += .5f * p.config.k_xy * d * d;
@@ -183,7 +182,7 @@ __global__ void objective(pose_view_t v) {
   }
   if (lane < 6) {
     float grad =
-        lane == 2 ? mass * p.config.k_potential * p.config.force.gravity : 0;
+        lane == 2 ? p.config.k_potential * p.config.force.gravity : 0;
     if (lane < 2)
       grad += p.config.k_xy * (pose.value[lane] - p.initial.value[lane]);
     if (lane >= 3) {

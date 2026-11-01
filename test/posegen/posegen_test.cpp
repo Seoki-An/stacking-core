@@ -49,7 +49,7 @@ Matrix3X cube_nodes(Vector3 const& center, Vector3 const& half_extent) {
 
 std::shared_ptr<BodyModel const> make_model(
   std::uint64_t model_id,
-  std::vector<Matrix3X> nodes) {
+  std::vector<Matrix3X> nodes, Scalar mass = 1.0) {
   std::vector<geometry_config_t> geometries;
   std::uint64_t geometry_id = 1;
   for (Matrix3X& geometry_nodes : nodes) {
@@ -67,7 +67,7 @@ std::shared_ptr<BodyModel const> make_model(
     .id = BodyModelId {model_id},
     .inertial = inertial_t {
       .body_from_inertial = pose_t {},
-      .mass = 1.0,
+      .mass = mass,
       .inertia = Matrix3::Identity(),
     },
     .geometries = std::move(geometries),
@@ -250,6 +250,39 @@ int main() {
     require(std::abs(b.objective - a.objective - 0.05) < 1e-12);
     require((b.grad - a.grad - grad).norm() < 1e-12);
     require((b.hess - a.hess - hess).norm() < 1e-12);
+  }
+
+  // Height is a geometric preference, even when candidate/scene masses differ.
+  // Isolate its contribution from force costs at the same contact geometry.
+  for (Scalar candidate_mass : {1.0, 9.0}) {
+    auto const weighted_candidate = make_model(101, {
+      cube_nodes(Vector3::Zero(), Vector3 {0.5, 0.5, 0.5}),
+    }, candidate_mass);
+    auto const weighted_support = make_model(102, {
+      cube_nodes(Vector3::Zero(), Vector3 {0.5, 0.5, 0.5}),
+    }, 10.0 - candidate_mass);
+    scene_t const weighted_scene = make_scene({
+      make_body(1, weighted_candidate, Vector3 {0.0, 0.0, 1.4}),
+      make_body(2, weighted_support, Vector3 {0.0, 0.0, 0.5}),
+    });
+    posegen_problem_t const weighted_problem {
+      .scene = weighted_scene.view, .candidate = EntityId {1},
+      .targets = {}, .boundaries = {},
+    };
+    posegen_config_t without_height = config;
+    without_height.objective.k_potential = 0.0;
+    posegen_config_t with_height = without_height;
+    with_height.objective.k_potential = 0.13;
+    posegen_detail::PoseObjective base(without_height, weighted_problem);
+    posegen_detail::PoseObjective height(with_height, weighted_problem);
+    auto const pose = weighted_scene.view.body(EntityId {1}).frameFromBody();
+    auto const a = base.eval(pose);
+    auto const b = height.eval(pose);
+    Scalar const slope = 0.13 * config.objective.gravity;
+    require(std::abs(b.objective - a.objective - slope * pose.position.z()) < 1e-10);
+    Vector6 expected = Vector6::Zero();
+    expected[2] = slope;
+    require((b.grad - a.grad - expected).norm() < 1e-10);
   }
 
   // Profiling is observational, includes rejected trials, and resets each call.

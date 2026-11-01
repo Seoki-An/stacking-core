@@ -46,6 +46,7 @@ struct posegen_objective_config_t {
   Scalar k_gap = 0.0;
   Scalar k_gap_c = 80.0;
   Scalar k_target = 1.0;
+  // Geometric height preference: k_potential * gravity * z, independent of mass.
   Scalar k_potential = 0.2;
   Scalar k_xy = 0.0;
   Scalar k_box = 0.1;
