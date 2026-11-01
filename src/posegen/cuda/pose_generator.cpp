@@ -319,6 +319,10 @@ CudaPoseGenerator::solve(std::span<posegen_batch_item_t const> items) {
             scene.body_tags[n] == 2 ? 0 : pack_scalar(mass / mass_scale);
       }
     auto const &h = item.config.hausdorff;
+    // Target containment uses FP32 support directions; avoid rejecting
+    // near-stationary queries at the single-precision resolution floor.
+    // Contact queries and simulation retain their own tighter tolerance.
+    haus[j].dir_tol = 5e-6f;
     haus[j].max_iters = h.max_iters;
     haus[j].radius_init = pack_scalar(h.radius_init);
     haus[j].gain_lower = pack_scalar(h.gain_ratio_lower_thresh);
