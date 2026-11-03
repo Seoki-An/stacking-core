@@ -20,6 +20,17 @@ void bind_cuda_simulation(nb::module_ &module) {
       .def(nb::init<>())
       .def_rw("dt", &cuda_simulation_phase_t::dt)
       .def_rw("steps", &cuda_simulation_phase_t::steps)
+      .def_rw("external_force_steps", &cuda_simulation_phase_t::external_force_steps)
+      .def_prop_rw("external_forces",
+          [](cuda_simulation_phase_t const& p) {
+            std::map<std::uint64_t, Vector3> out;
+            for (auto const& [id, force] : p.external_forces) out[id.value()] = force;
+            return out;
+          },
+          [](cuda_simulation_phase_t& p, std::map<std::uint64_t, Vector3> const& forces) {
+            p.external_forces.clear();
+            for (auto const& [id, force] : forces) p.external_forces[EntityId{id}] = force;
+          })
       .def_rw("reset_motion", &cuda_simulation_phase_t::reset_motion)
       .def_rw("continue_previous", &cuda_simulation_phase_t::continue_previous)
       .def_rw("max_total_steps", &cuda_simulation_phase_t::max_total_steps)

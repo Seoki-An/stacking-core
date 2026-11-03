@@ -298,6 +298,9 @@ CudaSimulator::run(std::span<cuda_simulation_problem_t const> problems) {
           (phase_index + 1 != p.phases.size() || !phase.quiet_steps ||
            phase.robustness || phase.excursion))
         throw std::invalid_argument("quiet impossibility stopping requires the final structural phase");
+      if (phase.external_force_steps > UINT32_MAX ||
+          (!phase.external_forces.empty() && !phase.external_force_steps))
+        throw std::invalid_argument("external COM force requires a positive finite step count");
       (void)pack(p.config, phase.dt);
       if (phase.steps > UINT32_MAX || phase.max_total_steps > UINT32_MAX ||
           phase.min_steps > UINT32_MAX ||
@@ -319,6 +322,10 @@ CudaSimulator::run(std::span<cuda_simulation_problem_t const> problems) {
         if (role == mobility_e::dynamic)
           dynamic_entities.insert(id);
       }
+      for (auto const& [id, force] : phase.external_forces)
+        if (!p.scene->findBody(id) || mobility.at(id) != mobility_e::dynamic ||
+            !force.allFinite() || !force.cast<float>().allFinite())
+          throw std::invalid_argument("external COM force requires a dynamic scene body and finite XYZ force");
       if (phase.sampled_entities) {
         std::set<EntityId> selected;
         if (phase.sampled_entities->empty())
@@ -531,6 +538,10 @@ CudaSimulator::run(std::span<cuda_simulation_problem_t const> problems) {
           if (it != phase.mobility.end())
             current_mobility[j * cap.bodies + n] = int(it->second);
           s.mobility = current_mobility[j * cap.bodies + n];
+          if (auto f = phase.external_forces.find(id); f != phase.external_forces.end()) {
+            for (int a = 0; a < 3; ++a) s.external_force[a] = scalar(f->second[a]);
+            s.external_force_steps = phase.external_force_steps;
+          }
           if (phase.sample_stride &&
               (!phase.sampled_entities ||
                std::find(phase.sampled_entities->begin(),

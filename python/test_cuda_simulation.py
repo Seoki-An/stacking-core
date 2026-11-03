@@ -132,6 +132,30 @@ class SimulatorReuseTest(unittest.TestCase):
                          [value(r) for r in core.CudaSimulator(capacity).run(problems)])
 
 
+
+class ExternalForceTest(unittest.TestCase):
+    def test_force_pulse_stops_inside_one_native_rollout(self):
+        model = core.BodyModel.dsf(1, np.concatenate([np.eye(3), -np.eye(3)]) * .05,
+                                  mass=2., inertia=np.eye(3))
+        scene = core.SceneSnapshot(1, [core.BodyInstance(2, model, np.array([0., 0., 10., 0., 0., 0., 1.]))])
+        config = core.SimulationConfig(); config.gravity = np.zeros(3)
+        phase = core.CudaSimulationPhase(); phase.dt = .01; phase.steps = 20; phase.sample_stride = 1
+        phase.external_forces = {2: np.array([2., 0., 0.])}; phase.external_force_steps = 10
+        problem = core.CudaSimulationProblem(); problem.scene = scene; problem.config = config; problem.phases = [phase]
+        sim = core.CudaSimulator(core.CudaCapacity.small(1)); out, = sim.run([problem])
+        self.assertEqual(out.status.name, 'complete')
+        np.testing.assert_allclose(out.snapshot.body_linear_velocity(2), [.1, 0., 0.], atol=1e-6)
+        history = out.sample_poses(2)
+        np.testing.assert_allclose(history[:, 0], [.0001*sum(min(k, 10) for k in range(1,n+1)) for n in range(1,21)], atol=1e-6)
+        np.testing.assert_array_equal(scene.body_pose(2), [0., 0., 10., 0., 0., 0., 1.])
+        cpu = core.Simulator(config); ref = scene
+        for n in range(20):
+            ref = cpu.step(ref, .01, external_forces=phase.external_forces if n < 10 else {}).snapshot
+        np.testing.assert_allclose(out.snapshot.body_pose(2), ref.body_pose(2), atol=1e-6)
+        for force, steps in [({99: np.ones(3)}, 10), ({2: np.array([np.inf,0.,0.])},10), ({2:np.ones(3)},0)]:
+            phase.external_forces = force; phase.external_force_steps = steps; problem.phases = [phase]
+            with self.assertRaises(ValueError): sim.run([problem])
+
 if __name__ == '__main__':
     if not core.cuda_capabilities()['devices']:
         sys.exit(77)

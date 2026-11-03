@@ -8,6 +8,7 @@
 #include <nanobind/nanobind.h>
 #include <nanobind/stl/shared_ptr.h>
 #include <nanobind/stl/vector.h>
+#include <nanobind/stl/map.h>
 
 #include <Eigen/Core>
 
@@ -650,11 +651,14 @@ void stacking_core::python::bind_simulation(nb::module_ &module) {
       .def(
           "step",
           [](Simulator &simulator, python_scene_snapshot_t const &scene,
-             Scalar dt) {
+             Scalar dt, std::map<std::uint64_t, Vector3> const& forces) {
+            std::map<EntityId, Vector3> external;
+            for (auto const& [id, force] : forces) external[EntityId{id}] = force;
             nb::gil_scoped_release release;
-            return python_result(simulator.step(*scene.value, dt));
+            return python_result(simulator.step(*scene.value, dt, external));
           },
-          nb::arg("scene"), nb::arg("dt"))
+          nb::arg("scene"), nb::arg("dt"),
+          nb::arg("external_forces") = std::map<std::uint64_t, Vector3>{})
       .def(
           "step_n",
           [](Simulator &simulator, python_scene_snapshot_t const &scene,

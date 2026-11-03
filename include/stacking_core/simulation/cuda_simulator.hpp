@@ -22,6 +22,10 @@ struct cuda_excursion_stopping_t {
 };
 struct cuda_simulation_phase_t {
   Scalar dt = .01;
+  // World-frame COM forces during the first external_force_steps of this phase.
+  // The pulse does not reset contacts, motion or stopping histories.
+  std::map<EntityId, Vector3> external_forces;
+  std::size_t external_force_steps = 0;
   std::size_t steps = 1;
   std::map<EntityId, mobility_e> mobility;
   bool reset_motion = false;

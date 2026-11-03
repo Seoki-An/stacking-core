@@ -491,6 +491,25 @@ int main() {
   if (cuda_devices().empty())
     return 77;
   try {
+    {
+      cuda_simulation_problem_t p;
+      p.scene = scene(1, 10, true, false);
+      p.config.gravity.setZero();
+      cuda_simulation_phase_t phase;
+      phase.dt = .01; phase.steps = 20;
+      phase.external_forces[EntityId{2}] = Vector3(2, 1, -.5);
+      phase.external_force_steps = 10;
+      p.phases = {phase};
+      CudaSimulator gpu(cuda_capacity_t::small(1));
+      auto out = gpu.run(std::span(&p, 1))[0];
+      require(out.snapshot != nullptr);
+      Simulator cpu(p.config);
+      auto ref = p.scene;
+      for (int n = 0; n < 20; ++n)
+        ref = cpu.step(*ref, .01, n < 10 ? phase.external_forces : std::map<EntityId, Vector3>{}).snapshot;
+      close(*out.snapshot, *ref, 1e-5);
+      require(out.snapshot->body(EntityId{2}).motion().angular.norm() < 1e-5);
+    }
     run();
     std::cout << "CUDA scene simulation checks passed\n";
   } catch (std::exception const &e) {

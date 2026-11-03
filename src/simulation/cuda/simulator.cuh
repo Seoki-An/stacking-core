@@ -22,6 +22,8 @@ struct simulation_phase_device_t {
 };
 struct simulation_body_state_t {
   float error_reduction = .2f;
+  float external_force[3] = {};
+  unsigned external_force_steps = 0;
   int mobility = -1, monitored = 0, sample_slot = -1;
   double mass = 1, inertia[9] = {};
   double reference_pose[7] = {};

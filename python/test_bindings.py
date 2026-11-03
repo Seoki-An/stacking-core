@@ -533,5 +533,22 @@ class ExcavatorBindingsTest(unittest.TestCase):
         self.assertIsNone(stacking_core.excavator_ik_seed(robot, target))
 
 
+
+class ExternalForceTest(unittest.TestCase):
+    def test_com_force_and_release_in_free_flight(self):
+        c = stacking_core
+        model = c.BodyModel.dsf(1, np.concatenate([np.eye(3), -np.eye(3)]) * .05,
+                               mass=2., inertia=np.eye(3))
+        scene = c.SceneSnapshot(1, [c.BodyInstance(2, model, np.array([0., 0., 10., 0., 0., 0., 1.]))])
+        config = c.SimulationConfig(); config.gravity = np.zeros(3)
+        sim = c.Simulator(config)
+        for n in range(20):
+            scene = sim.step(scene, .01, external_forces={2: np.array([2., 0., 0.])} if n < 10 else {}).snapshot
+        np.testing.assert_allclose(scene.body_linear_velocity(2), [.1, 0., 0.], atol=1e-10)
+        np.testing.assert_allclose(scene.body_pose(2)[:3], [.0155, 0., 10.], atol=1e-10)
+        np.testing.assert_allclose(scene.body_angular_velocity(2), 0., atol=1e-10)
+        for forces in [{99: np.ones(3)}, {2: np.array([np.nan, 0., 0.])}]:
+            with self.assertRaises(ValueError): sim.step(scene, .01, external_forces=forces)
+
 if __name__ == "__main__":
     unittest.main()

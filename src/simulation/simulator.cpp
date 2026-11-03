@@ -102,13 +102,12 @@ Matrix6 mass_matrix(BodyInstance const& body) {
   return M;
 }
 
-Vector6 gravity_force(
-  BodyInstance const& body, Vector3 const& gravity) {
+Vector6 com_force(
+  BodyInstance const& body, Vector3 const& force) {
   inertial_t const& inertial = body.model().inertial();
   Matrix3 const R_fb = body.frameFromBody().orientation.toRotationMatrix();
   Matrix3 const A =
     -R_fb * skew(inertial.body_from_inertial.position);
-  Vector3 const force = inertial.mass * gravity;
   Vector6 out;
   out << force, A.transpose() * force;
   return out;
@@ -609,10 +608,15 @@ public:
     simulation_detail::validate_simulation_config(config_);
   }
 
-  simulation_result_t step(SceneSnapshot const& scene, Scalar dt) {
+  simulation_result_t step(SceneSnapshot const& scene, Scalar dt,
+      std::map<EntityId, Vector3> const& external_forces = {}) {
     if (!std::isfinite(dt) || dt <= 0.0) {
       throw std::invalid_argument("simulation dt must be finite and positive");
     }
+
+    for (auto const& [id, force] : external_forces)
+      if (!scene.findBody(id) || !scene.body(id).isDynamic() || !force.allFinite())
+        throw std::invalid_argument("external COM force requires a dynamic scene body and finite XYZ force");
 
     solver_.clear_factors();
     // The equations of motion are the objective of the constraint solve, so
@@ -638,11 +642,14 @@ public:
         throw std::runtime_error("dynamic body mass matrix is not positive definite");
       }
       Vector6 const velocity = vectorized(body.motion());
+      Vector3 force = inertial.mass * config_.gravity;
+      if (auto it = external_forces.find(body.id()); it != external_forces.end())
+        force += it->second;
       nodes.emplace(body.id(), constraint_node_t {
         // Backward Euler for D = d M: (M + dt D) v_next = p + impulse.
         // Keep physical inertia and the incoming momentum unchanged.
         .mass = (1.0 + dt * config_.damping) * M,
-        .momentum = M * velocity + gravity_force(body, config_.gravity) * dt,
+        .momentum = M * velocity + com_force(body, force) * dt,
         .velocity = velocity,
       });
     }
@@ -771,8 +778,9 @@ simulation_config_t const& Simulator::config() const noexcept {
   return impl_->config_;
 }
 
-simulation_result_t Simulator::step(SceneSnapshot const& scene, Scalar dt) {
-  return impl_->step(scene, dt);
+simulation_result_t Simulator::step(SceneSnapshot const& scene, Scalar dt,
+    std::map<EntityId, Vector3> const& external_forces) {
+  return impl_->step(scene, dt, external_forces);
 }
 
 simulation_result_t Simulator::step_n(

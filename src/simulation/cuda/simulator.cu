@@ -181,10 +181,14 @@ __global__ void dynamics(simulation_view_t v) {
         for (int a = 0; a < 6; ++a)
           value += b.mass[6 * lane + a] *
                    (a < 3 ? body.linear[a] : body.angular[a - 3]);
-        float force = lane < 3 ? m.mass * cfg.gravity[lane] : 0;
+        auto const& state = v.body_state[j * v.scene.body_capacity + n];
+        bool const pushing = v.progress[j].steps < state.external_force_steps;
+        float force = lane < 3 ? m.mass * cfg.gravity[lane] +
+            (pushing ? state.external_force[lane] : 0.f) : 0;
         if (lane >= 3)
           for (int a = 0; a < 3; ++a)
-            force += A(a, lane - 3) * m.mass * cfg.gravity[a];
+            force += A(a, lane - 3) * (m.mass * cfg.gravity[a] +
+                (pushing ? state.external_force[a] : 0.f));
         value += cfg.dt * force;
       }
       b.momentum[lane] = value;

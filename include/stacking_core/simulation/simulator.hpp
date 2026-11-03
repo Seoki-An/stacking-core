@@ -21,8 +21,10 @@ public:
 
   // Consumes one canonical scene snapshot and returns the next one. Model
   // objects remain shared and immutable; pose and motion state are copied.
+  // World-frame forces applied at each body COM for this step.
   [[nodiscard]] simulation_result_t step(
-    SceneSnapshot const& scene, Scalar dt);
+    SceneSnapshot const& scene, Scalar dt,
+    std::map<EntityId, Vector3> const& external_forces = {});
 
   // Exactly repeats step() while threading each returned snapshot into the
   // next call. A zero count returns an owned copy of the input snapshot and
