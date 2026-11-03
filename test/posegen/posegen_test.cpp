@@ -350,22 +350,22 @@ int main() {
   // The stack, multi, and boundary values are no longer diffsim's. The pose
   // objective now includes the force solve's rho regularization, so its value
   // is the minimum whose envelope gradient the pose update uses, and the cone
-  // KKT multiplier counts rho from both node copies of a pair contact, and the
+  // KKT multiplier sums the shared rho from both contact copies, and the
   // cone term differentiates the world-frame cone, sign and friction included
   // (checked against finite differences on the slope below). With
   // that gradient the candidate slides off the lower cube, as it already did
   // with exact force solves; only diffsim's force error kept it on top.
   require_pose_near(
     stack.optimal_pose,
-    Vector3 {1.120676405073211, -8.1657138086289888e-5, 0.40734009418177897},
+    Vector3 {1.1199413453981437, 7.378592174349525e-5, 0.40735842022175056},
     Quaternion {
-      0.99998937223915429,
-      1.7723751260039733e-7,
-      5.7513440349801755e-7,
-      -0.0046103588124959266},
+      0.99999999663311478,
+      1.9973853012446329e-8,
+      6.4503839596739147e-7,
+      8.2057017094157176e-5},
     5e-7);
-  require(std::abs(equilibrium_cost(stack) - 0.0047160533450679443) < 1e-9);
-  require(std::abs(stack.c_gap - 0.10266071055394232) < 1e-9);
+  require(std::abs(equilibrium_cost(stack) - 0.0047152253357131604) < 1e-9);
+  require(std::abs(stack.c_gap - 0.10264238451773561) < 1e-9);
   require_solver_stats(stack, config);
 
   // A placed body outside the candidate's contact component takes no part in
@@ -427,11 +427,11 @@ int main() {
   });
   require_pose_near(
     multi.optimal_pose,
-    Vector3 {0.0, 0.0, 1.4776280189644604},
+    Vector3 {0.0, 0.0, 1.4776279677721378},
     Quaternion::Identity(),
     1e-8);
-  require(std::abs(equilibrium_cost(multi) - 0.0059107205033017982) < 1e-10);
-  require(std::abs(multi.c_gap - 0.082628283666998384) < 1e-9);
+  require(std::abs(equilibrium_cost(multi) - 0.0059325147489877423) < 1e-10);
+  require(std::abs(multi.c_gap - 0.082628386048901853) < 1e-9);
   require(multi.candidate_contact_forces.cols() == 2);
   require_solver_stats(multi, config);
 
@@ -468,22 +468,22 @@ int main() {
   // is intentionally not the oracle because eval.cpp selected Eigen col(-1)
   // for the cone pose gradient, and divided the cone force gradient by a
   // magnitude built from one tangent and the normal instead of both tangents.
-  // Only this case moves: the others settle into near-normal contacts, where
-  // the tangential numerator vanishes and both forms agree.
+  // With rho shared between contact copies, this boundary-supported cube
+  // stays on its support. The sliding slope below checks the active cone term.
   require_pose_near(
     boundary.optimal_pose,
     Vector3 {
-      1.0739008220260837,
-      -0.00166580070014996,
-      0.40596787734169471},
+      0.11336388830540624,
+      -1.0636311576632286e-19,
+      1.4182559022592425},
     Quaternion {
-      0.99898875121669883,
-      0.00022547901842336169,
-      0.00043356214580717907,
-      0.044958159721885813},
+      0.99999984354715277,
+      1.7610329747358914e-17,
+      0.00055937971897293299,
+      -1.7022455471228889e-20},
     2e-6);
-  require(std::abs(equilibrium_cost(boundary) - 0.01040464922188517) < 1e-9);
-  require(std::abs(boundary.c_gap - 0.10404948331546637) < 1e-8);
+  require(std::abs(equilibrium_cost(boundary) - 0.0012435554959111708) < 1e-9);
+  require(std::abs(boundary.c_gap - 0.10160235242931613) < 1e-8);
   require_solver_stats(boundary, config);
 
   // The interior-point backend solves the same force subproblem directly over

@@ -139,6 +139,7 @@ void ForceGraph::init() {
       : node.raw_mass;
     node.jac.resize(0, Eigen::NoChange);
     node.gap.resize(0);
+    node.reg_scale.resize(0);
     std::size_t const count = node.lhs_scale_storage.size();
     if (count == 0) {
       node.lhs_scale.reset();
@@ -174,8 +175,11 @@ void ForceGraph::init() {
         if (node.jac.rows() < rows) {
           node.jac.conservativeResize(rows, Eigen::NoChange);
           node.gap.conservativeResize(rows);
+          node.reg_scale.conservativeResize(rows);
         }
         node.jac.middleRows<3>(3 * node_idx) = edge.jac[idx];
+        node.reg_scale.segment<3>(3 * node_idx).setConstant(
+          1.0 / edge.cardinality);
         if (scene_edge) {
           node.gap.segment<3>(3 * node_idx).setZero();
         } else {
@@ -284,7 +288,7 @@ posegen_force_solver_stats_t ForceGraph::solve() {
     if (node.jac.rows() == 0) {
       continue;
     }
-    node.lhs_diag_base.setConstant(node.jac.rows(), obj.rho);
+    node.lhs_diag_base = obj.rho * node.reg_scale;
     if (id == candidate_) {
       node.lhs_diag_base.array() += obj.k_comp * node.gap.array();
     }
@@ -303,8 +307,8 @@ posegen_force_solver_stats_t ForceGraph::solve() {
       Vector3 force_diff = Vector3::Zero();
       for (std::size_t idx = 0; idx < edge.cardinality; ++idx) {
         force_graph::node_t const& node = nodes_.at(entities[idx]);
-        // Every node copy carries its own diagonal term, so a pair contact
-        // counts rho twice and k_comp only on the candidate's copy.
+        // The copies sum to one rho per physical contact; complementarity
+        // is carried only by the candidate's copy.
         force_diff += node.lhs_diag_base.segment<3>(3 * edge.node_indices[idx])
           .cwiseProduct(edge.representative_force);
         if (node.boundary) {

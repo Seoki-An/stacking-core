@@ -841,11 +841,12 @@ PoseObjective::force_result_t PoseObjective::force_terms() {
   Vector6 gravity;
   gravity << 0.0, 0.0, -config_.objective.gravity, 0.0, 0.0, 0.0;
   // The value must be the one the force solve minimizes, since the pose
-  // gradient differentiates that minimum: the regularization covers every
-  // node copy, boundaries included, and complementarity only the candidate's.
+  // gradient differentiates that minimum: regularization is shared between
+  // contact copies, boundaries included, and complementarity is candidate-only.
   for (auto& [id, node] : graph_.nodes()) {
     if (node.jac.rows() > 0 && node.force) {
-      out.c_reg += 0.5 * config_.objective.rho * node.force->squaredNorm();
+      out.c_reg += 0.5 * config_.objective.rho *
+        node.force->dot(node.reg_scale.asDiagonal() * *node.force);
     }
     if (node.boundary) {
       continue;

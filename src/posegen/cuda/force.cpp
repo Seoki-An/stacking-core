@@ -186,7 +186,8 @@ CudaForceSolver::solve(std::span<cuda_force_problem_t const> problems) {
         double gap = std::max(edge.gap - obj.eps_comp, 0.);
         // Only the candidate incidence carries complementarity regularization.
         a.gap_sq = n == p.candidate ? pack_scalar(gap * gap) : 0;
-        a.base = pack_scalar(obj.rho + (n == p.candidate ? obj.k_comp * gap * gap : 0));
+        a.base = pack_scalar((a.pair ? .5 : 1.) * obj.rho +
+                             (n == p.candidate ? obj.k_comp * gap * gap : 0));
         for (int r = 0; r < 3; ++r)
           for (int k = 0; k < 6; ++k)
             a.jac[6 * r + k] = pack_scalar(edge.jac[side](r, k));

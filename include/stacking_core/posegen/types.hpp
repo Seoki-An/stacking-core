@@ -34,6 +34,7 @@ struct posegen_hausdorff_config_t {
 };
 
 struct posegen_objective_config_t {
+  // Per physical contact: rho on ground, rho/2 on each body-pair copy.
   Scalar rho = 1e-2;
   Scalar narrow_phase_scene_tol = 5e-3;
   Scalar narrow_phase_candidate_tol = 0.10;

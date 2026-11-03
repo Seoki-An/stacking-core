@@ -48,6 +48,8 @@ struct node_t {
 
   Eigen::Matrix<Scalar, Eigen::Dynamic, 6> jac;
   Eigen::VectorXd gap;
+  // Divide a physical contact's regularization among its local force copies.
+  Eigen::VectorXd reg_scale;
   Eigen::VectorXd q;
   Eigen::VectorXd lhs_diag_base;
   Eigen::VectorXd d_inv;

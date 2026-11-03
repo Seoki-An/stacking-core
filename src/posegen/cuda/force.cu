@@ -384,7 +384,7 @@ __global__ void finish_bodies(force_view_t v) {
   for (int r = lane; r < 3 * b.count; r += 32) {
     auto const &a = inc[r / 3];
     float sq = a.force[r % 3] * a.force[r % 3];
-    reg += .5f * job.config.rho * sq;
+    reg += .5f * job.config.rho * (a.pair ? .5f : 1.f) * sq;
     if (!b.boundary && b.candidate)
       comp += .5f * job.config.k_comp * a.gap_sq * sq;
   }

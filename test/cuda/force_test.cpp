@@ -144,7 +144,8 @@ cuda_force_result_t reference(cuda_force_problem_t const &p) {
     Vector6 wrench = n.mass * gravity;
     if (n.force) {
       wrench += n.jac.transpose() * *n.force;
-      out.c_reg += .5 * p.config.objective.rho * n.force->squaredNorm();
+      out.c_reg += .5 * p.config.objective.rho *
+                   n.force->dot(n.reg_scale.asDiagonal() * *n.force);
       if (!n.boundary) {
         out.c_feq += .5 * wrench.dot(p.config.objective.k_wrench * wrench);
         if (id == candidate)
@@ -235,7 +236,8 @@ void check_physics(cuda_force_problem_t const &p, cuda_force_result_t const &res
       Vector3 f(state.force[side][0], state.force[side][1], state.force[side][2]);
       connected[n] = true;
       w[n] += e.jac[side].transpose() * f;
-      reg += .5 * p.config.objective.rho * f.squaredNorm();
+      reg += .5 * p.config.objective.rho *
+             (e.second == UINT32_MAX ? 1. : .5) * f.squaredNorm();
       if (n == p.candidate && !p.nodes[n].boundary) {
         double gap = std::max(e.gap - p.config.objective.eps_comp, 0.);
         comp += .5 * p.config.objective.k_comp * gap * gap * f.squaredNorm();
@@ -262,7 +264,37 @@ void check_physics(cuda_force_problem_t const &p, cuda_force_result_t const &res
     require(violation <= (1 + max_mu) * result.solver.primal_residual + 2e-5 * force_scale);
 }
 
+void regularization_tests() {
+  CudaForceSolver solver(cuda_capacity_t::small(4));
+  for (double rho : {.005, .1}) {
+    for (bool pair : {false, true}) {
+      auto p = problem(1);
+      p.config.objective.rho = rho;
+      p.config.objective.k_comp = 0;
+      p.config.objective.k_wrench = Matrix6::Identity();
+      p.config.force_solver.max_iters = 20000;
+      p.config.force_solver.tol_abs = 1e-5;
+      p.config.force_solver.tol_rel = 1e-6;
+      auto &e = p.contacts[0];
+      e.jac[0] = jac(Vector3::Zero());
+      if (pair) {
+        p.nodes.push_back({1, true});
+        e.second = 1;
+        e.jac[1] = -e.jac[0];
+      }
+      auto const result = solver.solve(std::span(&p, 1))[0];
+      require(result.status == cuda_force_status_e::converged);
+      double const exact = p.config.objective.gravity / (1 + rho);
+      near(result.state[0].representative[2], exact, 1e-5);
+      near(result.c_reg, .5 * rho * exact * exact, 2e-5);
+      compare(result, reference(p));
+      check_physics(p, result);
+    }
+  }
+}
+
 void tests() {
+  regularization_tests();
   force_sweep_tests();
   auto cap = cuda_capacity_t::small(16);
   CudaForceSolver solver(cap);

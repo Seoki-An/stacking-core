@@ -581,7 +581,8 @@ __global__ void graph(pose_view_t v) {
       a.pair = contact.second >= 0;
       float gap = fmaxf(0.f, contact.gap - p.config.eps_comp);
       a.gap_sq = n == p.candidate ? gap * gap : 0;
-      a.base = p.config.force.rho + p.config.force.k_comp * a.gap_sq;
+      a.base = (a.pair ? .5f : 1.f) * p.config.force.rho +
+               p.config.force.k_comp * a.gap_sq;
       matrix_t R;
       for (int k = 0; k < 9; ++k)
         R.v[k] = contact.rotation[k];

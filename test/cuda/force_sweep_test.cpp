@@ -63,7 +63,7 @@ void force_sweep_tests() {
         auto a = incidences[j * ni + i];
         a.body = n;
         a.pair = c % 4 != 0;
-        a.base = job.config.rho;
+        a.base = (a.pair ? .5f : 1.f) * job.config.rho;
         for (int k = 0; k < 3; ++k) {
           a.jac[6 * k + k] = side ? -1.f : 1.f;
           a.jac[6 * k + k + 3] = .01f * (c % 7);
