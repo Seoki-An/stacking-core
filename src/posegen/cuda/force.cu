@@ -21,13 +21,15 @@ __device__ __forceinline__ void prepare_contact(force_view_t v, unsigned j, int 
   auto e = v.contacts[j * v.contact_capacity + c];
   auto inc = v.incidences + j * v.incidence_capacity;
   auto a = inc[e.first];
+  float rep[3];
   for (int k = 0; k < 3; ++k) {
-    e.representative[k] = a.force[k];
+    rep[k] = a.force[k];
     if (e.second >= 0) {
       auto const &b = inc[e.second];
-      e.representative[k] = .5f * (a.force[k] + a.consensus[k] / job.beta_consensus + b.force[k] +
-                                   b.consensus[k] / job.beta_consensus);
+      rep[k] = .5f * (a.force[k] + a.consensus[k] / job.beta_consensus + b.force[k] +
+                      b.consensus[k] / job.beta_consensus);
     }
+    e.representative[k] = rep[k];
   }
   for (int side = 0; side < (e.second < 0 ? 1 : 2); ++side) {
     auto x = inc[side ? e.second : e.first];
@@ -55,7 +57,7 @@ __device__ __forceinline__ void prepare_contact(force_view_t v, unsigned j, int 
       x.rhs[k] =
           job.beta_contact * x.auxiliary[k == 2 ? 3 : k] - x.contact_dual[k == 2 ? 3 : k] - q;
       if (x.pair)
-        x.rhs[k] += job.beta_consensus * e.representative[k] - x.consensus[k];
+        x.rhs[k] += job.beta_consensus * rep[k] - x.consensus[k];
     }
   }
 }
@@ -231,48 +233,64 @@ __device__ __forceinline__ void project_contact(force_view_t v, unsigned j, int 
     return;
   auto e = v.contacts[j * v.contact_capacity + c];
   auto inc = v.incidences + j * v.incidence_capacity;
-  e.primal = e.primal_scale = e.dual_scale = 0;
-  e.failed = 0;
-  for (int side = 0; side < (e.second < 0 ? 1 : 2); ++side) {
-    auto a = inc[side ? e.second : e.first];
-    float expanded[4] = {a.force[0], a.force[1], job.config.eps, a.force[2]};
-    float x[4];
-    for (int k = 0; k < 4; ++k)
-      x[k] = expanded[k] + a.contact_dual[k] / job.beta_contact;
+  float beta_contact = job.beta_contact, beta_consensus = job.beta_consensus;
+  float eps = job.config.eps, friction = e.friction;
+  int first = e.first, second = e.second;
+  float rep[3] = {e.representative[0], e.representative[1], e.representative[2]};
+  float primal = 0, primal_scale = 0, dual_scale = 0;
+  int failed = 0;
+  for (int side = 0; side < (second < 0 ? 1 : 2); ++side) {
+    auto a = inc[side ? second : first];
+    int pair = a.pair;
+    float expanded[4] = {a.force[0], a.force[1], eps, a.force[2]};
+    float dual[4], x[4];
+    for (int k = 0; k < 4; ++k) {
+      dual[k] = a.contact_dual[k];
+      x[k] = expanded[k] + dual[k] / beta_contact;
+    }
     float r = sqrtf(x[0] * x[0] + x[1] * x[1] + x[2] * x[2]), n = x[3];
-    if (n < -e.friction * r) {
+    if (n < -friction * r) {
       for (int k = 0; k < 4; ++k)
         x[k] = 0;
-    } else if (!(r < e.friction * n)) {
-      n = (e.friction * r + n) / (e.friction * e.friction + 1);
+    } else if (!(r < friction * n)) {
+      n = (friction * r + n) / (friction * friction + 1);
       // At the apex r=n=0 the projection is zero (avoid CPU's 0/0).
-      float scale = r > 0 ? e.friction * n / r : 0;
+      float scale = r > 0 ? friction * n / r : 0;
       for (int k = 0; k < 3; ++k)
         x[k] *= scale;
       x[3] = n;
     }
     float consensus = 0, cone = 0;
     for (int k = 0; k < 3; ++k) {
-      float d = a.force[k] - e.representative[k];
+      float force = expanded[k == 2 ? 3 : k];
+      float d = force - rep[k];
       consensus += d * d;
-      if (a.pair)
-        a.consensus[k] += job.beta_consensus * d;
-      e.primal_scale = fmaxf(e.primal_scale, fabsf(a.force[k]));
-      e.dual_scale = fmaxf(e.dual_scale, fabsf(a.consensus[k]));
-      e.failed |= !isfinite(a.consensus[k]);
+      float multiplier = a.consensus[k];
+      if (pair) {
+        multiplier += beta_consensus * d;
+        a.consensus[k] = multiplier;
+      }
+      primal_scale = fmaxf(primal_scale, fabsf(force));
+      dual_scale = fmaxf(dual_scale, fabsf(multiplier));
+      failed |= !isfinite(multiplier);
     }
     for (int k = 0; k < 4; ++k) {
       a.auxiliary[k] = x[k];
       float d = expanded[k] - x[k];
       cone += d * d;
-      a.contact_dual[k] += job.beta_contact * d;
-      e.primal_scale = fmaxf(e.primal_scale, fabsf(x[k]));
-      e.dual_scale = fmaxf(e.dual_scale, fabsf(a.contact_dual[k]));
-      e.failed |= !isfinite(x[k]) || !isfinite(a.contact_dual[k]);
+      dual[k] += beta_contact * d;
+      a.contact_dual[k] = dual[k];
+      primal_scale = fmaxf(primal_scale, fabsf(x[k]));
+      dual_scale = fmaxf(dual_scale, fabsf(dual[k]));
+      failed |= !isfinite(x[k]) || !isfinite(dual[k]);
     }
-    e.primal += sqrtf(consensus) + sqrtf(cone);
+    primal += sqrtf(consensus) + sqrtf(cone);
   }
-  e.failed |= !isfinite(e.primal);
+  failed |= !isfinite(primal);
+  e.primal = primal;
+  e.primal_scale = primal_scale;
+  e.dual_scale = dual_scale;
+  e.failed = failed;
 }
 template <bool queued> __global__ void project(force_view_t v) {
   unsigned j = blockIdx.y;
