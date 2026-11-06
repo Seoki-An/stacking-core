@@ -163,14 +163,30 @@ __device__ __forceinline__ void update_body(force_view_t v, unsigned j, int n, f
       proj[k] = proj[b.piv[k]];
       proj[b.piv[k]] = t;
     }
-    for (int r = 0; r < 6; ++r)
-      for (int c = 0; c < r; ++c)
-        proj[r] -= m[6 * r + c] * proj[c];
-    for (int r = 5; r >= 0; --r) {
-      for (int c = r + 1; c < 6; ++c)
-        proj[r] -= m[6 * r + c] * proj[c];
-      proj[r] /= m[6 * r + r];
+    float lu[6][6], x[6];
+#pragma unroll
+    for (int r = 0; r < 6; ++r) {
+      x[r] = proj[r];
+#pragma unroll
+      for (int c = 0; c < 6; ++c)
+        lu[r][c] = m[6 * r + c];
     }
+#pragma unroll
+    for (int r = 0; r < 6; ++r) {
+#pragma unroll
+      for (int c = 0; c < r; ++c)
+        x[r] -= lu[r][c] * x[c];
+    }
+#pragma unroll
+    for (int r = 5; r >= 0; --r) {
+#pragma unroll
+      for (int c = r + 1; c < 6; ++c)
+        x[r] -= lu[r][c] * x[c];
+      x[r] /= lu[r][r];
+    }
+#pragma unroll
+    for (int r = 0; r < 6; ++r)
+      proj[r] = x[r];
   }
   __syncwarp(mask);
   float residual = 0, scale = 0;
