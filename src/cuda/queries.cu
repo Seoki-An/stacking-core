@@ -176,14 +176,14 @@ evaluate_contact(scene_data_t scene, cuda_query_t const *queries,
                  Result *results, std::size_t index,
                  cuda_direction_config_t config,
                  cuda_direction_config_t const *configs,
-                 unsigned target_geometry = 0) {
+                 unsigned target_geometry = 0, Result *slot = nullptr) {
   auto q = queries[index];
   if constexpr (Hausdorff)
     q.geometry_first = target_geometry;
   if (q.kind !=
       (Hausdorff ? cuda_query_kind_e::hausdorff : cuda_query_kind_e::contact))
     return;
-  auto &out = results[index];
+  auto &out = slot ? *slot : results[index];
   if (configs)
     config = configs[q.job];
   vec_t warm = vec(0, 0, 0);
@@ -562,6 +562,84 @@ __device__ void drain_queue(scene_data_t scene, cuda_query_t const *queries,
     }
   }
 }
+// A composite target's component trials are independent: each clears its own
+// result and starts from the body centers. The block's warps share them; warp 0
+// then applies evaluate_hausdorff's ordered selection (the first failed trial is
+// returned, recomputed in place; the first maximum gap wins) and the final solve.
+constexpr unsigned hausdorff_warps = 4, hausdorff_trials = 64;
+__device__ void evaluate_hausdorff_block(scene_data_t scene,
+                                         cuda_query_t const *queries,
+                                         cuda_query_result_t *results,
+                                         std::size_t index,
+                                         cuda_direction_config_t const *configs) {
+  __shared__ alignas(cuda_query_result_t) unsigned char
+      storage[hausdorff_warps * sizeof(cuda_query_result_t)];
+  __shared__ unsigned geometry[hausdorff_trials];
+  __shared__ float gaps[hausdorff_trials];
+  __shared__ bool failed[hausdorff_trials];
+  __shared__ bool valid;
+  auto slot = reinterpret_cast<cuda_query_result_t *>(storage) + threadIdx.x / 32;
+  unsigned warp = threadIdx.x / 32, lane = threadIdx.x & 31;
+  auto q = queries[index];
+  if (q.kind != cuda_query_kind_e::hausdorff)
+    return;
+  unsigned count = 0;
+  if (q.job < scene.batch && q.first < scene.jobs[q.job].body_count) {
+    auto const &body = scene.bodies[q.job * scene.body_capacity + q.first];
+    auto model = scene.models[body.model];
+    for (unsigned i = 0; i < body.geometry_count; ++i)
+      if (model.geometries[i].kind == cuda_geometry_e::dsf_vert) {
+        if (count < hausdorff_trials && threadIdx.x == 0)
+          geometry[count] = i;
+        ++count;
+      }
+  }
+  if (count < 2 || count > hausdorff_trials) {
+    if (warp == 0)
+      evaluate_hausdorff(scene, queries, results, index, {}, configs);
+    __syncthreads();
+    return;
+  }
+  auto &out = results[index];
+  if (warp == 0) {
+    clear_result(out);
+    bool ok = validate(scene, q, true, out);
+    if (lane == 0)
+      valid = ok;
+  }
+  __syncthreads();
+  if (!valid)
+    return;
+  for (unsigned t = warp; t < count; t += hausdorff_warps) {
+    evaluate_contact<true, false>(scene, queries, results, index, {}, configs,
+                                  geometry[t], slot);
+    if (lane == 0) {
+      failed[t] = slot->status != cuda_query_status_e::success;
+      gaps[t] = slot->gap;
+    }
+    __syncwarp();
+  }
+  __syncthreads();
+  if (warp == 0) {
+    float best_gap = -CUDART_INF_F;
+    unsigned best = geometry[0];
+    for (unsigned t = 0; t < count; ++t) {
+      if (failed[t]) {
+        evaluate_contact<true, false>(scene, queries, results, index, {}, configs,
+                                      geometry[t]);
+        best = ~0u;
+        break;
+      }
+      if (gaps[t] > best_gap) {
+        best_gap = gaps[t];
+        best = geometry[t];
+      }
+    }
+    if (best != ~0u)
+      evaluate_contact<true>(scene, queries, results, index, {}, configs, best);
+  }
+  __syncthreads();
+}
 // Each query writes only its own result, so the kinds need no ordering. The
 // Hausdorff path needs far more registers than contact and support queries;
 // a separate kernel keeps it from limiting their occupancy.
@@ -570,7 +648,14 @@ __global__ void queued_hausdorff(scene_data_t scene,
                                  cuda_query_result_t *results,
                                  query_queue_t queue,
                                  cuda_direction_config_t const *configs) {
-  drain_queue<2>(scene, queries, results, queue, {}, configs, 0, 1);
+  for (std::size_t j = blockIdx.y; j < scene.batch; j += gridDim.y) {
+    auto base = j * queue.capacity;
+    unsigned count = queue.counts[3 * j + 2];
+    for (unsigned i = 0; i < count; ++i)
+      evaluate_hausdorff_block(scene, queries, results,
+                               base + queue.indices[base + queue.hausdorff_offset + i],
+                               configs);
+  }
 }
 __global__ void queued_queries(scene_data_t scene, cuda_query_t const *queries,
                                cuda_query_result_t *results,
