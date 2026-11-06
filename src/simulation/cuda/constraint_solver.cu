@@ -139,6 +139,68 @@ __device__ void velocity(constraint_body_t &b,
   }
   __syncwarp();
 }
+// The normal impulse is preserved by the projection. In 6D, friction/torsion
+// and tipping moments can therefore be projected by separate warp groups.
+// Each group owns disjoint impulse rows; no communication is needed between
+// the groups until the existing block barrier before the velocity update.
+template <int Dim, bool Moment = false>
+__device__ void project_contact(constraint_contact_ref_t c,
+                               constraint_job_t const &job, float beta,
+                               metrics_t &metric, int *failed) {
+  constexpr int first = Moment ? 4 : 0;
+  constexpr int rows = Moment ? 2 : (Dim == 6 ? 4 : Dim);
+  float next[rows], error[rows], impulse[rows];
+  int sides = c.second < 0 ? 1 : 2;
+  float const scale = c.scale;
+  bool bad = false;
+  for (int r = 0; r < rows; ++r) {
+    error[r] = c.error(first + r);
+    impulse[r] = c.impulse(first + r);
+    float value = -beta * (scale * error[r]);
+    for (int side = 0; side < sides; ++side)
+      value -= c.auxiliary(side, first + r);
+    next[r] = value / sides;
+    bad |= !isfinite(next[r]);
+  }
+  if constexpr (Moment) {
+    float normal = -beta * (scale * c.error(2));
+    for (int side = 0; side < sides; ++side)
+      normal -= c.auxiliary(side, 2);
+    normal /= sides;
+    if (normal <= 0)
+      next[0] = next[1] = 0;
+    else
+      project_moment(next, normal * c.semi_axis(1), normal * c.semi_axis(0),
+                     job.projection_iters, job.projection_tol);
+  } else if constexpr (Dim >= 4) {
+    project_limit(next, c.friction, c.torsion, job.projection_iters,
+                  job.projection_tol, job.friction_ratio);
+  } else {
+    // Radial Coulomb projection: preserve positive normal, clamp tangents.
+    if (next[2] <= 0)
+      next[0] = next[1] = next[2] = 0;
+    else {
+      float tangent = hypotf(next[0], next[1]);
+      bad |= !isfinite(tangent);
+      float limit = c.friction * next[2];
+      if (tangent > limit) {
+        next[0] = limit * next[0] / tangent;
+        next[1] = limit * next[1] / tangent;
+      }
+    }
+  }
+  for (int r = 0; r < rows; ++r) {
+    float residual = ((impulse[r] - next[r]) / beta) / scale;
+    bad |= !isfinite(next[r]) || !isfinite(scale * next[r]) ||
+           !isfinite(residual);
+    metric.primal = fmaxf(metric.primal, fabsf(residual));
+    metric.primal_scale = fmaxf(metric.primal_scale, fabsf(error[r]));
+  }
+  for (int r = 0; r < rows; ++r)
+    c.impulse(first + r) = next[r];
+  if (bad)
+    atomicExch(failed, 1);
+}
 template <int Dim, int threads>
 __global__ void __launch_bounds__(threads, 1024 / threads) solve(constraint_view_t v) {
   constexpr int warps = threads / 32;
@@ -212,53 +274,18 @@ __global__ void __launch_bounds__(threads, 1024 / threads) solve(constraint_view
     float const beta = job.beta;
     int const contact_count = job.contacts;
     // Projection precedes the velocity update, matching CPU SubADMM.
-    for (int k = threadIdx.x; k < contact_count; k += blockDim.x) {
-      auto c = contact_at(contacts, k);
-      float next[Dim], error[Dim], impulse[Dim];
-      int sides = c.second < 0 ? 1 : 2;
-      float const scale = c.scale;
-      bool bad = false;
-      for (int r = 0; r < Dim; ++r) {
-        error[r] = c.error(r);
-        impulse[r] = c.impulse(r);
-        float value = -beta * (scale * error[r]);
-        for (int side = 0; side < sides; ++side)
-          value -= c.auxiliary(side, r);
-        next[r] = value / sides;
-        bad |= !isfinite(next[r]);
+    if constexpr (Dim == 6) {
+      constexpr int half = threads / 2;
+      for (int k = threadIdx.x % half; k < contact_count; k += half) {
+        auto c = contact_at(contacts, k);
+        if (threadIdx.x < half)
+          project_contact<Dim>(c, job, beta, metric, &failed);
+        else
+          project_contact<Dim, true>(c, job, beta, metric, &failed);
       }
-      if constexpr (Dim == 6) {
-        project_limit_6d(next, c.friction, c.torsion, c.semi_axis(0),
-                         c.semi_axis(1), job.projection_iters,
-                         job.projection_tol, job.friction_ratio);
-      } else if constexpr (Dim == 4) {
-        project_limit(next, c.friction, c.torsion, job.projection_iters,
-                      job.projection_tol, job.friction_ratio);
-      } else {
-        // Radial Coulomb projection: preserve positive normal, clamp tangents.
-        if (next[2] <= 0)
-          next[0] = next[1] = next[2] = 0;
-        else {
-          float tangent = hypotf(next[0], next[1]);
-          bad |= !isfinite(tangent);
-          float limit = c.friction * next[2];
-          if (tangent > limit) {
-            next[0] = limit * next[0] / tangent;
-            next[1] = limit * next[1] / tangent;
-          }
-        }
-      }
-      for (int r = 0; r < Dim; ++r) {
-        float residual = ((impulse[r] - next[r]) / beta) / scale;
-        bad |= !isfinite(next[r]) || !isfinite(scale * next[r]) ||
-               !isfinite(residual);
-        metric.primal = fmaxf(metric.primal, fabsf(residual));
-        metric.primal_scale = fmaxf(metric.primal_scale, fabsf(error[r]));
-      }
-      for (int r = 0; r < Dim; ++r)
-        c.impulse(r) = next[r];
-      if (bad)
-        atomicExch(&failed, 1);
+    } else {
+      for (int k = threadIdx.x; k < contact_count; k += blockDim.x)
+        project_contact<Dim>(contact_at(contacts, k), job, beta, metric, &failed);
     }
     __syncthreads();
     for (int n = warp; n < job.bodies; n += warps)

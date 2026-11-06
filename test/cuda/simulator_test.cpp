@@ -291,8 +291,40 @@ void compound_instances() {
   close(*batch[1].snapshot, *single.snapshot, 1e-9);
   require(single.contacts.size() == 4 && batch[1].contacts.size() == 4);
 }
+// Exercise contact tiles and both 6D projection groups across their strides.
+// Separated stones with linear and angular kicks have an independent CPU
+// reference, while each job contains more than one block's worth of contacts.
+void projection_contact_strides() {
+  auto cap = cuda_capacity_t::small(1);
+  cap.bodies = cap.geometries = 258;
+  cap.pairs = 258 * 257 / 2;
+  CudaSimulator gpu(cap);
+  for (int count : {31, 32, 33, 127, 128, 129, 257}) {
+    auto input = scene(count, .49, false, true, true);
+    std::vector<BodyInstance> bodies{input->body(0)};
+    for (int i = 0; i < count; ++i) {
+      auto const &b = input->body(i + 1);
+      auto pose = b.frameFromBody();
+      pose.position = Vector3(2 * (i % 16), 2 * (i / 16), .49);
+      motion_t motion;
+      motion.linear = Vector3(.1 * (i % 3 - 1), .07, -.04);
+      motion.angular = Vector3(.3, -.2 * (i % 2), .4);
+      bodies.emplace_back(body_instance_config_t{
+          b.id(), b.modelPtr(), pose, motion, b.mobility()});
+    }
+    cuda_simulation_problem_t p;
+    p.scene = std::make_shared<SceneSnapshot>(
+        scene_snapshot_config_t{FrameId{1}, std::move(bodies)});
+    p.config.contact.model = simulation_contact_model_e::limit_surface_6d;
+    p.phases = {{.dt = .002, .steps = 2}};
+    parity(gpu, p, 5e-4);
+    auto result = gpu.run(std::span(&p, 1))[0];
+    require(result.contacts.size() == std::size_t(count));
+  }
+}
 void run() {
   check_simulation_math();
+  projection_contact_strides();
   compound_instances();
   rolling_ball_6d();
   separated_pair_and_failure_diagnostic();
