@@ -91,6 +91,13 @@ void validate_config(posegen_config_t const& config) {
       force.tol_rel < 0.0) {
     throw std::invalid_argument("invalid posegen configuration");
   }
+  if (obj.box_bounds) {
+    auto const& b = *obj.box_bounds;
+    if (!finite(b[0]) || !finite(b[1]) || !finite(b[2]) || !finite(b[3]) ||
+        b[0] >= b[1] || b[2] >= b[3]) {
+      throw std::invalid_argument("invalid posegen box bounds");
+    }
+  }
 }
 
 void validate_problem(posegen_problem_t const& problem) {

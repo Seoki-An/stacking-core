@@ -179,8 +179,9 @@ __global__ void queries(pose_view_t v) {
     q.first = candidate;
     q.direction[2] = 0;
     q.direction[face / 2] = face % 2 ? 1 : -1;
-    q.bound =
-        q.direction[face / 2] * p.initial.value[face / 2] + p.config.w_box / 2;
+    q.bound = p.config.has_box_bounds
+        ? q.direction[face / 2] * p.config.box_bounds[face]
+        : q.direction[face / 2] * p.initial.value[face / 2] + p.config.w_box / 2;
     query(v, j, extra + face, q);
   }
   cuda_query_t lower;

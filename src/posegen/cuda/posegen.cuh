@@ -13,6 +13,8 @@ struct pose_config_t {
   float eps_gap = 0, eps_comp = 0, eps_target = 0, k_gap = 0, k_gap_c = 0;
   float k_target = 0, k_potential = 0, k_xy = 0, k_box = 0, k_reg = 0,
         k_lower = 0;
+  bool has_box_bounds = false;
+  float box_bounds[4] = {};
   float w_box = 1, ground_height = 0, scene_tol = 0, candidate_tol = 0;
   float k_robust = 0, robust_load = 0;
   float tr_eps = .1f, tr_tol = 1e-8f, delta_init = .125f, delta_max = 1;

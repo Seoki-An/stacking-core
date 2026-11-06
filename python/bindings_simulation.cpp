@@ -9,6 +9,8 @@
 #include <nanobind/stl/shared_ptr.h>
 #include <nanobind/stl/vector.h>
 #include <nanobind/stl/map.h>
+#include <nanobind/stl/array.h>
+#include <nanobind/stl/optional.h>
 
 #include <Eigen/Core>
 
@@ -451,6 +453,7 @@ void stacking_core::python::bind_simulation(nb::module_ &module) {
       .def_rw("k_reg", &posegen_objective_config_t::k_reg)
       .def_rw("k_lower", &posegen_objective_config_t::k_lower)
       .def_rw("w_box", &posegen_objective_config_t::w_box)
+      .def_rw("box_bounds", &posegen_objective_config_t::box_bounds)
       .def_rw("gravity", &posegen_objective_config_t::gravity)
       .def_rw("ground_height", &posegen_objective_config_t::ground_height)
       .def_rw("k_robust", &posegen_objective_config_t::k_robust)

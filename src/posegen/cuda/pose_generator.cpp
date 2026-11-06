@@ -114,6 +114,10 @@ pose_config_t pack_config(posegen_config_t const &c) {
   p.k_reg = pack_scalar(o.k_reg);
   p.k_lower = pack_scalar(o.k_lower);
   p.w_box = pack_scalar(o.w_box);
+  p.has_box_bounds = o.box_bounds.has_value();
+  if (o.box_bounds)
+    for (int i = 0; i < 4; ++i)
+      p.box_bounds[i] = pack_scalar((*o.box_bounds)[i]);
   p.ground_height = pack_scalar(o.ground_height);
   p.k_robust = pack_scalar(o.k_robust);
   p.robust_load = pack_scalar(o.robust_load);

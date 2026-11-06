@@ -1014,12 +1014,12 @@ objective_eval_t PoseObjective::eval(
   out.hess(0, 0) += config.k_xy;
   out.hess(1, 1) += config.k_xy;
 
-  std::array<Scalar, 4> const bounds {
+  std::array<Scalar, 4> const bounds = config.box_bounds.value_or(std::array<Scalar, 4> {
     initial_position.x() - config.w_box / 2.0,
     initial_position.x() + config.w_box / 2.0,
     initial_position.y() - config.w_box / 2.0,
     initial_position.y() + config.w_box / 2.0,
-  };
+  });
   std::array<Vector3, 4> const normals {
     -Vector3::UnitX(), Vector3::UnitX(),
     -Vector3::UnitY(), Vector3::UnitY(),

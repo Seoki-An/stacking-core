@@ -2,6 +2,8 @@
 
 #include <stacking_core/scene/view.hpp>
 
+#include <array>
+#include <optional>
 #include <cstddef>
 #include <map>
 #include <vector>
@@ -54,6 +56,9 @@ struct posegen_objective_config_t {
   Scalar k_reg = 0.0;
   Scalar k_lower = 0.0;
   Scalar w_box = 1.0;
+  // Optional fixed world-frame footprint bounds: xmin, xmax, ymin, ymax.
+  // Otherwise use the initial-position-centered square of width w_box.
+  std::optional<std::array<Scalar, 4>> box_bounds;
   Scalar gravity = 9.81;
   Scalar ground_height = 0.0;
   // Robustness to disturbances on the candidate. Four extra load cases push
