@@ -353,7 +353,8 @@ void changing_shapes() {
   cap.contacts = 65; // Deliberately not a multiple of the 32-contact tile.
   cap.incidences = 130;
   CudaConstraintSolver gpu(cap);
-  for (int count : {1, 33, 65, 31, 32, 1}) {
+  // Cross the small-incidence register path and the grouped gather path.
+  for (int count : {1, 3, 4, 5, 8, 33, 65, 31, 32, 1}) {
     auto dense = single();
     dense.request_id = 1;
     dense.contacts.resize(count, dense.contacts[0]);
