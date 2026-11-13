@@ -22,6 +22,7 @@ nanobind_add_module(
   bindings_simulation.cpp
   bindings_scene.cpp
   bindings_sceneid.cpp
+  bindings_scoring.cpp
   bindings_kinematics.cpp
   bindings_planner_types.cpp
   bindings_planner_grasp.cpp
@@ -36,6 +37,7 @@ target_link_libraries(
     stacking-core-simulation
     stacking-core-posegen
     stacking-core-sceneid
+    stacking-core-scoring
     stacking-core-planner
     stacking-core-planner-excavator
 )

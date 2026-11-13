@@ -3,6 +3,7 @@ add_subdirectory(contact_force)
 add_subdirectory(simulation)
 add_subdirectory(posegen)
 add_subdirectory(sceneid)
+add_subdirectory(scoring)
 add_subdirectory(planner)
 if(STACKING_CORE_ENABLE_CUDA)
   add_subdirectory(cuda)
@@ -21,6 +22,7 @@ target_link_libraries(
     stacking-core-simulation
     stacking-core-posegen
     stacking-core-sceneid
+    stacking-core-scoring
     stacking-core-planner
 )
 set_target_properties(stacking-core PROPERTIES EXPORT_NAME stacking-core)

@@ -566,5 +566,42 @@ class ExternalForceTest(unittest.TestCase):
         for forces in [{99: np.ones(3)}, {2: np.array([np.nan, 0., 0.])}]:
             with self.assertRaises(ValueError): sim.step(scene, .01, external_forces=forces)
 
+class ScoringBindingsTest(unittest.TestCase):
+    def test_kernel_support_rests_on_the_highest_sample(self):
+        surface = np.array([[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, np.nan]])
+        offsets = np.array([0, 0], dtype=np.int64), np.array([0, 1], dtype=np.int64)
+        support, contact, placement = stacking_core.kernel_support_at_cells(
+            surface, *offsets, np.zeros(2), 0.1,
+            np.array([1, 0, 2], dtype=np.int64), np.array([0, 0, 1], dtype=np.int64))
+        # (1, 0) rests on the 1.0 sample; (0, 0) touches both; (2, 1) meets NaN.
+        np.testing.assert_array_equal(support[:2], [0.5, 1.0])
+        np.testing.assert_array_equal(contact[:2], [1.0, 0.0])
+        np.testing.assert_array_equal(placement[:2], [1.0, 0.0])
+        self.assertTrue(np.isnan([support[2], contact[2], placement[2]]).all())
+
+    def test_convex_polygon_distance_is_zero_on_overlap(self):
+        square = np.array([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]])
+        distances = stacking_core.convex_polygon_distances(
+            square, square, np.array([[2.0, 0.0], [0.5, 0.5], [2.0, 2.0]]))
+        np.testing.assert_allclose(distances, [1.0, 0.0, np.sqrt(2.0)])
+
+    def test_convex_union_contains_points_of_any_component(self):
+        # Two unit-half-width cubes, centred at x = 0 and x = 3.
+        normals = np.vstack((np.eye(3), -np.eye(3)))
+        offsets = np.r_[[1.0, 1.0, 1.0, 1.0, 1.0, 1.0], [4.0, 1.0, 1.0, -2.0, 1.0, 1.0]]
+        points = np.array([[0.0, 0.0, 0.0], [3.0, 0.0, 0.0], [1.5, 0.0, 0.0], [np.nan, 0.0, 0.0]])
+        inside = stacking_core.convex_union_contains(
+            points, np.vstack((normals, normals)), offsets, np.array([6, 12], dtype=np.int64), 1e-9)
+        np.testing.assert_array_equal(inside, [True, True, False, False])
+
+    def test_peak_excursion_adds_weighted_rotation(self):
+        initial = identity_pose()
+        angle = 0.2
+        turned = np.r_[0.1, 0.0, 0.0, 0.0, 0.0, np.sin(angle / 2), np.cos(angle / 2)]
+        peak = stacking_core.peak_excursion(initial, np.vstack((initial, turned)), 0.5)
+        self.assertAlmostEqual(peak, 0.1 + 0.5 * angle)
+        self.assertEqual(stacking_core.peak_excursion(initial, np.zeros((1, 7)), 0.5), np.inf)
+
+
 if __name__ == "__main__":
     unittest.main()
