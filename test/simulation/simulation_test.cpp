@@ -163,6 +163,29 @@ void test_damping() {
       }
     }
   }
+  // Independent rates: changing one component must not damp the other.
+  for (auto const rates : {Vector3(.5, 0., 0.), Vector3(0., 1., 0.), Vector3(.5, 1., 0.)}) {
+    simulation_config_t config;
+    config.gravity.setZero();
+    config.damping = 10.;  // Explicit components override the shared fallback.
+    config.linear_damping = rates.x();
+    config.angular_damping = rates.y();
+    auto const result = Simulator(config).step_n(scene, .01, 100);
+    auto const& motion = result.snapshot->body(EntityId {11}).motion();
+    require(motion.linear.isApprox(std::pow(1. + .01 * rates.x(), -100) * Vector3::UnitX(), 1e-10));
+    require(motion.angular.isApprox(std::pow(1. + .01 * rates.y(), -100) * Vector3::UnitZ(), 1e-10));
+  }
+  for (bool const angular : {false, true}) {
+    for (Scalar const invalid : {-1., std::numeric_limits<Scalar>::infinity(),
+                                  std::numeric_limits<Scalar>::quiet_NaN()}) {
+      simulation_config_t config;
+      (angular ? config.angular_damping : config.linear_damping) = invalid;
+      bool rejected = false;
+      try { (void)Simulator(config); }
+      catch (std::invalid_argument const&) { rejected = true; }
+      require(rejected);
+    }
+  }
   // Gravity enters the RHS; pose integration uses the newly solved velocity.
   simulation_config_t gravity_config;
   gravity_config.damping = 0.5;

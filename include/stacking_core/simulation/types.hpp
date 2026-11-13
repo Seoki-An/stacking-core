@@ -5,6 +5,7 @@
 
 #include <map>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace stacking_core {
@@ -64,10 +65,13 @@ struct simulation_contact_config_t {
 
 struct simulation_config_t {
   Vector3 gravity = Vector3 {0.0, 0.0, -9.81};
-  // Mass-proportional viscous damping D = damping * M, integrated implicitly.
-  // Decay rate in 1/s, shared by linear and angular motion.
-  // Zero preserves undamped dynamics; independent of solver constraint scaling.
+  // Implicit viscous decay rates in 1/s, independent of constraint scaling.
+  // The scalar is the fallback for either unset component (legacy profiles).
   Scalar damping = 0.0;
+  // Linear damping acts on COM translation; angular damping on rotation about
+  // the COM. Offset-COM coupling is retained in the generalized damping matrix.
+  std::optional<Scalar> linear_damping;
+  std::optional<Scalar> angular_damping;
   simulation_contact_config_t contact;
   simulation_solver_config_t solver;
 };

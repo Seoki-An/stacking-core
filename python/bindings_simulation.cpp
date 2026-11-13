@@ -142,6 +142,8 @@ void stacking_core::python::bind_simulation(nb::module_ &module) {
   nb::class_<simulation_config_t>(module, "SimulationConfig")
       .def(nb::init<>())
       .def_rw("damping", &simulation_config_t::damping)
+      .def_rw("linear_damping", &simulation_config_t::linear_damping)
+      .def_rw("angular_damping", &simulation_config_t::angular_damping)
       .def_prop_rw(
           "gravity",
           [](simulation_config_t const &config) { return config.gravity; },

@@ -349,6 +349,29 @@ void run() {
           {Vector3(.1, -.2, .3), Vector3(.4, -.2, .1)},
           mobility_e::dynamic})}});
   parity(gpu, p);
+  // Independent rates must preserve CPU/GPU parity with an offset COM and
+  // rotated body/inertial frames, including either zero component.
+  for (auto const rates : {Vector3(.5, 1., 0.), Vector3(0., 1., 0.), Vector3(.5, 0., 0.)}) {
+    p.config.linear_damping = rates.x();
+    p.config.angular_damping = rates.y();
+    parity(gpu, p);
+  }
+  // One unconstrained step has analytic decay at the COM, not the body origin.
+  p.config.gravity.setZero();
+  p.phases = {{.dt = .01, .steps = 1}};
+  p.config.linear_damping = .5;
+  p.config.angular_damping = 1.;
+  auto const& initial = p.scene->body(0);
+  auto const R = initial.frameFromBody().orientation.toRotationMatrix();
+  auto const r = initial.model().inertial().body_from_inertial.position;
+  Vector3 const w = initial.motion().angular / 1.01;
+  Vector3 const v_com = (initial.motion().linear + R * initial.motion().angular.cross(r)) / 1.005;
+  Vector3 const v_origin = v_com - R * w.cross(r);
+  auto const independent = gpu.run(std::span(&p, 1))[0];
+  require(independent.snapshot != nullptr);
+  auto const& motion = independent.snapshot->body(0).motion();
+  require(motion.linear.isApprox(v_origin, 1e-5));
+  require(motion.angular.isApprox(w, 1e-5));
   p.config = {};
   p.scene = scene();
   p.phases = {{.dt = .002, .steps = 1}};

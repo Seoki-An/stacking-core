@@ -3,7 +3,7 @@
 #include "constraint.cuh"
 namespace stacking_core::cuda_detail {
 struct simulation_config_device_t {
-  float dt, gravity[3], damping, margin, beta_init, scale_reference;
+  float dt, gravity[3], linear_damping, angular_damping, margin, beta_init, scale_reference;
   float patch_eps, patch_damping;
   int dim = 3;
   int projection_iters = 20;

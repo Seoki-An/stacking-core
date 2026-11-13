@@ -196,8 +196,12 @@ __global__ void dynamics(simulation_view_t v) {
     }
     __syncwarp();
     if (body.mobility == 2)
-      for (int k = lane; k < 36; k += 32)
-        b.mass[k] *= 1 + cfg.dt * cfg.damping;
+      for (int k = lane; k < 36; k += 32) {
+        int r = k / 6, c = k % 6;
+        b.mass[k] *= 1 + cfg.dt * cfg.linear_damping;
+        if (r >= 3 && c >= 3)
+          b.mass[k] += cfg.dt * (cfg.angular_damping - cfg.linear_damping) * I(r - 3, c - 3);
+      }
     if (lane == 0)
       b.count = b.offset = 0;
     __syncwarp();

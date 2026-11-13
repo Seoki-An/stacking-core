@@ -130,6 +130,22 @@ class SimulationBindingsTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 stacking_core.Simulator(config)
 
+    def test_independent_damping_config(self) -> None:
+        config = stacking_core.SimulationConfig()
+        self.assertIsNone(config.linear_damping)
+        self.assertIsNone(config.angular_damping)
+        config.linear_damping, config.angular_damping = 0.5, 1.0
+        self.assertEqual(config.linear_damping, 0.5)
+        self.assertEqual(config.angular_damping, 1.0)
+        stacking_core.Simulator(config)
+        for name in ("linear_damping", "angular_damping"):
+            for value in (-1., float("inf"), float("nan")):
+                setattr(config, name, value)
+                with self.assertRaises(ValueError):
+                    stacking_core.Simulator(config)
+            setattr(config, name, None)
+        stacking_core.Simulator(config)
+
     def test_posegen_wrench_matrix_round_trips(self) -> None:
         objective = stacking_core.PosegenObjectiveConfig()
         expected = 2.0 * np.eye(6)

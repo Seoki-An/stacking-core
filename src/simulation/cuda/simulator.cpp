@@ -57,7 +57,8 @@ simulation_config_device_t pack(simulation_config_t const &c, double dt) {
   out.dt = positive(dt);
   for (int r = 0; r < 3; ++r)
     out.gravity[r] = scalar(c.gravity[r]);
-  out.damping = scalar(c.damping);
+  out.linear_damping = scalar(c.linear_damping.value_or(c.damping));
+  out.angular_damping = scalar(c.angular_damping.value_or(c.damping));
   out.margin = scalar(c.contact.detection_margin);
   out.beta_init = positive(
       std::clamp(c.solver.beta_init, c.solver.beta_min, c.solver.beta_max));

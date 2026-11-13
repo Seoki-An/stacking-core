@@ -645,10 +645,19 @@ public:
       Vector3 force = inertial.mass * config_.gravity;
       if (auto it = external_forces.find(body.id()); it != external_forces.end())
         force += it->second;
+      Scalar const linear = config_.linear_damping.value_or(config_.damping);
+      Scalar const angular = config_.angular_damping.value_or(config_.damping);
+      Matrix6 damped_M = (1.0 + dt * linear) * M;
+      if (angular != linear) {
+        Matrix3 const R = inertial.body_from_inertial.orientation.toRotationMatrix();
+        damped_M.bottomRightCorner<3, 3>() +=
+          dt * (angular - linear) * R * inertial.inertia * R.transpose();
+      }
       nodes.emplace(body.id(), constraint_node_t {
-        // Backward Euler for D = d M: (M + dt D) v_next = p + impulse.
-        // Keep physical inertia and the incoming momentum unchanged.
-        .mass = (1.0 + dt * config_.damping) * M,
+        // Backward Euler: (M + dt D) v_next = p + impulse. D is assembled
+        // in COM coordinates, preserving symmetry and offset-COM coupling.
+        // Physical inertia and incoming momentum remain unchanged.
+        .mass = damped_M,
         .momentum = M * velocity + com_force(body, force) * dt,
         .velocity = velocity,
       });

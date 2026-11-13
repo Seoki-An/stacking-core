@@ -27,6 +27,8 @@ inline void validate_solver_config(simulation_solver_config_t const &config) {
 inline void validate_simulation_config(simulation_config_t const &config) {
   if (!config.gravity.allFinite() || !std::isfinite(config.damping) ||
       config.damping < 0.0 ||
+      (config.linear_damping && (!std::isfinite(*config.linear_damping) || *config.linear_damping < 0.0)) ||
+      (config.angular_damping && (!std::isfinite(*config.angular_damping) || *config.angular_damping < 0.0)) ||
       !std::isfinite(config.contact.error_reduction_ratio) ||
       config.contact.error_reduction_ratio < 0.0 ||
       config.contact.error_reduction_ratio > 1.0 ||
