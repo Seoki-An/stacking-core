@@ -170,7 +170,52 @@ __device__ __forceinline__ void evaluate_support(scene_data_t scene,
     status(out, cuda_query_status_e::nonfinite);
 }
 
-template <bool Hausdorff, bool Derivatives = true, typename Result>
+constexpr unsigned hausdorff_warps = 4, hausdorff_trials = 64;
+// body_support with one component per warp of the block. Every warp folds the
+// block's results in component order, so each holds the serial first maximum.
+template <bool Hessian = true>
+__device__ bool block_body_support(model_view_t model, cuda_body_t const &body,
+                                   vec_t dir, support_result_t &result) {
+  __shared__ support_result_t supports[hausdorff_warps];
+  __shared__ bool valid[hausdorff_warps];
+  unsigned warp = threadIdx.x / 32;
+  bool found = false;
+  for (unsigned base = 0; base < body.geometry_count; base += hausdorff_warps) {
+    unsigned i = base + warp;
+    bool ok = i < body.geometry_count &&
+              model.geometries[i].kind == cuda_geometry_e::dsf_vert;
+    support_result_t candidate;
+    if (ok) {
+      candidate = support<Hessian>(
+          load_support(model, model.geometries[i], body.frame_from_body), dir);
+      candidate.geometry = i;
+    }
+    __syncthreads();
+    if ((threadIdx.x & 31) == 0) {
+      valid[warp] = ok;
+      supports[warp] = candidate;
+    }
+    __syncthreads();
+    for (unsigned w = 0; w < hausdorff_warps; ++w)
+      if (valid[w] && (!found || supports[w].h > result.h)) {
+        result = supports[w];
+        found = true;
+      }
+  }
+  return found;
+}
+template <bool Block, bool Hessian = true>
+__device__ bool candidate_support(model_view_t model, cuda_body_t const &body,
+                                  vec_t dir, support_result_t &result) {
+  if constexpr (Block)
+    return block_body_support<Hessian>(model, body, dir, result);
+  else
+    return body_support<Hessian>(model, body, dir, result);
+}
+// With Block, every warp of the block runs the same search in step and splits
+// only the candidate's components; warps write their own copy of the result.
+template <bool Hausdorff, bool Derivatives = true, typename Result,
+          bool Block = false>
 __device__ __forceinline__ void
 evaluate_contact(scene_data_t scene, cuda_query_t const *queries,
                  Result *results, std::size_t index,
@@ -249,7 +294,7 @@ evaluate_contact(scene_data_t scene, cuda_query_t const *queries,
     if constexpr (Hausdorff) {
       a = support(cache1, dir);
       a.geometry = q.geometry_first;
-      if (!body_support(m2, second, dir, b)) {
+      if (!candidate_support<Block>(m2, second, dir, b)) {
         status(out, cuda_query_status_e::unsupported_geometry);
         return;
       }
@@ -304,7 +349,7 @@ evaluate_contact(scene_data_t scene, cuda_query_t const *queries,
     support_result_t next_a, next_b;
     if constexpr (Hausdorff) {
       next_a = support<false>(cache1, trial);
-      body_support<false>(m2, second, trial, next_b);
+      candidate_support<Block, false>(m2, second, trial, next_b);
     } else {
       next_a = support<false>(cache1, trial);
       next_b = support<false>(cache2, -trial);
@@ -345,7 +390,7 @@ evaluate_contact(scene_data_t scene, cuda_query_t const *queries,
   if constexpr (Hausdorff) {
     a = support(cache1, dir);
     a.geometry = q.geometry_first;
-    body_support(m2, second, dir, b);
+    candidate_support<Block>(m2, second, dir, b);
   } else {
     a = support(cache1, dir);
     b = support(cache2, -dir);
@@ -562,11 +607,11 @@ __device__ void drain_queue(scene_data_t scene, cuda_query_t const *queries,
     }
   }
 }
-// A composite target's component trials are independent: each clears its own
+// A single-component target runs one search on all warps, which split the
+// candidate's components. A composite target's component trials are independent: each clears its own
 // result and starts from the body centers. The block's warps share them; warp 0
 // then applies evaluate_hausdorff's ordered selection (the first failed trial is
 // returned, recomputed in place; the first maximum gap wins) and the final solve.
-constexpr unsigned hausdorff_warps = 4, hausdorff_trials = 64;
 __device__ void evaluate_hausdorff_block(scene_data_t scene,
                                          cuda_query_t const *queries,
                                          cuda_query_result_t *results,
@@ -583,7 +628,7 @@ __device__ void evaluate_hausdorff_block(scene_data_t scene,
   auto q = queries[index];
   if (q.kind != cuda_query_kind_e::hausdorff)
     return;
-  unsigned count = 0;
+  unsigned count = 0, first = 0;
   if (q.job < scene.batch && q.first < scene.jobs[q.job].body_count) {
     auto const &body = scene.bodies[q.job * scene.body_capacity + q.first];
     auto model = scene.models[body.model];
@@ -591,8 +636,16 @@ __device__ void evaluate_hausdorff_block(scene_data_t scene,
       if (model.geometries[i].kind == cuda_geometry_e::dsf_vert) {
         if (count < hausdorff_trials && threadIdx.x == 0)
           geometry[count] = i;
+        if (!count)
+          first = i;
         ++count;
       }
+  }
+  if (count == 1) {
+    evaluate_contact<true, true, cuda_query_result_t, true>(
+        scene, queries, results, index, {}, configs, first, warp ? slot : nullptr);
+    __syncthreads();
+    return;
   }
   if (count < 2 || count > hausdorff_trials) {
     if (warp == 0)
