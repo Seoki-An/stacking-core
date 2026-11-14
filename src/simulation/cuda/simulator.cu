@@ -236,32 +236,13 @@ __device__ bool beyond_margin(model_view_t m1, cuda_geometry_t const &g1,
   float guard = 64 * FLT_EPSILON * scale;
   return isfinite(separation) && isfinite(guard) && separation > margin + guard;
 }
-__global__ void features(simulation_view_t v) {
-  auto index = (std::size_t(blockIdx.x) * blockDim.x + threadIdx.x) / 32;
-  auto j = index / v.pair_capacity, k = index % v.pair_capacity;
-  if (j >= v.scene.batch)
-    return;
-  unsigned lane = threadIdx.x % 32;
-  if (lane == 0) {
-    v.query_active[index] = 0;
-  }
-  if (!v.phases[j].enabled || v.progress[j].status ||
-      v.scene.jobs[j].status != cuda_status_e::ready || k >= v.pair_counts[j])
-    return;
-  if (lane == 0) {
-    v.features[index].active = 0;
-    v.features[index].contact = -1;
-  }
-  auto q = v.queries[index];
-  auto const &b1 = v.bodies[j * v.scene.body_capacity + q.first];
-  auto const &b2 = v.bodies[j * v.scene.body_capacity + q.second];
-  if (b1.mobility != 2 && b2.mobility != 2)
-    return;
-  auto m1 = v.scene.models[b1.model], m2 = v.scene.models[b2.model];
-  auto const &g1 = m1.geometries[q.geometry_first];
-  auto const &g2 = m2.geometries[q.geometry_second];
-  auto cfg = v.phases[j].config;
-  bounds_t bounds1, bounds2;
+__device__ bool pair_ready(simulation_view_t v, std::size_t j, std::size_t k) {
+  return v.phases[j].enabled && !v.progress[j].status &&
+         v.scene.jobs[j].status == cuda_status_e::ready && k < v.pair_counts[j];
+}
+__device__ void pair_bounds(simulation_view_t v, std::size_t j, cuda_query_t q,
+                            cuda_body_t const &b1, cuda_body_t const &b2,
+                            bounds_t &bounds1, bounds_t &bounds2) {
   auto const &a = v.geometry[j * v.scene.geometry_capacity + b1.geometry_offset +
                              q.geometry_first].bounds;
   auto const &b = v.geometry[j * v.scene.geometry_capacity + b2.geometry_offset +
@@ -276,8 +257,37 @@ __global__ void features(simulation_view_t v) {
     bounds2.min = load(b.min);
     bounds2.max = load(b.max);
   }
-  if (!intersects(bounds1, bounds2, cfg.margin))
-    return;
+}
+// One thread per pair slot: reset the slot and keep pairs whose bounds meet.
+__device__ bool screen_feature(simulation_view_t v, std::size_t index) {
+  auto j = index / v.pair_capacity, k = index % v.pair_capacity;
+  v.query_active[index] = 0;
+  if (!pair_ready(v, j, k))
+    return false;
+  v.features[index].active = 0;
+  v.features[index].contact = -1;
+  auto q = v.queries[index];
+  auto const &b1 = v.bodies[j * v.scene.body_capacity + q.first];
+  auto const &b2 = v.bodies[j * v.scene.body_capacity + q.second];
+  if (b1.mobility != 2 && b2.mobility != 2)
+    return false;
+  bounds_t bounds1, bounds2;
+  pair_bounds(v, j, q, b1, b2, bounds1, bounds2);
+  return intersects(bounds1, bounds2, v.phases[j].config.margin);
+}
+// One warp evaluates a screened pair's support feature.
+__device__ void evaluate_feature(simulation_view_t v, std::size_t index) {
+  auto j = index / v.pair_capacity, k = index % v.pair_capacity;
+  unsigned lane = threadIdx.x % 32;
+  auto q = v.queries[index];
+  auto const &b1 = v.bodies[j * v.scene.body_capacity + q.first];
+  auto const &b2 = v.bodies[j * v.scene.body_capacity + q.second];
+  auto m1 = v.scene.models[b1.model], m2 = v.scene.models[b2.model];
+  auto const &g1 = m1.geometries[q.geometry_first];
+  auto const &g2 = m2.geometries[q.geometry_second];
+  auto cfg = v.phases[j].config;
+  bounds_t bounds1, bounds2;
+  pair_bounds(v, j, q, b1, b2, bounds1, bounds2);
   if (g1.kind == cuda_geometry_e::dsf_vert &&
       g2.kind == cuda_geometry_e::dsf_vert) {
     // The slot keeps the normal of its last full query, a tight direction
@@ -324,6 +334,15 @@ __global__ void features(simulation_view_t v) {
     store(f.second, first_plane ? s.point : s.point - normal * gap);
   }
 }
+// Most slots are empty, inactive or far apart: screening them a thread each
+// keeps whole warps for the pairs that evaluate a support.
+__global__ void features(simulation_view_t v) {
+  auto index = std::size_t(blockIdx.x) * blockDim.x + threadIdx.x;
+  bool pending = index < v.scene.batch * v.pair_capacity && screen_feature(v, index);
+  __syncwarp();
+  for (unsigned mask = __ballot_sync(0xffffffffu, pending); mask; mask &= mask - 1)
+    evaluate_feature(v, index - threadIdx.x % 32 + __ffs(mask) - 1);
+}
 __device__ mat_t<2, 2> curvature(model_view_t model, cuda_geometry_t const &g,
                                  cuda_body_t const &body, vec_t dir,
                                  mat_t<3, 2> T, float damping) {
@@ -360,33 +379,34 @@ __device__ void eigenvector2(mat_t<2, 2> H, float lambda, float &x, float &y) {
     y = 0;
   }
 }
-__global__ void patches(simulation_view_t v) {
-  auto index = (std::size_t(blockIdx.x) * blockDim.x + threadIdx.x) / 32;
+// One thread per pair slot: adopt a converged query witness, and keep active
+// features that need a patch.
+__device__ bool screen_patch(simulation_view_t v, std::size_t index) {
   auto j = index / v.pair_capacity, k = index % v.pair_capacity;
-  if (j >= v.scene.batch || !v.phases[j].enabled || v.progress[j].status ||
-      v.scene.jobs[j].status != cuda_status_e::ready || k >= v.pair_counts[j])
-    return;
+  if (!pair_ready(v, j, k))
+    return false;
   auto &f = v.features[index];
   if (!f.active)
-    return;
-  unsigned lane = threadIdx.x % 32;
+    return false;
   if (v.query_active[index]) {
     auto const &r = v.query_results[index];
     if ((r.status != cuda_query_status_e::success &&
          r.status != cuda_query_status_e::ill_conditioned) ||
         r.termination != cuda_termination_e::converged)
-      return;
-    if (lane == 0) {
-      f.gap = r.gap;
-      store(f.normal, load(r.normal));
-      store(f.first, load(r.point_first));
-      store(f.second, load(r.point_second));
-    }
+      return false;
+    f.gap = r.gap;
+    store(f.normal, load(r.normal));
+    store(f.first, load(r.point_first));
+    store(f.second, load(r.point_second));
   }
-  __syncwarp();
+  return v.phases[j].config.dim >= 4;
+}
+// One warp evaluates a screened feature's contact patch.
+__device__ void evaluate_patch(simulation_view_t v, std::size_t index) {
+  auto j = index / v.pair_capacity;
+  auto &f = v.features[index];
+  unsigned lane = threadIdx.x % 32;
   auto cfg = v.phases[j].config;
-  if (cfg.dim < 4)
-    return;
   auto q = v.queries[index];
   auto const &b1 = v.bodies[j * v.scene.body_capacity + q.first],
              &b2 = v.bodies[j * v.scene.body_capacity + q.second];
@@ -440,6 +460,13 @@ __global__ void patches(simulation_view_t v) {
     store(f.axis, unit(vec(T(0, 0), T(1, 0), T(2, 0)) * axis_x +
                        vec(T(0, 1), T(1, 1), T(2, 1)) * axis_y));
   }
+}
+__global__ void patches(simulation_view_t v) {
+  auto index = std::size_t(blockIdx.x) * blockDim.x + threadIdx.x;
+  bool pending = index < v.scene.batch * v.pair_capacity && screen_patch(v, index);
+  __syncwarp();
+  for (unsigned mask = __ballot_sync(0xffffffffu, pending); mask; mask &= mask - 1)
+    evaluate_patch(v, index - threadIdx.x % 32 + __ffs(mask) - 1);
 }
 // Scene-frame direction of contact row r: force along (t1, t2, n) for rows
 // 0-2, moment about (n, q_a, q_b) for rows 3-5, with q_b = n x q_a.
@@ -865,10 +892,10 @@ void simulation_begin(simulation_view_t v, cudaStream_t s) {
 }
 void simulation_prepare(simulation_view_t v, cudaStream_t s) {
   dynamics<<<v.scene.batch, 128, 0, s>>>(v);
-  features<<<(v.scene.batch * v.pair_capacity + 3) / 4, 128, 0, s>>>(v);
+  features<<<(v.scene.batch * v.pair_capacity + 127) / 128, 128, 0, s>>>(v);
 }
 void simulation_assemble(simulation_view_t v, cudaStream_t s) {
-  patches<<<(v.scene.batch * v.pair_capacity + 3) / 4, 128, 0, s>>>(v);
+  patches<<<(v.scene.batch * v.pair_capacity + 127) / 128, 128, 0, s>>>(v);
   assemble<<<v.scene.batch, 128, 0, s>>>(v);
 }
 void simulation_integrate(simulation_view_t v, cudaStream_t s) {
