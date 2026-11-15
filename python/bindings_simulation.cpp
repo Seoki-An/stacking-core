@@ -66,6 +66,28 @@ nb::dict entity_map(std::map<EntityId, Value> const &values) {
   return result;
 }
 
+// One read-only (N, 3) array per entity, so Python shares it without copying
+// every contact vector into its own array.
+nb::dict entity_rows(std::map<EntityId, std::vector<Vector3>> const &values) {
+  nb::dict result;
+  for (auto const &[entity, rows] : values) {
+    auto *data = new Scalar[rows.size() * 3];
+    for (std::size_t row = 0; row < rows.size(); ++row) {
+      for (int axis = 0; axis < 3; ++axis) {
+        data[row * 3 + axis] = rows[row][axis];
+      }
+    }
+    nb::capsule owner(data, [](void *pointer) noexcept {
+      delete[] static_cast<Scalar *>(pointer);
+    });
+    result[nb::int_(entity.value())] =
+        nb::ndarray<nb::numpy, Scalar const, nb::shape<-1, 3>>(
+            data, {rows.size(), 3}, owner)
+            .cast();
+  }
+  return result;
+}
+
 } // namespace
 
 void stacking_core::python::bind_simulation(nb::module_ &module) {
@@ -592,15 +614,15 @@ void stacking_core::python::bind_simulation(nb::module_ &module) {
                    })
       .def_prop_ro("contact_force",
                    [](posegen_result_t const &result) {
-                     return entity_map(result.contact_force);
+                     return entity_rows(result.contact_force);
                    })
       .def_prop_ro("contact_point",
                    [](posegen_result_t const &result) {
-                     return entity_map(result.contact_point);
+                     return entity_rows(result.contact_point);
                    })
       .def_prop_ro("contact_normal",
                    [](posegen_result_t const &result) {
-                     return entity_map(result.contact_normal);
+                     return entity_rows(result.contact_normal);
                    })
       .def_ro("solver", &posegen_result_t::solver);
 
