@@ -602,6 +602,35 @@ class ScoringBindingsTest(unittest.TestCase):
         self.assertAlmostEqual(peak, 0.1 + 0.5 * angle)
         self.assertEqual(stacking_core.peak_excursion(initial, np.zeros((1, 7)), 0.5), np.inf)
 
+    def test_score_map_keeps_the_first_of_tied_orientations(self):
+        surface = np.zeros((3, 3))
+        surface[1, 1] = 1.0
+        grid = np.array([-1.0, 0.0, 1.0])
+        kernel = (np.zeros(1, dtype=np.int64), np.zeros(1, dtype=np.int64), np.zeros(1))
+        wall = (-5.0, -5.0, 5.0, 5.0, 0.0, 10.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+
+        def score(normalization=None):
+            return stacking_core.score_map(
+                grid, grid, surface, [kernel, kernel], 0.1, np.zeros((2, 4)), wall,
+                np.zeros((0, 0), dtype=bool), np.zeros(0), np.zeros(0), np.zeros((0, 4)),
+                np.zeros((0, 2)), [], 0.0, 1.0, np.zeros((3, 3)),
+                (-1.0, 0.0, 0.0, 0.0, 0.0, 0.0), normalization)
+
+        result = score()
+        # Lower contact heights score higher; both orientations tie everywhere.
+        expected = np.zeros((3, 3))
+        expected[1, 1] = -1.0
+        np.testing.assert_array_equal(result["scores"], expected)
+        np.testing.assert_array_equal(result["orientation_index"], np.zeros((3, 3)))
+        self.assertTrue(result["candidate_mask"].all())
+        self.assertEqual(len(result["columns"]["score"]), 18)
+        self.assertEqual(result["normalization"], (0.0, 1.0, 1, -1.0, 1.0))
+        np.testing.assert_array_equal(result["columns"]["normalized_score"][:9],
+                                      np.r_[[1.0] * 4, 0.0, [1.0] * 4])
+        reference = score((0.0, 2.0, 1, -1.0, 1.0))
+        self.assertEqual(reference["scores"][1, 1], -0.5)
+        self.assertEqual(reference["normalization"], (0.0, 2.0, 1, -1.0, 1.0))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -5,7 +5,7 @@ from . import _native
 __all__ = [
     "cuda_capabilities", "configure_excavator_ik", "excavator_ik_seed",
     "kernel_support_at_cells", "convex_polygon_distances", "convex_union_contains",
-    "peak_excursion",
+    "peak_excursion", "score_map",
     "Attachment", "BodyInstance", "BodyModel", "CollisionBodyPair",
     "CollisionPair", "ContactConfig", "ContactFeature", "ContactModel",
     "DirectPlanConfig", "DirectPlanProblem", "FreeMotionProblem",
