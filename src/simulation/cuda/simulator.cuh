@@ -80,6 +80,8 @@ struct simulation_view_t {
   std::size_t pair_capacity, sample_capacity, contact_capacity;
   std::size_t sample_body_capacity = 0;
   simulation_geometry_t *geometry = nullptr;
+  // Screened pair slots, compacted so warps evaluate only those.
+  unsigned *pair_list = nullptr, *pair_list_count = nullptr;
 };
 void simulation_begin(simulation_view_t v, cudaStream_t stream);
 void simulation_prepare(simulation_view_t v, cudaStream_t stream);

@@ -199,6 +199,8 @@ struct simulation_scratch_t {
   Buffer<simulation_feature_t> features;
   Buffer<simulation_geometry_t> geometry;
   Buffer<simulation_warm_t> warm;
+  Buffer<unsigned> pair_list;
+  Buffer<unsigned> pair_list_count;
   Buffer<cuda_body_t> samples;
   Buffer<unsigned> sample_steps;
 };
@@ -438,6 +440,10 @@ CudaSimulator::run(std::span<cuda_simulation_problem_t const> problems) {
   geometry.resize(checked_product(batch, cap.geometries));
   auto &warm = impl_->scratch->warm;
   warm.resize(queries.size());
+  auto &pair_list = impl_->scratch->pair_list;
+  pair_list.resize(queries.size());
+  auto &pair_list_count = impl_->scratch->pair_list_count;
+  pair_list_count.resize(1);
   std::vector<cuda_body_t> final_bodies;
   std::vector<simulation_feature_t> final_features;
   std::vector<double> times(batch);
@@ -479,6 +485,8 @@ CudaSimulator::run(std::span<cuda_simulation_problem_t const> problems) {
         0,
         cap.contacts};
     view.geometry = geometry.get();
+    view.pair_list = pair_list.get();
+    view.pair_list_count = pair_list_count.get();
     std::vector<int> current_mobility(checked_product(batch, cap.bodies));
     for (std::size_t j = 0; j < batch; ++j)
       for (std::size_t n = 0;

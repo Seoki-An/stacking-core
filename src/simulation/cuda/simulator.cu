@@ -334,14 +334,19 @@ __device__ void evaluate_feature(simulation_view_t v, std::size_t index) {
     store(f.second, first_plane ? s.point : s.point - normal * gap);
   }
 }
-// Most slots are empty, inactive or far apart: screening them a thread each
-// keeps whole warps for the pairs that evaluate a support.
-__global__ void features(simulation_view_t v) {
+// Most slots are empty, inactive or far apart: screen them a thread each and
+// compact the rest, so every warp evaluates an equal share of the survivors.
+// The list order varies between runs, but each evaluation writes only its slot.
+__global__ void screen_features(simulation_view_t v) {
   auto index = std::size_t(blockIdx.x) * blockDim.x + threadIdx.x;
-  bool pending = index < v.scene.batch * v.pair_capacity && screen_feature(v, index);
-  __syncwarp();
-  for (unsigned mask = __ballot_sync(0xffffffffu, pending); mask; mask &= mask - 1)
-    evaluate_feature(v, index - threadIdx.x % 32 + __ffs(mask) - 1);
+  if (index < v.scene.batch * v.pair_capacity && screen_feature(v, index))
+    v.pair_list[atomicAdd(v.pair_list_count, 1u)] = index;
+}
+__global__ void features(simulation_view_t v) {
+  auto warps = std::size_t(gridDim.x) * blockDim.x / 32;
+  for (auto w = (std::size_t(blockIdx.x) * blockDim.x + threadIdx.x) / 32;
+       w < *v.pair_list_count; w += warps)
+    evaluate_feature(v, v.pair_list[w]);
 }
 __device__ mat_t<2, 2> curvature(model_view_t model, cuda_geometry_t const &g,
                                  cuda_body_t const &body, vec_t dir,
@@ -461,12 +466,16 @@ __device__ void evaluate_patch(simulation_view_t v, std::size_t index) {
                        vec(T(0, 1), T(1, 1), T(2, 1)) * axis_y));
   }
 }
-__global__ void patches(simulation_view_t v) {
+__global__ void screen_patches(simulation_view_t v) {
   auto index = std::size_t(blockIdx.x) * blockDim.x + threadIdx.x;
-  bool pending = index < v.scene.batch * v.pair_capacity && screen_patch(v, index);
-  __syncwarp();
-  for (unsigned mask = __ballot_sync(0xffffffffu, pending); mask; mask &= mask - 1)
-    evaluate_patch(v, index - threadIdx.x % 32 + __ffs(mask) - 1);
+  if (index < v.scene.batch * v.pair_capacity && screen_patch(v, index))
+    v.pair_list[atomicAdd(v.pair_list_count, 1u)] = index;
+}
+__global__ void patches(simulation_view_t v) {
+  auto warps = std::size_t(gridDim.x) * blockDim.x / 32;
+  for (auto w = (std::size_t(blockIdx.x) * blockDim.x + threadIdx.x) / 32;
+       w < *v.pair_list_count; w += warps)
+    evaluate_patch(v, v.pair_list[w]);
 }
 // Scene-frame direction of contact row r: force along (t1, t2, n) for rows
 // 0-2, moment about (n, q_a, q_b) for rows 3-5, with q_b = n x q_a.
@@ -892,10 +901,16 @@ void simulation_begin(simulation_view_t v, cudaStream_t s) {
 }
 void simulation_prepare(simulation_view_t v, cudaStream_t s) {
   dynamics<<<v.scene.batch, 128, 0, s>>>(v);
-  features<<<(v.scene.batch * v.pair_capacity + 127) / 128, 128, 0, s>>>(v);
+  auto blocks = (v.scene.batch * v.pair_capacity + 127) / 128;
+  cudaMemsetAsync(v.pair_list_count, 0, sizeof(unsigned), s);
+  screen_features<<<blocks, 128, 0, s>>>(v);
+  features<<<blocks, 128, 0, s>>>(v);
 }
 void simulation_assemble(simulation_view_t v, cudaStream_t s) {
-  patches<<<(v.scene.batch * v.pair_capacity + 127) / 128, 128, 0, s>>>(v);
+  auto blocks = (v.scene.batch * v.pair_capacity + 127) / 128;
+  cudaMemsetAsync(v.pair_list_count, 0, sizeof(unsigned), s);
+  screen_patches<<<blocks, 128, 0, s>>>(v);
+  patches<<<blocks, 128, 0, s>>>(v);
   assemble<<<v.scene.batch, 128, 0, s>>>(v);
 }
 void simulation_integrate(simulation_view_t v, cudaStream_t s) {
