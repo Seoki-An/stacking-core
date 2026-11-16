@@ -281,7 +281,7 @@ __device__ void select_graph(pose_view_t v, int j) {
     if (earliest != INT_MAX) {
       p.failed_query = earliest;
       p.status = 3;
-    } else {
+    } else if (p.evals == 1) {
       for (int c = 0; c < p.scene_pairs; ++c) {
         int idx = ground_cap + c;
         if (f[idx].gap < p.config.scene_tol)
@@ -292,6 +292,9 @@ __device__ void select_graph(pose_view_t v, int j) {
   __syncthreads();
   if (p.status)
     return;
+  if (p.evals == 1)
+    for (unsigned n = threadIdx.x; n < scene.body_count; n += blockDim.x)
+      pb[n].scene_component = pb[n].component;
   for (int c = threadIdx.x; c < p.candidate_pairs; c += blockDim.x) {
     int idx = candidate_start + c;
     if (f[idx].gap < p.config.candidate_tol)
@@ -510,7 +513,7 @@ __global__ void graph(pose_view_t v) {
     }
   }
   for (unsigned n = threadIdx.x; n < scene.body_count; n += blockDim.x) {
-    pb[n].component = n;
+    pb[n].component = p.evals == 1 ? int(n) : pb[n].scene_component;
     pb[n].reachable = 0;
     b[n] = {};
     b[n].mass = pb[n].mass;

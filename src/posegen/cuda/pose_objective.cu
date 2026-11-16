@@ -227,16 +227,29 @@ __global__ void objective(pose_view_t v) {
   }
   __syncwarp();
   // The minimum candidate gap is selected separately for each neighboring body.
+  // Lanes scan strided contacts; the reduction keeps the earliest contact of
+  // the smallest gap, which is the serial scan's choice.
   for (unsigned n = 0; n < v.scene.jobs[j].body_count; ++n) {
     int best = -1;
     float gap = INFINITY;
-    for (int c = 0; c < p.contacts; ++c) {
+    for (int c = lane; c < p.contacts; c += 32) {
       auto const &m = v.contacts[j * v.force.contact_capacity + c];
       if (m.second == p.candidate && m.first == n && m.gap < gap) {
         best = c;
         gap = m.gap;
       }
     }
+    for (int d = 16; d; d >>= 1) {
+      float other_gap = __shfl_down_sync(0xffffffffu, gap, d);
+      int other = __shfl_down_sync(0xffffffffu, best, d);
+      if (other >= 0 && (best < 0 || other_gap < gap ||
+                         (other_gap == gap && other < best))) {
+        best = other;
+        gap = other_gap;
+      }
+    }
+    best = __shfl_sync(0xffffffffu, best, 0);
+    gap = __shfl_sync(0xffffffffu, gap, 0);
     if (best < 0)
       continue;
     auto const &m = v.contacts[j * v.force.contact_capacity + best];

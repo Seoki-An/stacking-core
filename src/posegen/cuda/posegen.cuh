@@ -45,7 +45,9 @@ struct pose_job_t {
 };
 struct pose_body_t {
   float mass = 0;
-  int component = 0, reachable = 0;
+  // scene_component keeps the first evaluation's scene-pair components;
+  // scene pairs are queried once, so later evaluations reuse them.
+  int component = 0, reachable = 0, scene_component = 0;
 };
 struct pose_contact_t {
   int first = 0, second = -1, geometry_first = 0, geometry_second = -1,
