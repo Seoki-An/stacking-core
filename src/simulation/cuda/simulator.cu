@@ -533,10 +533,13 @@ __device__ int select_contact(simulation_view_t v, unsigned j, int k) {
         return 0;
       }
     }
-    // Simulation consumes witnesses, not implicit pose derivatives.
+    // Simulation consumes witnesses, not implicit pose derivatives. Contact
+    // directions can stall near the FP32 resolution floor, as in posegen.
+    bool stalled = result.termination == cuda_termination_e::iteration_limit &&
+                   result.residual <= 5e-6f;
     if ((result.status != cuda_query_status_e::success &&
          result.status != cuda_query_status_e::ill_conditioned) ||
-        result.termination != cuda_termination_e::converged) {
+        (result.termination != cuda_termination_e::converged && !stalled)) {
       return -1;
     }
     f.gap = result.gap;

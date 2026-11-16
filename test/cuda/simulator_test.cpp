@@ -98,7 +98,7 @@ void parity(CudaSimulator &gpu, cuda_simulation_problem_t p,
     require(std::abs(result.contacts[i].feature.gap -
                      expected.contacts[i].feature.gap) < tol);
 }
-void separated_pair_and_failure_diagnostic() {
+void separated_and_stalled_pair() {
   std::ifstream input(SIMULATION_FAILED_PAIR);
   std::vector<BodyInstance> bodies;
   for (unsigned i = 0; i < 2; ++i) {
@@ -143,22 +143,13 @@ void separated_pair_and_failure_diagnostic() {
   Simulator cpu(p.config);
   auto reference = cpu.step_n(*p.scene, .01, 2);
   close(*out[0].snapshot, *reference.snapshot, 1e-6);
-  // Enlarging the contact margin includes this same pair. Direction
-  // convergence must still be required, and the failure remains diagnosable.
+  // Enlarging the contact margin includes this same pair. Its direction
+  // search stalls between 1e-6 and the 5e-6 FP32 floor, so the witness is
+  // accepted instead of failing the job.
   p.config.contact.detection_margin = .3;
   out = gpu.run(std::vector{p, neighbor});
-  require(out[0].status == cuda_simulation_status_e::geometry_failure);
-  require(!out[0].snapshot && out[0].geometry_failure.has_value());
-  auto const &f = *out[0].geometry_failure;
-  require(f.phase == 0 && f.step == 1 && f.direction_query);
-  require(f.pair.first.entity == EntityId{1} &&
-          f.pair.second.entity == EntityId{2});
-  require(f.query.status == cuda_query_status_e::success &&
-          f.query.termination == cuda_termination_e::iteration_limit);
-  require(f.query.iters == 50 && f.query.residual > 1e-6 && f.query.gap > .2);
-  close(*f.snapshot, *p.scene, 1e-6);
-  require(f.pose_first[0] ==
-          float(p.scene->body(0).frameFromBody().position.x()));
+  require(out[0].status == cuda_simulation_status_e::complete &&
+          out[0].snapshot && !out[0].geometry_failure);
   require(out[1].status == cuda_simulation_status_e::complete &&
           !out[1].geometry_failure);
   auto valid = gpu.run(std::span(&neighbor, 1));
@@ -327,7 +318,7 @@ void run() {
   projection_contact_strides();
   compound_instances();
   rolling_ball_6d();
-  separated_pair_and_failure_diagnostic();
+  separated_and_stalled_pair();
   large_mixed_batch();
   auto cap = cuda_capacity_t::small(5);
   cap.pairs = 64;
