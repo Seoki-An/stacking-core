@@ -103,7 +103,8 @@ __global__ void dynamics(simulation_view_t v) {
   if (threadIdx.x < 3)
     v.query_queue.counts[3 * j + threadIdx.x] = 0;
   auto &job = v.constraints.jobs[j];
-  if (v.progress[j].status || v.scene.jobs[j].status != cuda_status_e::ready) {
+  if (v.progress[j].status || v.scene.jobs[j].status != cuda_status_e::ready ||
+      job.pending) {
     return;
   }
   auto cfg = v.phases[j].config;
@@ -238,7 +239,8 @@ __device__ bool beyond_margin(model_view_t m1, cuda_geometry_t const &g1,
 }
 __device__ bool pair_ready(simulation_view_t v, std::size_t j, std::size_t k) {
   return v.phases[j].enabled && !v.progress[j].status &&
-         v.scene.jobs[j].status == cuda_status_e::ready && k < v.pair_counts[j];
+         v.scene.jobs[j].status == cuda_status_e::ready &&
+         !v.constraints.jobs[j].pending && k < v.pair_counts[j];
 }
 __device__ void pair_bounds(simulation_view_t v, std::size_t j, cuda_query_t q,
                             cuda_body_t const &b1, cuda_body_t const &b2,
@@ -561,7 +563,8 @@ __device__ int select_contact(simulation_view_t v, unsigned j, int k) {
 }
 __global__ void assemble(simulation_view_t v) {
   unsigned j = blockIdx.x;
-  if (v.progress[j].status || v.scene.jobs[j].status != cuda_status_e::ready)
+  if (v.progress[j].status || v.scene.jobs[j].status != cuda_status_e::ready ||
+      v.constraints.jobs[j].pending)
     return;
   auto &job = v.constraints.jobs[j];
   auto cfg = v.phases[j].config;
@@ -733,6 +736,8 @@ __global__ void integrate(simulation_view_t v) {
   if (p.status || v.scene.jobs[j].status != cuda_status_e::ready)
     return;
   auto const &job = v.constraints.jobs[j];
+  if (job.pending)
+    return;
   if (job.status == 4) {
     if (!threadIdx.x)
       p.status = 6;

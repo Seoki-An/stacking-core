@@ -15,6 +15,10 @@ struct constraint_job_t {
   // 5 rejected by packing. These are private device states.
   int status = 5, bodies = 0, contacts = 0, iters = 0, beta_updates = 0;
   float beta = 1, warm_beta = 0, scale_reference = 1, primal = 0, dual = 0;
+  // A simulation timestep may solve across several launches. A pending job
+  // resumes at iters with its stagnation state and skips the step setup.
+  int pending = 0, last_improve = 0;
+  float best = 0;
 };
 struct constraint_body_t {
   float mass[36] = {}, momentum[6] = {}, velocity[6] = {}, lower[36] = {};
@@ -70,6 +74,8 @@ struct constraint_view_t {
   constraint_contact_tile_t *contacts;
   int const *adjacency; // 2 * contact + side, in input contact order.
   std::size_t batch, body_capacity, contact_tiles, incidence_capacity;
+  // Iterations per launch; zero solves every job to completion.
+  int iteration_budget = 0;
 };
 void solve_constraints(constraint_view_t view, cudaStream_t stream,
                        int dim = 3);

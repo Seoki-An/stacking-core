@@ -125,6 +125,10 @@ cuda_simulation_status_e status(int s) {
     return cuda_simulation_status_e::invalid_job;
   }
 }
+// Solver iterations per launch. A slow solve then resumes in later rounds
+// instead of holding every converged job in the batch at its timestep;
+// 128 was fastest of 32-256 on late pyramid and long-wall searches.
+constexpr int solve_iteration_budget = 128;
 // A graph lives for one phase, so every captured pointer, grid and sample
 // stride stays valid. Device status guards retain exact per-job stopping.
 void simulation_step(simulation_view_t view, cudaStream_t stream) {
@@ -487,6 +491,7 @@ CudaSimulator::run(std::span<cuda_simulation_problem_t const> problems) {
     view.geometry = geometry.get();
     view.pair_list = pair_list.get();
     view.pair_list_count = pair_list_count.get();
+    view.constraints.iteration_budget = solve_iteration_budget;
     std::vector<int> current_mobility(checked_product(batch, cap.bodies));
     for (std::size_t j = 0; j < batch; ++j)
       for (std::size_t n = 0;
@@ -499,6 +504,7 @@ CudaSimulator::run(std::span<cuda_simulation_problem_t const> problems) {
       std::vector<simulation_body_state_t> states(
           checked_product(batch, cap.bodies));
       unsigned steps = 0;
+      std::size_t max_iters = 1;
       std::size_t sample_capacity = 1, sample_body_capacity = 1;
       std::vector<std::vector<std::size_t>> sampled_indices(batch);
       for (std::size_t j = 0; j < batch; ++j) {
@@ -536,6 +542,7 @@ CudaSimulator::run(std::span<cuda_simulation_problem_t const> problems) {
           d.metric_motion_limit = phase.motion_limit;
         }
         steps = std::max(steps, d.steps);
+        max_iters = std::max<std::size_t>(max_iters, d.config.solver.max_iters);
         if (phase.sample_stride)
           sample_capacity =
               std::max(sample_capacity, phase.steps / phase.sample_stride + 1);
@@ -604,22 +611,19 @@ CudaSimulator::run(std::span<cuda_simulation_problem_t const> problems) {
       phase_buffer.upload(phases, stream);
       body_state.upload(states, stream);
       simulation_begin(view, stream);
+      // Each job advances its own timesteps: a round steps the jobs whose
+      // previous solve converged and resumes the others' bounded solves.
+      // Every job stops within steps * ceil(max_iters / budget) rounds.
       StepGraph graph;
-      for (unsigned step = 0; step < steps;) {
-        auto remaining = steps - step;
-        if (remaining >= 32) {
-          graph.launch(view, stream);
-          step += 32;
-        } else {
-          for (; step < steps; ++step)
-            simulation_step(view, stream);
-        }
-        if (step < steps) {
-          auto completion = progress_buffer.download(stream);
-          if (std::none_of(completion.begin(), completion.end(),
-                           [](auto const &p) { return p.status == 0; }))
-            break;
-        }
+      std::size_t rounds =
+          std::size_t(steps) * ((max_iters + solve_iteration_budget - 1) /
+                                solve_iteration_budget);
+      for (std::size_t round = 0; round < rounds; round += 32) {
+        graph.launch(view, stream);
+        auto completion = progress_buffer.download(stream);
+        if (std::none_of(completion.begin(), completion.end(),
+                         [](auto const &p) { return p.status == 0; }))
+          break;
       }
       check(cudaGetLastError(), "CUDA simulation timestep launch");
       auto previous = progress;

@@ -268,57 +268,73 @@ __global__ void __launch_bounds__(threads, 1024 / threads) solve(constraint_view
   __shared__ float matrix[warps][36], rhs[warps][6];
   __shared__ int failed;
   unsigned lane = threadIdx.x & 31, warp = threadIdx.x / 32;
+  bool const resume = job.pending;
+  int const first = job.iters;
   if (threadIdx.x == 0)
     failed = 0;
   __syncthreads();
-  for (int k = threadIdx.x; k < job.contacts; k += blockDim.x) {
-    auto c = contact_at(contacts, k);
-    int sides = c.second < 0 ? 1 : 2;
-    float scale = 0;
-    for (int r = 0; r < Dim; ++r) {
-      float sum = 0;
-      for (int side = 0; side < sides; ++side) {
-        float norm = 0;
-        for (int a = 0; a < 6; ++a)
-          norm += c.jac(side, 6 * r + a) * c.jac(side, 6 * r + a);
-        sum += norm / job.scale_reference;
+  // A resumed solve keeps its scaled rows, factors and failure status.
+  if (!resume) {
+    for (int k = threadIdx.x; k < job.contacts; k += blockDim.x) {
+      auto c = contact_at(contacts, k);
+      int sides = c.second < 0 ? 1 : 2;
+      float scale = 0;
+      for (int r = 0; r < Dim; ++r) {
+        float sum = 0;
+        for (int side = 0; side < sides; ++side) {
+          float norm = 0;
+          for (int a = 0; a < 6; ++a)
+            norm += c.jac(side, 6 * r + a) * c.jac(side, 6 * r + a);
+          sum += norm / job.scale_reference;
+        }
+        scale += 1.f / sqrtf(sum);
       }
-      scale += 1.f / sqrtf(sum);
+      c.scale = scale / Dim;
+      if (!(c.scale > 0) || !isfinite(c.scale))
+        atomicExch(&failed, 1);
+      for (int side = 0; side < sides; ++side) {
+        for (int a = 0; a < 6 * Dim; ++a)
+          c.jac(side, a) *= c.scale;
+        if (job.warm_beta > 0 && job.beta != job.warm_beta)
+          for (int r = 0; r < Dim; ++r)
+            c.auxiliary(side, r) = (job.beta / job.warm_beta) *
+                                       (c.auxiliary(side, r) + c.impulse(r)) -
+                                   c.impulse(r);
+      }
     }
-    c.scale = scale / Dim;
-    if (!(c.scale > 0) || !isfinite(c.scale))
-      atomicExch(&failed, 1);
-    for (int side = 0; side < sides; ++side) {
-      for (int a = 0; a < 6 * Dim; ++a)
-        c.jac(side, a) *= c.scale;
-      if (job.warm_beta > 0 && job.beta != job.warm_beta)
-        for (int r = 0; r < Dim; ++r)
-          c.auxiliary(side, r) = (job.beta / job.warm_beta) *
-                                     (c.auxiliary(side, r) + c.impulse(r)) -
-                                 c.impulse(r);
+    __syncthreads();
+    for (int n = warp; n < job.bodies; n += warps) {
+      factorize<Dim>(bodies[n], contacts, adjacency, job.beta, matrix[warp],
+                     &failed);
+      if (!bodies[n].count)
+        velocity<Dim>(bodies[n], contacts, adjacency, rhs[warp],
+                      matrix[warp], &failed);
     }
+    __syncthreads();
+    if (threadIdx.x == 0) {
+      if (failed)
+        job.status = 4;
+      else if (!job.contacts)
+        job.status = 1;
+    }
+    __syncthreads();
+    if (job.status)
+      return;
   }
-  __syncthreads();
-  for (int n = warp; n < job.bodies; n += warps) {
-    factorize<Dim>(bodies[n], contacts, adjacency, job.beta, matrix[warp],
-                   &failed);
-    if (!bodies[n].count)
-      velocity<Dim>(bodies[n], contacts, adjacency, rhs[warp],
-                    matrix[warp], &failed);
-  }
-  __syncthreads();
-  if (threadIdx.x == 0) {
-    if (failed)
-      job.status = 4;
-    else if (!job.contacts)
-      job.status = 1;
-  }
-  __syncthreads();
-  if (job.status)
-    return;
-  float best = CUDART_INF_F;
-  int last_improve = 0;
-  for (int iter = 0; iter < job.config.max_iters; ++iter) {
+  float best = resume ? job.best : CUDART_INF_F;
+  int last_improve = resume ? job.last_improve : 0;
+  if (resume && threadIdx.x == 0)
+    job.pending = 0;
+  for (int iter = first; iter < job.config.max_iters; ++iter) {
+    // Converged jobs advance while this one keeps its exact iteration state.
+    if (v.iteration_budget && iter - first == v.iteration_budget) {
+      if (threadIdx.x == 0) {
+        job.pending = 1;
+        job.best = best;
+        job.last_improve = last_improve;
+      }
+      return;
+    }
     metrics_t metric;
     // Job and contact fields are read into registers once. Tile stores could
     // otherwise alias them and force a reload of every field after each row.
