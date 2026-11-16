@@ -401,7 +401,7 @@ __global__ void __launch_bounds__(32 * tail_warps) tail(force_view_t v, int swee
 __global__ void finish_bodies(force_view_t v) {
   int lane = threadIdx.x % 32, n = blockIdx.x * 4 + threadIdx.x / 32;
   auto const &job = v.jobs[blockIdx.y];
-  if (job.status >= 3 || n >= job.bodies)
+  if (job.status >= 3 || !job.status || n >= job.bodies)
     return;
   auto &b = v.bodies[blockIdx.y * v.body_capacity + n];
   auto inc = v.incidences + blockIdx.y * v.incidence_capacity + b.offset;
@@ -440,7 +440,7 @@ __global__ void finish_bodies(force_view_t v) {
 __global__ void finish_contacts(force_view_t v) {
   auto const &job = v.jobs[blockIdx.y];
   int c = blockIdx.x * blockDim.x + threadIdx.x;
-  if (job.status >= 3 || c >= job.contacts)
+  if (job.status >= 3 || !job.status || c >= job.contacts)
     return;
   auto e = v.contacts[blockIdx.y * v.contact_capacity + c];
   auto inc = v.incidences + blockIdx.y * v.incidence_capacity;
@@ -468,7 +468,7 @@ __global__ void finish_contacts(force_view_t v) {
 }
 __global__ void finish_jobs(force_view_t v) {
   auto &job = v.jobs[blockIdx.x];
-  if (job.status >= 3)
+  if (job.status >= 3 || !job.status)
     return;
   int lane = threadIdx.x;
   float feq = 0, comp = 0, reg = 0, cone = 0;

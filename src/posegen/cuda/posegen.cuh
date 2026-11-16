@@ -35,6 +35,10 @@ struct pose_job_t {
   int status = 0, candidate = 0, valid = 0, iters = 0, evals = 0, accepted = 0;
   int scene_pairs = 0, candidate_pairs = 0, contacts = 0, old_contacts = 0;
   int rebuilds = 0, reuses = 0, step_boundary = 0;
+  // A force solve may span rounds while other scenes keep stepping. phase is
+  // set from the round an evaluation starts until its force solve stops;
+  // started marks this round's start and ready this round's objective/step.
+  int phase = 0, started = 0, ready = 0;
   float delta = 0, step[6] = {}, approximate_hess[36] = {};
   cuda_pose_t initial, accepted_pose;
   pose_eval_t current, trial;
@@ -79,10 +83,13 @@ struct pose_view_t {
   std::size_t query_capacity, pair_capacity;
   // Force slots per scene: 1, or 1 + robust_cases when any scene is robust.
   int cases = 1;
+  // Evaluations per scene, as many as lockstep outer iterations allowed.
+  int max_evals = 1;
 };
 void pose_queries(pose_view_t view, cudaStream_t stream);
 void pose_graph(pose_view_t view, cudaStream_t stream);
 void pose_robust_start(pose_view_t view, cudaStream_t stream);
+void pose_force_stage(pose_view_t view, cudaStream_t stream);
 void pose_objective(pose_view_t view, cudaStream_t stream);
 void pose_accept(pose_view_t view, cudaStream_t stream);
 void pose_step(pose_view_t view, cudaStream_t stream);

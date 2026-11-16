@@ -19,7 +19,8 @@ __global__ void contacts(pose_view_t v) {
       c = blockIdx.x * 4 + warp, j = blockIdx.y, s = blockIdx.z;
   auto slot = s * v.scene.batch + j;
   auto &p = v.jobs[j];
-  if (p.status || c >= p.contacts || v.force.jobs[slot].status >= 3)
+  if (!p.ready || p.status || c >= p.contacts ||
+      v.force.jobs[slot].status >= 3)
     return;
   float k_gap_c = s ? 0.f : p.config.k_gap_c, weight = force_weight(v, j, s);
   auto const &m = v.contacts[j * v.force.contact_capacity + c];
@@ -111,7 +112,7 @@ __device__ float box_derivative(cuda_query_result_t const &f, int face, int k) {
 __global__ void objective(pose_view_t v) {
   int j = blockIdx.x, lane = threadIdx.x;
   auto &p = v.jobs[j];
-  if (p.status)
+  if (!p.ready || p.status)
     return;
   auto const &force = v.force.jobs[j];
   if (force.status >= 3) {

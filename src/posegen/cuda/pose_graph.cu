@@ -64,11 +64,16 @@ __global__ void queries(pose_view_t v) {
   if (j >= v.scene.batch)
     return;
   auto &p = v.jobs[j];
-  if (lane == 0)
+  bool start = !p.status && !p.phase && p.evals < v.max_evals;
+  __syncwarp();
+  if (lane == 0) {
     for (int kind = 0; kind < 3; ++kind)
       v.queue.counts[3 * j + kind] = 0;
+    p.started = start;
+    p.phase |= start;
+  }
   __syncwarp();
-  if (p.status)
+  if (!start)
     return;
   auto const &scene = v.scene.jobs[j];
   auto *b = v.scene_bodies + j * v.scene.body_capacity;
@@ -464,13 +469,16 @@ __global__ void graph(pose_view_t v) {
   int j = blockIdx.x;
   auto &p = v.jobs[j];
   auto &job = v.force.jobs[j];
+  // A force solve from an earlier round continues in place.
+  if (p.phase && !p.started)
+    return;
   if (threadIdx.x == 0)
     for (int s = 0; s < v.cases; ++s) {
       auto &slot = v.force.jobs[s * v.scene.batch + j];
       slot = {};
       slot.status = 4;
     }
-  if (p.status)
+  if (p.status || !p.started)
     return;
   int cases = p.config.k_robust > 0 ? 1 + robust_cases : 1;
   auto const &scene = v.scene.jobs[j];
@@ -677,7 +685,21 @@ __global__ void robust_start(pose_view_t v) {
   if (threadIdx.x == 0)
     job.status = 0;
 }
+// After the force solves of a round, scenes whose solve stopped finish their
+// evaluation this round; the rest keep solving in the next.
+__global__ void force_stage(pose_view_t v) {
+  unsigned j = blockIdx.x * blockDim.x + threadIdx.x;
+  if (j >= v.scene.batch)
+    return;
+  auto &p = v.jobs[j];
+  p.ready = p.phase && v.force.jobs[j].status != 0;
+  if (p.ready)
+    p.phase = 0;
+}
 } // namespace
+void pose_force_stage(pose_view_t v, cudaStream_t stream) {
+  force_stage<<<(v.scene.batch + 127) / 128, 128, 0, stream>>>(v);
+}
 void pose_queries(pose_view_t v, cudaStream_t stream) {
   queries<<<v.scene.batch, 32, 0, stream>>>(v);
 }

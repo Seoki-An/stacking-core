@@ -12,7 +12,7 @@ __device__ cuda_pose_t exp_pose(vec_t omega) {
 __global__ void step(pose_view_t v) {
   int j = blockIdx.x, lane = threadIdx.x;
   auto &p = v.jobs[j];
-  if (p.status)
+  if (!p.ready || p.status)
     return;
   float g = lane < 6 ? p.current.grad[lane] : 0;
   float init = sqrtf(warp_sum(g * g));
@@ -86,6 +86,8 @@ __global__ void step(pose_view_t v) {
 __global__ void accept(pose_view_t v) {
   int j = blockIdx.x, lane = threadIdx.x;
   auto &p = v.jobs[j];
+  if (!p.ready)
+    return;
   // An unresolved trial feature cannot supply derivatives. Reject the trial
   // and try a smaller radius, retaining the complete last accepted result.
   // An invalid initial evaluation, or exhausted retries, remains a failure.
@@ -250,7 +252,9 @@ __global__ void progress(pose_view_t v, unsigned *flags) {
     if (active)
       v.force.active_jobs[count + offset] = j;
     count += total;
-    pose_active |= __syncthreads_or(j < v.scene.batch && v.jobs[j].status == 0);
+    pose_active |= __syncthreads_or(
+        j < v.scene.batch && v.jobs[j].status == 0 &&
+        (v.jobs[j].phase || v.jobs[j].evals < v.max_evals));
   }
   if (threadIdx.x == 0) {
     flags[0] = pose_active | (count ? 2u : 0u);

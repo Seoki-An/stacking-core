@@ -10,6 +10,9 @@
 namespace stacking_core {
 using namespace cuda_detail;
 namespace {
+// Force tail sweeps per round. Smaller budgets add rounds whose per-launch
+// latency outweighs the shorter waits; 128 was fastest of 16-256 at step 60.
+constexpr int force_round_sweeps = 128;
 // Replay the same 32-sweep group used between progress checks. All numerical
 // state and stopping criteria remain in device buffers. Power-of-two grids
 // bound padding while allowing graph reuse as the active scene count shrinks.
@@ -390,7 +393,8 @@ CudaPoseGenerator::solve(std::span<posegen_batch_item_t const> items) {
                      s.accepted_counts.get(),
                      s.query_capacity,
                      cap.pairs,
-                     cases};
+                     cases,
+                     outer_limit + 1};
     auto progress = [&] {
       pose_progress(view, s.flags.get(), stream);
       check(cudaGetLastError(), "posegen progress");
@@ -404,6 +408,10 @@ CudaPoseGenerator::solve(std::span<posegen_batch_item_t const> items) {
     narrow.gain_lower = .75f;
     narrow.gain_upper = .25f;
     narrow.radius_expansion = 2;
+    // A force tail stops after this many sweeps, so scenes whose forces
+    // converged evaluate and step instead of waiting for the slowest solve;
+    // it resumes in the next round. Load cases keep one round per solve.
+    int const tail_sweeps = cases > 1 ? force_limit : force_round_sweeps;
     auto solve_forces = [&] {
       auto flags = progress();
       for (int iter = 0; (flags[0] & 2) && iter < force_limit;) {
@@ -413,7 +421,8 @@ CudaPoseGenerator::solve(std::span<posegen_batch_item_t const> items) {
         if (slots <= force_tail_limit) {
           // Each tail block sweeps its own scene until it converges or reaches
           // its limit, so the remaining sweeps need no host progress checks.
-          force_tail(view.force, stream, slots, force_limit - iter);
+          force_tail(view.force, stream, slots,
+                     std::min(tail_sweeps, force_limit - iter));
           check(cudaGetLastError(), "launch force tail");
           break;
         }
@@ -430,7 +439,11 @@ CudaPoseGenerator::solve(std::span<posegen_batch_item_t const> items) {
         }
       }
     };
-    for (int outer = 0; outer <= outer_limit; ++outer) {
+    // Each evaluation stops its force solve within ceil(force_limit /
+    // tail_sweeps) rounds, and a scene makes at most outer_limit + 1.
+    int const rounds = (outer_limit + 1) *
+                       std::max(1, (force_limit + tail_sweeps - 1) / tail_sweeps);
+    for (int round = 0; round < rounds; ++round) {
       pose_queries(view, stream);
       check(cudaGetLastError(), "posegen queries");
       launch_queued_queries(scene, s.queries.get(), s.features.get(),
@@ -444,6 +457,7 @@ CudaPoseGenerator::solve(std::span<posegen_batch_item_t const> items) {
         check(cudaGetLastError(), "posegen load cases");
         solve_forces();
       }
+      pose_force_stage(view, stream);
       force_finish(view.force, stream);
       pose_objective(view, stream);
       pose_accept(view, stream);
