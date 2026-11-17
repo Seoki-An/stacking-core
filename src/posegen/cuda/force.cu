@@ -144,12 +144,16 @@ __device__ __forceinline__ void update_body(force_view_t v, unsigned j, int n, f
     for (int k = 0; k < 6; ++k)
       values[k] += a.jac[6 * axis + k] * inv * value;
   }
+  // Lane 0 holds each sum() result; interleaving the six trees keeps
+  // their addition order.
+  for (int d = 16; d; d >>= 1)
 #pragma unroll
-  for (int k = 0; k < 6; ++k) {
-    float val = sum(values[k]);
-    if (lane == k)
-      rhs[k] = val;
-  }
+    for (int k = 0; k < 6; ++k)
+      values[k] += __shfl_down_sync(mask, values[k], d);
+  if (lane == 0)
+#pragma unroll
+    for (int k = 0; k < 6; ++k)
+      rhs[k] = values[k];
   __syncwarp(mask);
   if (lane < 6) {
     float val = 0;
@@ -160,11 +164,6 @@ __device__ __forceinline__ void update_body(force_view_t v, unsigned j, int n, f
   }
   __syncwarp(mask);
   if (lane == 0 && !b.failed) {
-    for (int k = 0; k < 6; ++k) {
-      float t = proj[k];
-      proj[k] = proj[b.piv[k]];
-      proj[b.piv[k]] = t;
-    }
     float lu[6][6], x[6];
 #pragma unroll
     for (int r = 0; r < 6; ++r) {
@@ -172,6 +171,21 @@ __device__ __forceinline__ void update_body(force_view_t v, unsigned j, int n, f
 #pragma unroll
       for (int c = 0; c < 6; ++c)
         lu[r][c] = m[6 * r + c];
+    }
+    // Apply the row swaps with register selects instead of indexed memory.
+#pragma unroll
+    for (int k = 0; k < 6; ++k) {
+      int p = b.piv[k];
+      float t = x[k], swapped = t;
+#pragma unroll
+      for (int q = 0; q < 6; ++q)
+        if (q == p)
+          swapped = x[q];
+#pragma unroll
+      for (int q = 0; q < 6; ++q)
+        if (q == p)
+          x[q] = t;
+      x[k] = swapped;
     }
 #pragma unroll
     for (int r = 0; r < 6; ++r) {
@@ -207,9 +221,12 @@ __device__ __forceinline__ void update_body(force_view_t v, unsigned j, int n, f
     residual += d * d;
     failed = failed || !isfinite(f) || !isfinite(d);
   }
-  residual = sum(residual);
-  scale = maximum(scale);
-  failed = __any_sync(mask, failed || !isfinite(residual));
+  for (int d = 16; d; d >>= 1) {
+    residual += __shfl_down_sync(mask, residual, d);
+    scale = fmaxf(scale, __shfl_down_sync(mask, scale, d));
+  }
+  // Only lane 0 holds the full residual.
+  failed = __any_sync(mask, failed || (lane == 0 && !isfinite(residual)));
   if (lane == 0) {
     b.dual = sqrtf(residual);
     b.scale = scale;
@@ -301,13 +318,18 @@ template <bool queued> __global__ void project(force_view_t v) {
   }
   project_contact(v, j, blockIdx.x * blockDim.x + threadIdx.x);
 }
-__device__ __forceinline__ void reduce_job(force_view_t v, unsigned j) {
-  auto &job = v.jobs[j];
-  if (job.status)
-    return;
-  int lane = threadIdx.x % 32;
-  float primal = 0, dual = 0, ps = 1e-3f, ds = 1e-3f;
+// Body terms of a sweep's residuals; they are final once bodies update, so
+// the tail sums them while other warps project contacts. Values are valid in
+// lane 0. Sums keep sum()'s tree; maxima and flags do not depend on order.
+struct body_totals_t {
+  float dual = 0, scale = 0;
   int factors = 0, failed = 0;
+};
+__device__ __forceinline__ body_totals_t reduce_bodies(force_view_t v, unsigned j) {
+  auto const &job = v.jobs[j];
+  int lane = threadIdx.x % 32;
+  float dual = 0, ds = 1e-3f, factors = 0;
+  int failed = 0;
   for (int n = lane; n < job.bodies; n += 32) {
     auto const &b = v.bodies[j * v.body_capacity + n];
     dual += b.dual;
@@ -315,6 +337,20 @@ __device__ __forceinline__ void reduce_job(force_view_t v, unsigned j) {
     failed |= b.failed;
     factors += b.count != 0;
   }
+  for (int d = 16; d; d >>= 1) {
+    dual += __shfl_down_sync(mask, dual, d);
+    ds = fmaxf(ds, __shfl_down_sync(mask, ds, d));
+    factors += __shfl_down_sync(mask, factors, d);
+  }
+  return {dual, ds, int(factors), __any_sync(mask, failed)};
+}
+__device__ __forceinline__ void reduce_job(force_view_t v, unsigned j, body_totals_t bodies) {
+  auto &job = v.jobs[j];
+  if (job.status)
+    return;
+  int lane = threadIdx.x % 32;
+  float primal = 0, ps = 1e-3f, ds = 1e-3f;
+  int failed = 0;
   for (int c = lane; c < job.contacts; c += 32) {
     auto const &e = v.contacts[j * v.contact_capacity + c];
     primal += e.primal;
@@ -322,14 +358,17 @@ __device__ __forceinline__ void reduce_job(force_view_t v, unsigned j) {
     ds = fmaxf(ds, e.dual_scale);
     failed |= e.failed;
   }
-  primal = sum(primal);
-  dual = sum(dual);
-  ps = maximum(ps);
-  ds = maximum(ds);
-  factors = int(sum(float(factors)));
-  failed = __any_sync(mask, failed);
+  for (int d = 16; d; d >>= 1) {
+    primal += __shfl_down_sync(mask, primal, d);
+    ps = fmaxf(ps, __shfl_down_sync(mask, ps, d));
+    ds = fmaxf(ds, __shfl_down_sync(mask, ds, d));
+  }
+  failed = __any_sync(mask, failed) || bodies.failed;
   if (lane)
     return;
+  float dual = bodies.dual;
+  ds = fmaxf(ds, bodies.scale);
+  int factors = bodies.factors;
   job.primal = primal;
   job.dual = dual;
   ++job.iters;
@@ -367,7 +406,7 @@ template <bool queued> __global__ void reduce(force_view_t v) {
       return;
     j = v.active_jobs[j];
   }
-  reduce_job(v, j);
+  reduce_job(v, j, reduce_bodies(v, j));
 }
 // One block owns every phase of a scene, so block barriers provide the
 // dependencies otherwise enforced by separate kernel launches. Keep the same
@@ -380,6 +419,7 @@ __global__ void __launch_bounds__(32 * tail_warps) tail(force_view_t v, int swee
   j = v.active_jobs[j];
   auto &job = v.jobs[j];
   __shared__ float scratch[tail_warps][48];
+  __shared__ body_totals_t bodies;
   int warp = threadIdx.x / 32;
   for (int iter = 0; iter < sweeps; ++iter) {
     if (job.status)
@@ -392,9 +432,14 @@ __global__ void __launch_bounds__(32 * tail_warps) tail(force_view_t v, int swee
     __syncthreads();
     for (int c = threadIdx.x; c < job.contacts; c += blockDim.x)
       project_contact(v, j, c);
+    if (warp == tail_warps - 1) {
+      auto totals = reduce_bodies(v, j);
+      if (threadIdx.x % 32 == 0)
+        bodies = totals;
+    }
     __syncthreads();
     if (warp == 0)
-      reduce_job(v, j);
+      reduce_job(v, j, bodies);
     __syncthreads();
   }
 }
